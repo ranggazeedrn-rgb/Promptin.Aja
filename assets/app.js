@@ -328,6 +328,7 @@
       case 'riwayat':
         ctx.name = 'riwayat';
         html = PA.renderRiwayat();
+        after = function () { PA.bindRiwayat(main); };
         break;
       case 'admin':
         PA.prepareAdmin();
@@ -434,6 +435,17 @@
     }
 
     window.addEventListener('hashchange', handleLocation);
+
+    PA.syncHealth();
+    if (PA.fb && PA.fb.ready) {
+      PA.fb.ready.then(function () {
+        const user = PA.fb.getCurrentUser();
+        if (user) {
+          PA.syncQuota();
+          PA.syncPrdsFromFirestore();
+        }
+      }).catch(function () {});
+    }
   }
 
   if (document.readyState === 'loading') {

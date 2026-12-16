@@ -42,9 +42,9 @@
     const quotaNotice = quota.remaining <= 0 ? (
       '<div class="notice notice--warn">' +
         '<span class="notice__mark" aria-hidden="true"></span>' +
-        '<div><strong>Kuota generate hari ini habis.</strong> Kamu masih bisa membaca contoh PRD dan riwayat. Kuota kembali tersedia besok, atau kamu bisa mengubah batas harian di halaman Admin untuk mencoba alur lagi.' +
+        '<div><strong>Kuota generate hari ini habis.</strong> Kamu masih bisa membaca contoh PRD dan riwayat. Kuota kembali tersedia pukul 00.00 WIB.' +
           '<div class="notice__actions">' +
-            '<a class="btn btn--outline btn--xs" href="#/admin">Buka Admin</a>' +
+            '<a class="btn btn--outline btn--xs" href="#/riwayat">Buka Riwayat</a>' +
             '<a class="btn btn--ghost btn--xs" href="#/editor?sample=1">Lihat contoh PRD</a>' +
           '</div>' +
         '</div>' +
@@ -58,7 +58,7 @@
           '<header class="create-head">' +
             '<span class="mono eyebrow">MULAI DARI IDE</span>' +
             '<h1 class="page-title">Apa yang ingin <em>kamu</em> bangun?</h1>' +
-            '<p class="page-lede">Tulis idemu dengan bahasa sendiri, lalu pilih jenis proyek. Setelah ini ada enam pertanyaan singkat sebelum PRD disusun. <strong>Provider AI aktif:</strong> jawabanmu jadi bahan PRD yang siap dibaca AI coding.</p>' +
+            '<p class="page-lede">Tulis idemu dengan bahasa sendiri, lalu pilih jenis proyek. Setelah ini AI akan menyiapkan beberapa pertanyaan singkat sebelum PRD disusun. <strong>Provider AI aktif:</strong> jawabanmu jadi bahan PRD yang siap dibaca AI coding.</p>' +
           '</header>' +
           resumeNotice +
           '<form class="create-form" id="create-form" novalidate>' +
@@ -82,7 +82,7 @@
             '</div>' +
             '<div class="form-actions">' +
               '<button class="btn btn--primary" type="submit" id="create-submit">Lanjut ke Klarifikasi <span aria-hidden="true">→</span></button>' +
-              '<span class="form-actions__note">Belum ada data yang dikirim ke server. Semua berjalan di browser ini.</span>' +
+              '<span class="form-actions__note">Pertanyaan klarifikasi disusun oleh backend AI sesuai ide dan jenis proyek.</span>' +
             '</div>' +
             '<p class="form-error" id="create-error" role="alert" hidden></p>' +
           '</form>' +
@@ -148,8 +148,12 @@
       });
     }
 
-    form.addEventListener('submit', function (event) {
+    const submitBtn = main.querySelector('#create-submit');
+    let submitting = false;
+
+    form.addEventListener('submit', async function (event) {
       event.preventDefault();
+      if (submitting) return;
       clearIdeaError();
       clearCreateError();
 
@@ -170,16 +174,42 @@
       const quota = PA.quotaInfo();
       if (quota.remaining <= 0) {
         if (createError) {
-          createError.textContent = 'Kuota generate hari ini habis, sisa 0 dari ' + quota.limit + '. Kuota kembali tersedia besok atau setelah batas harian diubah di halaman Admin.';
+          createError.textContent = 'Kuota generate hari ini habis, sisa 0 dari ' + quota.limit + '. Kuota kembali tersedia pukul 00.00 WIB.';
           createError.hidden = false;
           createError.scrollIntoView({ block: 'center' });
         }
         return;
       }
 
-      const draft = PA.createDraft(idea, projectType);
-      PA.setDraft(draft);
-      window.location.hash = '#/klarifikasi';
+      submitting = true;
+      const originalBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Menyiapkan pertanyaan...';
+      }
+
+      try {
+        const res = await PA.apiFetch('/api/clarify', {
+          method: 'POST',
+          body: { idea: idea, projectType: projectType }
+        });
+        const questions = Array.isArray(res && res.questions) ? res.questions : null;
+        const draft = PA.createDraft(idea, projectType, questions);
+        PA.setDraft(draft);
+        window.location.hash = '#/klarifikasi';
+      } catch (error) {
+        if (createError) {
+          createError.textContent = (error && error.message) || 'Server sedang sibuk, coba lagi sebentar.';
+          createError.hidden = false;
+          createError.scrollIntoView({ block: 'center' });
+        }
+      } finally {
+        submitting = false;
+        if (submitBtn && submitBtn.isConnected) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = originalBtnHtml;
+        }
+      }
     });
   };
 
@@ -343,12 +373,19 @@
     return map[questionId] || [];
   }
 
+  function getDraftQuestions(draft, type) {
+    if (draft && Array.isArray(draft.questions) && draft.questions.length >= 5) {
+      return draft.questions;
+    }
+    return PA.QUESTIONS[type.id];
+  }
+
   PA.renderClarify = function () {
     const draft = PA.state.draft;
     if (!draft || !draft.idea) return missingDraftMarkup();
 
     const type = PA.PROJECT_TYPES[draft.projectType] || PA.PROJECT_TYPES['web-crud'];
-    const questions = PA.QUESTIONS[type.id];
+    const questions = getDraftQuestions(draft, type);
     const total = questions.length;
     const index = Math.max(0, Math.min(total - 1, Number(draft.index) || 0));
     const question = questions[index];
@@ -359,7 +396,9 @@
       return '<span class="' + cls + '"></span>';
     }).join('');
 
-    const quickPicks = getQuickPicks(type.id, question.id);
+    const quickPicks = Array.isArray(question.quickPicks) && question.quickPicks.length
+      ? question.quickPicks
+      : getQuickPicks(type.id, question.id);
     const quickPicksHtml = quickPicks.length
       ? '<div class="q-picks" role="group" aria-label="Pilihan jawaban cepat">' +
           quickPicks.map(function (pick) {
@@ -367,6 +406,8 @@
           }).join('') +
         '</div>'
       : '';
+
+    const cleanQuestion = String(question.question || '').replace(/<\/?em>/g, '');
 
     return (
       '<div class="app-main">' +
@@ -376,7 +417,7 @@
           '<div class="q-stage">' +
             '<div class="notice">' +
               '<span class="notice__mark" aria-hidden="true"></span>' +
-              '<div>Pertanyaan di bawah mengikuti template ' + e(type.label) + '. Jawabanmu tidak dikirim ke mana pun. Kamu boleh melewati pertanyaan yang belum yakin.</div>' +
+              '<div>Pertanyaan di bawah disusun untuk proyek ' + e(type.label) + '. Jawabanmu dipakai menyusun PRD terstruktur. Kamu boleh melewati pertanyaan yang belum yakin.</div>' +
             '</div>' +
             '<div class="q-progress" style="--q-count:' + total + '" role="progressbar" aria-valuemin="1" aria-valuemax="' + total + '" aria-valuenow="' + (index + 1) + '" aria-label="Kemajuan pertanyaan">' + progress + '</div>' +
             '<article class="q-card" aria-labelledby="q-title">' +
@@ -384,13 +425,13 @@
                 '<span class="mono">PERTANYAAN 0' + (index + 1) + ' / 0' + total + '</span>' +
                 '<span class="mono q-tag">' + e(question.tag) + '</span>' +
               '</div>' +
-              '<h1 class="q-question" id="q-title">' + question.question + '</h1>' +
+              '<h1 class="q-question" id="q-title">' + e(cleanQuestion) + '</h1>' +
               '<p class="q-help">' + e(question.help) + '</p>' +
               '<form class="q-form" id="clarify-form" novalidate>' +
                 '<div class="field">' +
                   '<label class="field__label" for="q-answer">Jawabanmu</label>' +
                   '<textarea class="textarea q-answer" id="q-answer" name="answer" maxlength="600" aria-describedby="q-hint q-error" placeholder="' + e(question.placeholder) + '">' + e(saved) + '</textarea>' +
-                  '<p class="field__hint" id="q-hint">Jawaban tersimpan di browser ini saat kamu menekan Lanjut. Kosongkan saja jika belum yakin, lalu pilih Lewati pertanyaan.</p>' +
+                  '<p class="field__hint" id="q-hint">Jawaban tersimpan di draf saat kamu menekan Lanjut. Kosongkan saja jika belum yakin, lalu pilih Lewati pertanyaan.</p>' +
                 '</div>' +
                 quickPicksHtml +
                 '<div class="q-actions">' +
@@ -437,7 +478,7 @@
     if (!form) return;
 
     const type = PA.PROJECT_TYPES[draft.projectType] || PA.PROJECT_TYPES['web-crud'];
-    const questions = PA.QUESTIONS[type.id];
+    const questions = getDraftQuestions(draft, type);
     const total = questions.length;
     const index = Math.max(0, Math.min(total - 1, Number(draft.index) || 0));
     const question = questions[index];
@@ -495,11 +536,11 @@
       });
     });
 
-    function startProcessing() {
+    async function startProcessing() {
       if (busy) return;
       const quota = PA.quotaInfo();
       if (quota.remaining <= 0) {
-        showError('Kuota generate hari ini habis, sisa 0 dari ' + quota.limit + '. Buka halaman Admin untuk mengubah batas harian, atau kembali besok.');
+        showError('Kuota generate hari ini habis, sisa 0 dari ' + quota.limit + '. Kuota direset pukul 00.00 WIB.');
         return;
       }
       busy = true;
@@ -517,21 +558,84 @@
       const intervalId = PA.every(function () {
         stepIndex = (stepIndex + 1) % steps.length;
         if (stepEl) stepEl.textContent = steps[stepIndex];
-      }, 600);
-      PA.after(function () {
-        window.clearInterval(intervalId);
+      }, 900);
+
+      try {
         const liveDraft = PA.state.draft;
         if (!liveDraft) return;
-        if (PA.quotaInfo().remaining <= 0) {
-          window.location.hash = '#/buat';
-          return;
+        const res = await PA.apiFetch('/api/prd/generate', {
+          method: 'POST',
+          body: {
+            idea: liveDraft.idea,
+            projectType: liveDraft.projectType,
+            answers: liveDraft.answers || {}
+          }
+        });
+        window.clearInterval(intervalId);
+
+        const now = new Date().toISOString();
+        const generated = res.prd;
+        const prd = {
+          id: PA.uid('prd'),
+          title: generated.title,
+          projectType: generated.projectType,
+          idea: generated.idea,
+          answers: generated.answers || {},
+          skipped: liveDraft.skipped || {},
+          sections: generated.sections,
+          currentVersion: 1,
+          versions: [
+            {
+              n: 1,
+              label: 'Versi 1',
+              note: 'PRD pertama dari ide dan klarifikasi',
+              createdAt: now,
+              sections: PA.cloneSections(generated.sections)
+            }
+          ],
+          createdAt: now,
+          updatedAt: now,
+          versionsLoaded: true
+        };
+
+        if (PA.fb && typeof PA.fb.saveNewPrd === 'function') {
+          await PA.fb.saveNewPrd(prd);
         }
-        const prd = PA.buildPrdFromDraft(liveDraft);
-        PA.state.prds.unshift(prd);
-        PA.consumeQuota();
+        PA.persistPrd(prd);
+        if (res.quota) {
+          PA.setQuotaFromServer(res.quota);
+        }
         PA.clearDraft();
         window.location.hash = '#/editor?id=' + encodeURIComponent(prd.id);
-      }, 2450);
+      } catch (error) {
+        window.clearInterval(intervalId);
+        busy = false;
+        if (error && error.data && error.data.quota) {
+          PA.setQuotaFromServer(error.data.quota);
+        }
+        main.innerHTML =
+          '<div class="app-main">' +
+            '<div class="app-wrap app-wrap--narrow">' +
+              PA.appTopline({ label: 'KLARIFIKASI', step: 3, meta: 'GAGAL MENYUSUN PRD' }) +
+              '<div class="state-panel state-panel--center">' +
+                '<span class="mono state-panel__eyebrow">TERJADI KENDALA</span>' +
+                '<h1 class="state-panel__title">PRD belum berhasil <em>disusun.</em></h1>' +
+                '<p class="state-panel__copy">' + e((error && error.message) || 'Server sedang sibuk, coba lagi sebentar.') + '</p>' +
+                '<div class="state-panel__actions">' +
+                  '<button class="btn btn--primary" type="button" id="retry-generate">Coba lagi</button>' +
+                  '<a class="btn btn--outline" href="#/klarifikasi">Kembali ke pertanyaan</a>' +
+                '</div>' +
+              '</div>' +
+              PA.appFoot() +
+            '</div>' +
+          '</div>';
+        const retryBtn = main.querySelector('#retry-generate');
+        if (retryBtn) {
+          retryBtn.addEventListener('click', function () {
+            startProcessing();
+          });
+        }
+      }
     }
 
     function commitAnswer(allowEmpty) {

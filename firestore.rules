@@ -1,0 +1,165 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidPrd(data) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'title',
+          'projectType',
+          'idea',
+          'sections',
+          'currentVersion',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'title',
+          'projectType',
+          'idea',
+          'answers',
+          'skipped',
+          'sections',
+          'currentVersion',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && data.userId.size() >= 1
+        && data.userId.size() <= 128
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.projectType in ['web-crud', 'mobile-app', 'landing-page', 'chatbot']
+        && data.idea is string
+        && data.idea.size() >= 1
+        && data.idea.size() <= 2000
+        && (!('answers' in data) || (data.answers is map && data.answers.size() <= 12))
+        && (!('skipped' in data) || (data.skipped is map && data.skipped.size() <= 12))
+        && data.sections is list
+        && data.sections.size() >= 1
+        && data.sections.size() <= 12
+        && data.sections[0] is map
+        && data.currentVersion is int
+        && data.currentVersion >= 1
+        && data.currentVersion <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrdVersion(data) {
+      return data.keys().hasAll([
+          'prdId',
+          'userId',
+          'versionNumber',
+          'label',
+          'sections',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'prdId',
+          'userId',
+          'versionNumber',
+          'label',
+          'note',
+          'sections',
+          'createdAt'
+        ])
+        && isValidId(data.prdId)
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && data.userId.size() >= 1
+        && data.userId.size() <= 128
+        && data.versionNumber is int
+        && data.versionNumber >= 1
+        && data.versionNumber <= 1000
+        && data.label is string
+        && data.label.size() >= 1
+        && data.label.size() <= 60
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && data.sections is list
+        && data.sections.size() >= 1
+        && data.sections.size() <= 12
+        && data.sections[0] is map
+        && data.createdAt is timestamp;
+    }
+
+    match /prds/{prdId} {
+      allow get: if isSignedIn() && isValidId(prdId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(prdId)
+        && isValidPrd(incoming())
+        && incoming().id == prdId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(prdId)
+        && isValidPrd(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().currentVersion >= existing().currentVersion
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'sections', 'currentVersion', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(prdId) && existing().userId == request.auth.uid;
+    }
+
+    match /prdVersions/{versionId} {
+      allow get: if isSignedIn() && isValidId(versionId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(versionId)
+        && isValidPrdVersion(incoming())
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/prds/$(incoming().prdId))
+        && getAfter(/databases/$(database)/documents/prds/$(incoming().prdId)).data.userId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(versionId) && existing().userId == request.auth.uid;
+    }
+
+    match /templates/{templateId} {
+      allow get: if isValidId(templateId);
+      allow list: if true;
+      allow write: if false;
+    }
+
+    match /providers/{providerId} {
+      allow read, write: if false;
+    }
+
+    match /usageLogs/{logId} {
+      allow read, write: if false;
+    }
+
+    match /quotas/{quotaId} {
+      allow read, write: if false;
+    }
+  }
+}

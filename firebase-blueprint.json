@@ -1,0 +1,171 @@
+{
+  "entities": {
+    "Prd": {
+      "title": "Prd",
+      "description": "Dokumen PRD milik pengguna anonim yang tersimpan di Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID unik dokumen PRD."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID Firebase Auth pemilik PRD."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Judul PRD."
+        },
+        "projectType": {
+          "type": "string",
+          "enum": ["web-crud", "mobile-app", "landing-page", "chatbot"],
+          "description": "Jenis template proyek."
+        },
+        "idea": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Ide awal pengguna."
+        },
+        "answers": {
+          "type": "object",
+          "description": "Jawaban klarifikasi pengguna."
+        },
+        "skipped": {
+          "type": "object",
+          "description": "Daftar ID pertanyaan yang dilewati."
+        },
+        "sections": {
+          "type": "array",
+          "description": "Daftar 10 bagian PRD terstruktur."
+        },
+        "currentVersion": {
+          "type": "integer",
+          "description": "Nomor versi terbaru PRD."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan PRD."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir PRD."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "title",
+        "projectType",
+        "idea",
+        "sections",
+        "currentVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrdVersion": {
+      "title": "PrdVersion",
+      "description": "Snapshot versi historis untuk satu dokumen PRD.",
+      "type": "object",
+      "properties": {
+        "prdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID dokumen PRD induk."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID Firebase Auth pemilik PRD."
+        },
+        "versionNumber": {
+          "type": "integer",
+          "description": "Nomor urut versi."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Label versi (misal: Versi 1)."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Catatan perubahan pada versi ini."
+        },
+        "sections": {
+          "type": "array",
+          "description": "Snapshot bagian PRD pada versi ini."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu versi disimpan."
+        }
+      },
+      "required": [
+        "prdId",
+        "userId",
+        "versionNumber",
+        "label",
+        "sections",
+        "createdAt"
+      ]
+    },
+    "Template": {
+      "title": "Template",
+      "description": "Template proyek publik yang hanya dapat dibaca.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Nama template."
+        },
+        "projectType": {
+          "type": "string",
+          "enum": ["web-crud", "mobile-app", "landing-page", "chatbot"],
+          "description": "Kategori template."
+        },
+        "questions": {
+          "type": "array",
+          "description": "Pertanyaan klarifikasi bawaan."
+        },
+        "sectionTemplate": {
+          "type": "array",
+          "description": "Struktur bagian awal PRD."
+        }
+      },
+      "required": ["name", "projectType"]
+    }
+  },
+  "firestore": {
+    "/prds/{prdId}": {
+      "schema": { "$ref": "#/entities/Prd" },
+      "description": "Dokumen PRD per pengguna (dibatasi userId == request.auth.uid)."
+    },
+    "/prdVersions/{versionId}": {
+      "schema": { "$ref": "#/entities/PrdVersion" },
+      "description": "Snapshot riwayat versi PRD per pengguna."
+    },
+    "/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/Template" },
+      "description": "Template proyek publik yang hanya dapat dibaca semua pengguna."
+    }
+  }
+}

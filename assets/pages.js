@@ -45,6 +45,14 @@
     saveTaskChecklist(prdId, checklist);
   }
 
+  const tasksCache = new Map();
+  const tasksLoading = new Set();
+  const tasksError = new Map();
+
+  function tasksCacheKey(prd) {
+    return (prd.id || 'sample') + ':v' + (prd.currentVersion || 1);
+  }
+
   PA.renderTaskPrompt = function (ctx) {
     const prd = getTaskPrd(ctx);
     if (!prd) {
@@ -58,7 +66,7 @@
             '<div class="state-panel state-panel--center">' +
               '<span class="mono state-panel__eyebrow">TASK PROMPT</span>' +
               '<h1 class="state-panel__title">Buka task prompt dari <em>Editor PRD.</em></h1>' +
-              '<p class="state-panel__copy">Task prompt disusun dari satu PRD. Pilih PRD yang sudah ada, mulai dari ide baru, atau coba contoh task prompt untuk melihat tujuh langkahnya.</p>' +
+              '<p class="state-panel__copy">Task prompt disusun dari satu PRD. Pilih PRD yang sudah ada, mulai dari ide baru, atau coba contoh task prompt untuk melihat langkah-langkahnya.</p>' +
               '<div class="state-panel__actions">' +
                 (latest
                   ? '<a class="btn btn--primary" href="#/editor?id=' + encodeURIComponent(latest.id) + '">Buka PRD terbaru <span aria-hidden="true">→</span></a><a class="btn btn--outline" href="#/riwayat">Lihat Riwayat</a>'
@@ -73,9 +81,53 @@
     }
 
     const type = PA.PROJECT_TYPES[prd.projectType] || PA.PROJECT_TYPES['web-crud'];
-    const tasks = PA.buildTaskPrompts(prd);
     const editorHref = prd.sample ? '#/editor?sample=1' : '#/editor?id=' + encodeURIComponent(prd.id);
     const prdId = prd.sample ? 'sample' : prd.id;
+    const key = tasksCacheKey(prd);
+
+    if (!prd.sample && !tasksCache.has(key)) {
+      const errMsg = tasksError.get(key);
+      if (errMsg) {
+        return (
+          '<div class="app-main">' +
+            '<div class="app-wrap app-wrap--narrow">' +
+              PA.appTopline({ label: 'TASK PROMPT', meta: type.label + ' · GAGAL MEMUAT' }) +
+              '<div class="state-panel state-panel--center">' +
+                '<span class="mono state-panel__eyebrow">TASK PROMPT</span>' +
+                '<h1 class="state-panel__title">Task prompt belum berhasil <em>disusun.</em></h1>' +
+                '<p class="state-panel__copy">' + e(errMsg) + '</p>' +
+                '<div class="state-panel__actions">' +
+                  '<button class="btn btn--primary" type="button" id="retry-tasks">Coba lagi</button>' +
+                  '<a class="btn btn--outline" href="' + editorHref + '">Kembali ke Editor</a>' +
+                '</div>' +
+              '</div>' +
+              PA.appFoot() +
+            '</div>' +
+          '</div>'
+        );
+      }
+
+      return (
+        '<div class="app-main">' +
+          '<div class="app-wrap app-wrap--narrow">' +
+            PA.appTopline({ label: 'TASK PROMPT', meta: type.label + ' · MENYUSUN TASK' }) +
+            '<div class="q-stage">' +
+              '<div class="processing" role="status" aria-live="polite">' +
+                '<div class="processing__top">' +
+                  '<span class="processing__status"><span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span><span class="mono">MEMECAH PRD</span></span>' +
+                  '<span class="mono">' + e(type.label) + '</span>' +
+                '</div>' +
+                '<h1 class="processing__title">Menyusun urutan <em>task prompt.</em></h1>' +
+                '<p class="processing__copy">Memecah "' + e(prd.title) + '" menjadi langkah kerja kecil yang siap disalin satu per satu ke AI coding tool.</p>' +
+              '</div>' +
+            '</div>' +
+            PA.appFoot() +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    const tasks = prd.sample ? PA.buildTaskPrompts(prd) : tasksCache.get(key);
     const doneCount = tasks.filter(function (t) { return isTaskDone(prdId, t.n); }).length;
 
     const cards = tasks.map(function (task) {
@@ -103,22 +155,19 @@
       );
     }).join('');
 
-    const previewBanner = '';
-
     return (
       '<div class="app-main">' +
         '<div class="app-wrap">' +
           PA.appTopline({ label: 'TASK PROMPT', meta: type.label + ' · ' + tasks.length + ' TASK BERURUTAN' }) +
           '<header class="page-head">' +
             '<span class="mono eyebrow">TASK PROMPT</span>' +
-            '<h1 class="page-title">Tujuh langkah kecil, <em>satu per satu.</em></h1>' +
+            '<h1 class="page-title">Langkah kecil berurutan, <em>satu per satu.</em></h1>' +
             '<p class="page-lede">Salin setiap task ke AI coding tool secara berurutan. Periksa hasil tiap task sebelum lanjut, dan jangan menggabungkan beberapa task dalam satu permintaan.</p>' +
           '</header>' +
-          previewBanner +
           '<div class="editor-notices">' +
             '<div class="notice">' +
               '<span class="notice__mark" aria-hidden="true"></span>' +
-              '<div>Urutan task di bawah disusun dari PRD dan jawabanmu. Isinya adalah teks biasa yang bisa kamu salin lalu sesuaikan sebelum diberikan ke AI coding tool.</div>' +
+              '<div>Urutan task di bawah disusun AI dari PRD dan jawabanmu. Kamu bisa menyalin tiap task satu per satu dan menandai progres pengerjaan.</div>' +
             '</div>' +
           '</div>' +
           '<div class="task-toolbar">' +
@@ -138,17 +187,84 @@
             '<div class="task-progress__bar"><span class="task-progress__fill" style="width:' + Math.round((doneCount / tasks.length) * 100) + '%"></span></div>' +
           '</div>' +
           '<ol class="task-list">' + cards + '</ol>' +
-          '<p class="task-note">Tip: tempel satu task per percakapan. Setelah AI coding selesai, minta ringkasan berkas yang diubah dan hasil pengujian sebelum memberi task berikutnya. Kamu juga bisa mengubah teks task sebelum menyalinnya.</p>' +
+          '<p class="task-note">Tip: tempel satu task per percakapan. Setelah AI coding selesai, minta ringkasan berkas yang diubah dan hasil pengujian sebelum memberi task berikutnya.</p>' +
           PA.appFoot() +
         '</div>' +
       '</div>'
     );
   };
 
+  function refreshTaskView(main, ctx) {
+    if (!main.isConnected) return;
+    main.innerHTML = PA.renderTaskPrompt(ctx);
+    PA.bindTaskPrompt(main, ctx);
+    PA.initReveal(main, { instant: true });
+  }
+
+  function fetchTasksForPrd(prd, main, ctx) {
+    const key = tasksCacheKey(prd);
+    if (tasksLoading.has(key)) return;
+    tasksLoading.add(key);
+    tasksError.delete(key);
+
+    PA.apiFetch('/api/prd/tasks', {
+      method: 'POST',
+      body: {
+        title: prd.title,
+        projectType: prd.projectType,
+        sections: prd.sections
+      }
+    })
+      .then(function (res) {
+        if (res && Array.isArray(res.tasks) && res.tasks.length) {
+          tasksCache.set(key, res.tasks);
+        } else {
+          tasksError.set(key, 'Server sedang sibuk, coba lagi sebentar.');
+        }
+      })
+      .catch(function (error) {
+        tasksError.set(key, (error && error.message) || 'Server sedang sibuk, coba lagi sebentar.');
+      })
+      .finally(function () {
+        tasksLoading.delete(key);
+        refreshTaskView(main, ctx);
+      });
+  }
+
   PA.bindTaskPrompt = function (main, ctx) {
+    const queryId = ctx && ctx.query ? ctx.query.get('id') : '';
+    const isSample = ctx && ctx.query && ctx.query.get('sample') === '1';
     const prd = getTaskPrd(ctx);
+
+    if (!isSample && queryId && !prd && PA.fb && typeof PA.fb.loadPrdById === 'function') {
+      PA.fb.loadPrdById(queryId).then(function (loaded) {
+        if (!loaded) return;
+        PA.persistPrd(loaded);
+        refreshTaskView(main, ctx);
+      }).catch(function () {});
+      return;
+    }
+
     if (!prd) return;
-    const tasks = PA.buildTaskPrompts(prd);
+
+    if (!prd.sample) {
+      const key = tasksCacheKey(prd);
+      if (!tasksCache.has(key)) {
+        const retryBtn = main.querySelector('#retry-tasks');
+        if (retryBtn) {
+          retryBtn.addEventListener('click', function () {
+            tasksError.delete(key);
+            refreshTaskView(main, ctx);
+            fetchTasksForPrd(prd, main, ctx);
+          });
+          return;
+        }
+        fetchTasksForPrd(prd, main, ctx);
+        return;
+      }
+    }
+
+    const tasks = prd.sample ? PA.buildTaskPrompts(prd) : tasksCache.get(tasksCacheKey(prd));
     const prdId = prd.sample ? 'sample' : prd.id;
 
     function markCopied(button, copiedLabel, originalLabel, originalAria) {
@@ -227,7 +343,7 @@
 
     const cards = prds.map(function (prd, index) {
       const type = PA.PROJECT_TYPES[prd.projectType] || PA.PROJECT_TYPES['web-crud'];
-      const versionCount = Array.isArray(prd.versions) ? prd.versions.length : 1;
+      const versionCount = Math.max(Number(prd.currentVersion) || 1, Array.isArray(prd.versions) ? prd.versions.length : 1);
       return (
         '<a class="history-card tone-' + type.tone + '" href="#/editor?id=' + encodeURIComponent(prd.id) + '" data-reveal style="--reveal-delay:' + (index % 2) * 70 + 'ms">' +
           '<div class="history-card__media">' +
@@ -253,7 +369,7 @@
         '<div class="state-panel state-panel--center">' +
           '<span class="mono state-panel__eyebrow">BELUM ADA RIWAYAT</span>' +
           '<h2 class="state-panel__title">Mulai dari satu ide, lalu <em>kembali ke sini.</em></h2>' +
-          '<p class="state-panel__copy">Setiap PRD yang selesai dibuat akan muncul di halaman ini bersama versi terbarunya. Data tersimpan di browser ini, bukan di server, jadi menghapus data browser juga akan menghapus riwayat.</p>' +
+          '<p class="state-panel__copy">Setiap PRD yang selesai dibuat akan tersimpan di Firestore untuk sesi anonim perangkat ini bersama versi terbarunya.</p>' +
           '<div class="state-panel__actions">' +
             '<a class="btn btn--primary" href="#/buat">Buat PRD pertama <span aria-hidden="true">→</span></a>' +
             '<a class="btn btn--outline" href="#/editor?sample=1">Lihat contoh PRD</a>' +
@@ -265,12 +381,12 @@
     return (
       '<div class="app-main">' +
         '<div class="app-wrap">' +
-          PA.appTopline({ label: 'RIWAYAT', meta: prds.length + ' PRD DI BROWSER INI' }) +
+          PA.appTopline({ label: 'RIWAYAT', meta: prds.length + ' PRD TERSIMPAN' }) +
           '<div class="riwayat-head">' +
             '<div class="riwayat-head__copy">' +
               '<span class="mono eyebrow">RIWAYAT PRD</span>' +
               '<h1 class="page-title">PRD yang pernah <em>kamu buat.</em></h1>' +
-              '<p class="page-lede">Semua PRD di halaman ini tersimpan di browser yang sedang kamu pakai. Buka untuk melanjutkan edit, melihat versi lama, mengekspor, atau membuat task prompt.</p>' +
+              '<p class="page-lede">Semua PRD di halaman ini tersimpan aman di Firestore untuk sesi perangkat ini. Buka untuk melanjutkan edit, melihat versi lama, mengekspor, atau membuat task prompt.</p>' +
               '<p class="mono riwayat-count">' + prds.length + ' PRD TERSIMPAN · KUOTA ' + quota.remaining + ' DARI ' + quota.limit + ' TERSISA HARI INI · <em>Reset pukul 00.00</em></p>' +
             '</div>' +
             '<div class="riwayat-head__actions">' +
@@ -283,5 +399,15 @@
         '</div>' +
       '</div>'
     );
+  };
+
+  PA.bindRiwayat = function (main) {
+    if (!PA.state.prdsLoaded && typeof PA.syncPrdsFromFirestore === 'function') {
+      PA.syncPrdsFromFirestore().then(function () {
+        if (!main.isConnected) return;
+        main.innerHTML = PA.renderRiwayat();
+        PA.initReveal(main, { instant: true });
+      }).catch(function () {});
+    }
   };
 })();

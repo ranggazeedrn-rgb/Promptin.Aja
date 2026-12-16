@@ -83,188 +83,64 @@
     return PA.formatDate(iso);
   };
 
-  /* ---------- Default sample admin data ---------- */
+  /* ---------- Default application state ---------- */
 
-  PA.makeDefaultProviders = function () {
-    const now = Date.now();
-    const day = 86400000;
-    return [
-      {
-        id: 'prov-gemini',
-        name: 'Gemini 2.5 Flash',
-        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-        model: 'gemini-2.5-flash',
-        keyMask: '...7f2a',
-        isActive: true,
-        dailyLimit: 200,
-        usedToday: 184,
-        addedAt: new Date(now - day * 12).toISOString()
-      },
-      {
-        id: 'prov-groq',
-        name: 'Groq Llama 3.3 70B',
-        baseUrl: 'https://api.groq.com/openai/v1',
-        model: 'llama-3.3-70b-versatile',
-        keyMask: '...c41d',
-        isActive: true,
-        dailyLimit: 1000,
-        usedToday: 1000,
-        addedAt: new Date(now - day * 8).toISOString()
-      },
-      {
-        id: 'prov-openrouter',
-        name: 'OpenRouter Qwen',
-        baseUrl: 'https://openrouter.ai/api/v1',
-        model: 'qwen/qwen-2.5-72b-instruct:free',
-        keyMask: '...9b07',
-        isActive: false,
-        dailyLimit: 50,
-        usedToday: 0,
-        addedAt: new Date(now - day * 3).toISOString()
-      }
-    ];
-  };
-
-  PA.makeDefaultLogs = function () {
-    const now = Date.now();
-    const rows = [
-      { minutesAgo: 6, providerId: 'prov-gemini', providerName: 'Gemini 2.5 Flash', kind: 'generate', statusCode: 200, latencyMs: 1840, tokens: 2150 },
-      { minutesAgo: 9, providerId: 'prov-groq', providerName: 'Groq Llama 3.3 70B', kind: 'generate', statusCode: 429, latencyMs: 230, tokens: 0 },
-      { minutesAgo: 9, providerId: 'prov-gemini', providerName: 'Gemini 2.5 Flash', kind: 'generate', statusCode: 200, latencyMs: 2010, tokens: 1980 },
-      { minutesAgo: 14, providerId: 'prov-groq', providerName: 'Groq Llama 3.3 70B', kind: 'generate', statusCode: 200, latencyMs: 1120, tokens: 1740 },
-      { minutesAgo: 22, providerId: 'prov-openrouter', providerName: 'OpenRouter Qwen', kind: 'generate', statusCode: 503, latencyMs: 3480, tokens: 0 },
-      { minutesAgo: 22, providerId: 'prov-gemini', providerName: 'Gemini 2.5 Flash', kind: 'generate', statusCode: 200, latencyMs: 1930, tokens: 2260 },
-      { minutesAgo: 37, providerId: 'prov-gemini', providerName: 'Gemini 2.5 Flash', kind: 'generate', statusCode: 200, latencyMs: 1750, tokens: 2090 },
-      { minutesAgo: 51, providerId: 'prov-groq', providerName: 'Groq Llama 3.3 70B', kind: 'generate', statusCode: 429, latencyMs: 210, tokens: 0 }
-    ];
-    return rows.map(function (row, index) {
-      return {
-        id: 'log-contoh-' + (index + 1),
-        createdAt: new Date(now - row.minutesAgo * 60000).toISOString(),
-        providerId: row.providerId,
-        providerName: row.providerName,
-        kind: row.kind,
-        statusCode: row.statusCode,
-        latencyMs: row.latencyMs,
-        tokens: row.tokens
-      };
-    });
-  };
+  PA.DRAFT_STORAGE_KEY = 'promptin-aja-draft-v1';
 
   PA.defaultState = function () {
     return {
       version: 1,
       dailyLimit: 5,
-      quota: { date: PA.todayKey(), count: 0 },
+      quota: { date: PA.todayKey(), count: 0, limit: 5, remaining: 5, resetAt: '00.00 WIB' },
       prds: [],
+      prdsLoaded: false,
       draft: null,
-      providers: PA.makeDefaultProviders(),
-      logs: PA.makeDefaultLogs()
+      providers: [],
+      logs: [],
+      health: { active: true, readyCount: 0, mode: 'unknown' }
     };
   };
 
-  /* ---------- Persisted preview state ---------- */
+  /* ---------- Application state & draft cache ---------- */
 
-  PA.state = null;
+  PA.state = PA.defaultState();
   PA.storageOk = true;
   PA.storageWarned = false;
 
-  function sanitizeLoadedState(loaded) {
-    const base = PA.defaultState();
-    const s = base;
-
-    if (!loaded || typeof loaded !== 'object') return s;
-
-    s.dailyLimit = PA.clampInt(loaded.dailyLimit, 1, 20, base.dailyLimit);
-    s.quota = (loaded.quota && typeof loaded.quota === 'object') ? {
-      date: String(loaded.quota.date || PA.todayKey()),
-      count: PA.clampInt(loaded.quota.count, 0, 100000, 0)
-    } : base.quota;
-
-    s.prds = Array.isArray(loaded.prds) ? loaded.prds.filter(function (prd) {
-      return prd && typeof prd === 'object' && typeof prd.id === 'string' && Array.isArray(prd.sections) && prd.sections.length > 0;
-    }).map(function (prd) {
-      const versions = Array.isArray(prd.versions) && prd.versions.length
-        ? prd.versions.filter(function (v) { return v && Number.isFinite(Number(v.n)) && Array.isArray(v.sections); })
-        : [];
-      if (!versions.length) {
-        versions.push({
-          n: Number(prd.currentVersion) || 1,
-          label: 'Versi ' + (Number(prd.currentVersion) || 1),
-          note: 'PRD pertama dari ide dan klarifikasi',
-          createdAt: prd.createdAt || new Date().toISOString(),
-          sections: prd.sections
-        });
-      }
-      if (!Array.isArray(prd.sections) || !prd.sections.length) {
-        prd.sections = versions[versions.length - 1].sections;
-      }
-      if (!prd.answers || typeof prd.answers !== 'object') prd.answers = {};
-      prd.projectType = PA.PROJECT_TYPES[prd.projectType] ? prd.projectType : 'web-crud';
-      prd.currentVersion = Number(prd.currentVersion) || versions[versions.length - 1].n || 1;
-      prd.versions = versions;
-      prd.createdAt = prd.createdAt || new Date().toISOString();
-      prd.updatedAt = prd.updatedAt || prd.createdAt;
-      return prd;
-    }) : [];
-
-    s.draft = (loaded.draft && typeof loaded.draft === 'object' && typeof loaded.draft.idea === 'string') ? {
-      idea: loaded.draft.idea,
-      projectType: PA.PROJECT_TYPES[loaded.draft.projectType] ? loaded.draft.projectType : 'web-crud',
-      answers: (loaded.draft.answers && typeof loaded.draft.answers === 'object') ? loaded.draft.answers : {},
-      skipped: (loaded.draft.skipped && typeof loaded.draft.skipped === 'object') ? loaded.draft.skipped : {},
-      index: PA.clampInt(loaded.draft.index, 0, 5, 0),
-      startedAt: loaded.draft.startedAt || new Date().toISOString()
-    } : null;
-
-    s.providers = Array.isArray(loaded.providers) ? loaded.providers.filter(function (p) {
-      return p && typeof p === 'object' && typeof p.id === 'string' && typeof p.name === 'string';
-    }).map(function (p) {
-      return {
-        id: p.id,
-        name: String(p.name),
-        baseUrl: String(p.baseUrl || ''),
-        model: String(p.model || ''),
-        keyMask: /^\.\.\.[^\s]{2,8}$/.test(String(p.keyMask || '')) ? String(p.keyMask) : '...',
-        isActive: Boolean(p.isActive),
-        dailyLimit: PA.clampInt(p.dailyLimit, 1, 100000, 100),
-        usedToday: PA.clampInt(p.usedToday, 0, 100000, 0),
-        addedAt: p.addedAt || new Date().toISOString()
-      };
-    }) : base.providers;
-
-    s.logs = Array.isArray(loaded.logs) ? loaded.logs.filter(function (l) {
-      return l && typeof l === 'object' && typeof l.createdAt === 'string';
-    }).slice(0, 80) : base.logs;
-
-    return s;
+  function sanitizeDraft(raw) {
+    if (!raw || typeof raw !== 'object' || typeof raw.idea !== 'string') return null;
+    return {
+      idea: raw.idea,
+      projectType: PA.PROJECT_TYPES[raw.projectType] ? raw.projectType : 'web-crud',
+      questions: Array.isArray(raw.questions) ? raw.questions : null,
+      answers: (raw.answers && typeof raw.answers === 'object') ? raw.answers : {},
+      skipped: (raw.skipped && typeof raw.skipped === 'object') ? raw.skipped : {},
+      index: PA.clampInt(raw.index, 0, 7, 0),
+      startedAt: raw.startedAt || new Date().toISOString()
+    };
   }
 
   PA.loadState = function () {
-    let loaded = null;
+    PA.state = PA.defaultState();
     try {
-      const raw = window.localStorage.getItem(PA.STORAGE_KEY);
-      if (raw) loaded = JSON.parse(raw);
+      const rawDraft = window.localStorage.getItem(PA.DRAFT_STORAGE_KEY);
+      if (rawDraft) PA.state.draft = sanitizeDraft(JSON.parse(rawDraft));
     } catch (error) {
       PA.storageOk = false;
-      loaded = null;
     }
-    PA.state = sanitizeLoadedState(loaded);
-    PA.ensureQuota(false);
-    if (!loaded || !PA.storageOk) PA.saveState();
   };
 
   PA.saveState = function () {
     try {
-      window.localStorage.setItem(PA.STORAGE_KEY, JSON.stringify(PA.state));
+      if (PA.state.draft) {
+        window.localStorage.setItem(PA.DRAFT_STORAGE_KEY, JSON.stringify(PA.state.draft));
+      } else {
+        window.localStorage.removeItem(PA.DRAFT_STORAGE_KEY);
+      }
       PA.storageOk = true;
       return true;
     } catch (error) {
       PA.storageOk = false;
-      if (!PA.storageWarned) {
-        PA.storageWarned = true;
-        PA.warnStorageOnce();
-      }
       return false;
     }
   };
@@ -272,46 +148,149 @@
   PA.warnStorageOnce = function () {
     window.setTimeout(function () {
       if (typeof PA.toast === 'function') {
-        PA.toast('Penyimpanan browser tidak tersedia. Data hanya bertahan selama tab ini terbuka.');
+        PA.toast('Penyimpanan browser tidak tersedia.');
       }
     }, 400);
   };
 
-  PA.ensureQuota = function (persist) {
+  PA.ensureQuota = function () {
     const today = PA.todayKey();
     if (!PA.state.quota || PA.state.quota.date !== today) {
-      PA.state.quota = { date: today, count: 0 };
-      if (persist !== false) PA.saveState();
+      PA.state.quota = {
+        date: today,
+        count: 0,
+        limit: PA.state.dailyLimit,
+        remaining: PA.state.dailyLimit,
+        resetAt: '00.00 WIB'
+      };
       return true;
     }
     return false;
   };
 
+  PA.setQuotaFromServer = function (q) {
+    if (!q || typeof q !== 'object') return;
+    const limit = PA.clampInt(q.limit, 1, 100, PA.state.dailyLimit);
+    const used = PA.clampInt(q.used, 0, 100000, 0);
+    const remaining = PA.clampInt(q.remaining, 0, 100000, Math.max(0, limit - used));
+    PA.state.dailyLimit = limit;
+    PA.state.quota = {
+      date: String(q.date || PA.todayKey()),
+      count: used,
+      limit: limit,
+      remaining: remaining,
+      resetAt: String(q.resetAt || '00.00 WIB')
+    };
+    const quotaEls = document.querySelectorAll('.app-topline__quota');
+    quotaEls.forEach(function (el) {
+      el.innerHTML =
+        '<span class="mono">KUOTA HARI INI</span>' +
+        '<span>' + remaining + ' dari ' + limit + ' tersisa · <em>Reset pukul 00.00</em></span>';
+    });
+  };
+
   PA.quotaInfo = function () {
-    PA.ensureQuota(true);
-    const limit = PA.state.dailyLimit;
-    const used = Math.min(PA.state.quota.count, limit);
+    PA.ensureQuota();
+    const limit = PA.state.quota.limit || PA.state.dailyLimit;
+    const used = Math.min(PA.state.quota.count || 0, limit);
+    const remaining = typeof PA.state.quota.remaining === 'number'
+      ? PA.state.quota.remaining
+      : Math.max(0, limit - used);
     return {
       used: used,
-      rawUsed: PA.state.quota.count,
+      rawUsed: PA.state.quota.count || 0,
       limit: limit,
-      remaining: Math.max(0, limit - PA.state.quota.count)
+      remaining: remaining,
+      resetAt: PA.state.quota.resetAt || '00.00 WIB'
     };
   };
 
   PA.consumeQuota = function () {
-    PA.ensureQuota(true);
-    PA.state.quota.count += 1;
-    PA.saveState();
     return PA.quotaInfo();
+  };
+
+  /* ---------- Backend API client ---------- */
+
+  PA.apiFetch = async function (path, options) {
+    const opts = options || {};
+    const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+    if (opts.auth !== false && PA.fb && typeof PA.fb.getIdToken === 'function') {
+      const token = await PA.fb.getIdToken({ allowAnonymous: opts.allowAnonymous !== false });
+      if (token) {
+        headers.Authorization = 'Bearer ' + token;
+      }
+    }
+    const fetchOpts = {
+      method: opts.method || 'GET',
+      headers: headers
+    };
+    if (opts.body !== undefined) {
+      fetchOpts.body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
+    }
+    const response = await fetch(path, fetchOpts);
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (error) {
+      data = null;
+    }
+    if (!response.ok) {
+      const err = new Error((data && data.error) || 'Permintaan gagal (' + response.status + ').');
+      err.status = response.status;
+      err.data = data;
+      throw err;
+    }
+    return data;
+  };
+
+  PA.syncHealth = async function () {
+    try {
+      const data = await PA.apiFetch('/api/health', { auth: false });
+      if (data && data.gateway) {
+        PA.state.health = data.gateway;
+        const pill = document.getElementById('status-pill');
+        if (pill) {
+          pill.title = data.status || 'Provider AI Aktif';
+          pill.setAttribute('data-gateway-active', data.gateway.active ? 'true' : 'false');
+        }
+      }
+    } catch {
+      // Keep default indicator if offline
+    }
+  };
+
+  PA.syncQuota = async function () {
+    try {
+      const data = await PA.apiFetch('/api/quota');
+      if (data && data.quota) {
+        PA.setQuotaFromServer(data.quota);
+      }
+    } catch {
+      // Ignore if auth is not ready yet
+    }
+  };
+
+  PA.syncPrdsFromFirestore = async function () {
+    if (!PA.fb || typeof PA.fb.loadPrds !== 'function') return [];
+    try {
+      const list = await PA.fb.loadPrds();
+      if (Array.isArray(list)) {
+        PA.state.prds = list;
+        PA.state.prdsLoaded = true;
+      }
+      return PA.state.prds;
+    } catch {
+      return PA.state.prds;
+    }
   };
 
   /* ---------- Draft helpers ---------- */
 
-  PA.createDraft = function (idea, projectType) {
+  PA.createDraft = function (idea, projectType, questions) {
     return {
       idea: String(idea || '').trim(),
       projectType: PA.PROJECT_TYPES[projectType] ? projectType : 'web-crud',
+      questions: Array.isArray(questions) && questions.length ? questions : null,
       answers: {},
       skipped: {},
       index: 0,
@@ -339,7 +318,6 @@
     const index = PA.state.prds.findIndex(function (item) { return item.id === prd.id; });
     if (index === -1) PA.state.prds.unshift(prd);
     else PA.state.prds[index] = prd;
-    PA.saveState();
   };
 
   /* ---------- Route-scoped timers ---------- */

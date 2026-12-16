@@ -1,0 +1,303 @@
+import crypto from 'node:crypto';
+import { Router, type Response } from 'express';
+import { testStoredProvider } from '../gateway/index.js';
+import { encryptSecret, maskApiKey } from '../lib/crypto.js';
+import {
+  readStore,
+  syncProviderDailyCounters,
+  todayKey,
+  toPublicProvider,
+  writeStore
+} from '../lib/store.js';
+import {
+  requireAdmin,
+  requireAuth,
+  type AuthenticatedRequest
+} from '../middleware/auth.js';
+import {
+  cleanInputString,
+  validateModelName,
+  validateProviderBaseUrl
+} from '../middleware/validate.js';
+import type { ProviderRecord } from '../types.js';
+
+export const adminRouter = Router();
+
+adminRouter.use('/admin', requireAuth, requireAdmin);
+
+adminRouter.get('/admin/providers', (_req: AuthenticatedRequest, res: Response) => {
+  const store = readStore();
+  if (syncProviderDailyCounters(store)) {
+    writeStore(store);
+  }
+  const providers = store.providers
+    .slice()
+    .sort((a, b) => a.priority - b.priority)
+    .map(toPublicProvider);
+
+  res.json({
+    providers,
+    dailyLimit: store.dailyLimit
+  });
+});
+
+adminRouter.post('/admin/providers', (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as Record<string, unknown> | undefined;
+  const name = cleanInputString(body?.name, 60);
+  const baseUrl = validateProviderBaseUrl(body?.baseUrl);
+  const model = validateModelName(body?.model);
+  const apiKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : '';
+  const isActive = body?.isActive === undefined ? true : Boolean(body.isActive);
+  const dailyLimitRaw = Number(body?.dailyLimit ?? 100);
+
+  if (name.length < 2) {
+    res.status(400).json({ error: 'Nama provider minimal 2 karakter.' });
+    return;
+  }
+  if (!baseUrl) {
+    res.status(400).json({ error: 'Base URL harus berupa alamat https:// yang valid.' });
+    return;
+  }
+  if (!model) {
+    res.status(400).json({ error: 'Nama model tidak valid.' });
+    return;
+  }
+  if (apiKey.length < 4 || apiKey.length > 300) {
+    res.status(400).json({ error: 'API key wajib diisi (4 sampai 300 karakter).' });
+    return;
+  }
+  if (!Number.isInteger(dailyLimitRaw) || dailyLimitRaw < 1 || dailyLimitRaw > 100000) {
+    res.status(400).json({ error: 'Batas harian provider harus angka bulat 1 sampai 100000.' });
+    return;
+  }
+
+  const store = readStore();
+  const maxPriority = store.providers.reduce((max, p) => Math.max(max, p.priority), 0);
+  const priorityRaw = body?.priority !== undefined ? Number(body.priority) : maxPriority + 1;
+  const priority =
+    Number.isInteger(priorityRaw) && priorityRaw >= 1 && priorityRaw <= 1000
+      ? priorityRaw
+      : maxPriority + 1;
+
+  const now = new Date().toISOString();
+  const record: ProviderRecord = {
+    id: `prov-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+    name,
+    baseUrl,
+    apiKeyEncrypted: encryptSecret(apiKey),
+    keyMask: maskApiKey(apiKey),
+    model,
+    priority,
+    isActive,
+    dailyLimit: dailyLimitRaw,
+    usedToday: 0,
+    usageDate: todayKey(),
+    cooldownUntil: 0,
+    createdAt: now,
+    updatedAt: now
+  };
+
+  store.providers.push(record);
+  store.providers.sort((a, b) => a.priority - b.priority);
+  store.providers.forEach((p, idx) => {
+    p.priority = idx + 1;
+  });
+  writeStore(store);
+
+  res.status(201).json({
+    provider: toPublicProvider(record)
+  });
+});
+
+adminRouter.patch('/admin/providers/reorder', (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as Record<string, unknown> | undefined;
+  const orderedIds = Array.isArray(body?.orderedIds)
+    ? body.orderedIds.filter((id): id is string => typeof id === 'string')
+    : null;
+
+  if (!orderedIds || orderedIds.length === 0) {
+    res.status(400).json({ error: 'Daftar orderedIds wajib diisi.' });
+    return;
+  }
+
+  const store = readStore();
+  const orderMap = new Map<string, number>();
+  orderedIds.forEach((id, idx) => orderMap.set(id, idx + 1));
+
+  let nextTail = orderedIds.length + 1;
+  store.providers.forEach((p) => {
+    const assigned = orderMap.get(p.id);
+    if (assigned !== undefined) {
+      p.priority = assigned;
+    } else {
+      p.priority = nextTail++;
+    }
+    p.updatedAt = new Date().toISOString();
+  });
+
+  store.providers.sort((a, b) => a.priority - b.priority);
+  store.providers.forEach((p, idx) => {
+    p.priority = idx + 1;
+  });
+  writeStore(store);
+
+  res.json({
+    providers: store.providers.map(toPublicProvider)
+  });
+});
+
+adminRouter.patch('/admin/providers/:id', (req: AuthenticatedRequest, res: Response) => {
+  const id = req.params.id;
+  const store = readStore();
+  const provider = store.providers.find((p) => p.id === id);
+  if (!provider) {
+    res.status(404).json({ error: 'Provider tidak ditemukan.' });
+    return;
+  }
+
+  const body = req.body as Record<string, unknown> | undefined;
+  if (body?.name !== undefined) {
+    const name = cleanInputString(body.name, 60);
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Nama provider minimal 2 karakter.' });
+      return;
+    }
+    provider.name = name;
+  }
+
+  if (body?.baseUrl !== undefined) {
+    const baseUrl = validateProviderBaseUrl(body.baseUrl);
+    if (!baseUrl) {
+      res.status(400).json({ error: 'Base URL harus berupa alamat https:// yang valid.' });
+      return;
+    }
+    provider.baseUrl = baseUrl;
+  }
+
+  if (body?.model !== undefined) {
+    const model = validateModelName(body.model);
+    if (!model) {
+      res.status(400).json({ error: 'Nama model tidak valid.' });
+      return;
+    }
+    provider.model = model;
+  }
+
+  if (typeof body?.apiKey === 'string' && body.apiKey.trim().length > 0) {
+    const apiKey = body.apiKey.trim();
+    if (apiKey.length < 4 || apiKey.length > 300) {
+      res.status(400).json({ error: 'API key harus 4 sampai 300 karakter.' });
+      return;
+    }
+    provider.apiKeyEncrypted = encryptSecret(apiKey);
+    provider.keyMask = maskApiKey(apiKey);
+  }
+
+  if (body?.isActive !== undefined) {
+    provider.isActive = Boolean(body.isActive);
+  }
+
+  if (body?.dailyLimit !== undefined) {
+    const dailyLimit = Number(body.dailyLimit);
+    if (!Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 100000) {
+      res.status(400).json({ error: 'Batas harian provider harus angka bulat 1 sampai 100000.' });
+      return;
+    }
+    provider.dailyLimit = dailyLimit;
+  }
+
+  if (body?.priority !== undefined) {
+    const priority = Number(body.priority);
+    if (!Number.isInteger(priority) || priority < 1 || priority > 1000) {
+      res.status(400).json({ error: 'Prioritas harus angka bulat minimal 1.' });
+      return;
+    }
+    provider.priority = priority;
+  }
+
+  if (body?.resetCooldown === true) {
+    provider.cooldownUntil = 0;
+  }
+
+  provider.updatedAt = new Date().toISOString();
+  store.providers.sort((a, b) => a.priority - b.priority);
+  store.providers.forEach((p, idx) => {
+    p.priority = idx + 1;
+  });
+  writeStore(store);
+
+  res.json({
+    provider: toPublicProvider(provider)
+  });
+});
+
+adminRouter.delete('/admin/providers/:id', (req: AuthenticatedRequest, res: Response) => {
+  const id = req.params.id;
+  const store = readStore();
+  const idx = store.providers.findIndex((p) => p.id === id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Provider tidak ditemukan.' });
+    return;
+  }
+
+  store.providers.splice(idx, 1);
+  store.providers.forEach((p, index) => {
+    p.priority = index + 1;
+  });
+  writeStore(store);
+
+  res.json({ deleted: true, id });
+});
+
+adminRouter.post('/admin/providers/:id/test', async (req: AuthenticatedRequest, res: Response) => {
+  const id = req.params.id;
+  const store = readStore();
+  const provider = store.providers.find((p) => p.id === id);
+  if (!provider) {
+    res.status(404).json({ error: 'Provider tidak ditemukan.' });
+    return;
+  }
+
+  const result = await testStoredProvider(provider);
+  res.status(result.ok ? 200 : 502).json(result);
+});
+
+adminRouter.get('/admin/logs', (_req: AuthenticatedRequest, res: Response) => {
+  const store = readStore();
+  const logs = store.usageLogs.slice(0, 100);
+  const errorCount = logs.filter((l) => l.statusCode >= 400).length;
+  const avgLatencyMs = logs.length
+    ? Math.round(logs.reduce((sum, l) => sum + l.latencyMs, 0) / logs.length)
+    : 0;
+  const usedProviders = new Set(logs.map((l) => l.providerId)).size;
+
+  res.json({
+    logs,
+    summary: {
+      totalRequests: logs.length,
+      errorCount,
+      avgLatencyMs,
+      usedProviders
+    }
+  });
+});
+
+adminRouter.get('/admin/settings', (_req: AuthenticatedRequest, res: Response) => {
+  const store = readStore();
+  res.json({ dailyLimit: store.dailyLimit });
+});
+
+adminRouter.patch('/admin/settings', (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as Record<string, unknown> | undefined;
+  const dailyLimit = Number(body?.dailyLimit);
+  if (!Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 20) {
+    res.status(400).json({ error: 'Batas generate harian harus angka bulat 1 sampai 20.' });
+    return;
+  }
+
+  const store = readStore();
+  store.dailyLimit = dailyLimit;
+  writeStore(store);
+
+  res.json({ dailyLimit: store.dailyLimit });
+});

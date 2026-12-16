@@ -82,10 +82,28 @@
     if (!prd.sample) PA.persistPrd(prd);
   }
 
+  async function saveVersionToStore(prd, newSections, note) {
+    if (!prd.sample && PA.fb && typeof PA.fb.addPrdVersion === 'function') {
+      const savedVersion = await PA.fb.addPrdVersion(prd, newSections, note);
+      prd.sections = PA.cloneSections(newSections);
+      prd.currentVersion = savedVersion.n;
+      prd.updatedAt = savedVersion.createdAt;
+      prd.versions.push(savedVersion);
+      PA.persistPrd(prd);
+      return savedVersion.n;
+    }
+    const n = addNewVersion(prd, newSections, note);
+    persistPrd(prd);
+    return n;
+  }
+
   /* ---------- Export dialog ---------- */
+
+  const exportCache = new Map();
 
   function openExportDialog(prd, versionNumber, sections) {
     let active = 'prd';
+    let loadingKind = null;
     const dlg = document.getElementById('app-dialog');
     const tabs = [
       { kind: 'prd', label: 'PRD.md' },
@@ -93,8 +111,50 @@
       { kind: 'claude', label: 'CLAUDE.md' }
     ];
 
+    function cacheKey(kind) {
+      return (prd.id || 'sample') + ':v' + versionNumber + ':' + kind;
+    }
+
     function currentDoc() {
+      const cached = exportCache.get(cacheKey(active));
+      if (cached) return cached;
       return PA.buildExportDoc(active, prd, sections, versionNumber);
+    }
+
+    function ensureRemoteExport(kind) {
+      if (kind === 'prd' || prd.sample) return;
+      const key = cacheKey(kind);
+      if (exportCache.has(key)) return;
+      loadingKind = kind;
+      render();
+      PA.apiFetch('/api/export/agents', {
+        method: 'POST',
+        body: {
+          format: kind,
+          title: prd.title,
+          projectType: prd.projectType,
+          sections: sections
+        }
+      })
+        .then(function (res) {
+          if (res && typeof res.content === 'string' && res.content.trim()) {
+            const base = PA.buildExportDoc(kind, prd, sections, versionNumber);
+            exportCache.set(key, {
+              kind: kind,
+              filename: res.filename || base.filename,
+              label: base.label,
+              description: base.description,
+              content: res.content.trim()
+            });
+          }
+        })
+        .catch(function () {
+          // Fall back to deterministic template builder when unavailable
+        })
+        .finally(function () {
+          if (loadingKind === kind) loadingKind = null;
+          if (dlg && dlg.open) render();
+        });
     }
 
     function handleClick(event) {
@@ -102,6 +162,7 @@
       if (tab) {
         active = tab.getAttribute('data-export-tab');
         render();
+        ensureRemoteExport(active);
         const nextTab = dlg.querySelector('[data-export-tab="' + active + '"]');
         if (nextTab) nextTab.focus();
         return;
@@ -124,6 +185,7 @@
 
     function render() {
       const doc = currentDoc();
+      const isLoading = loadingKind === active;
       const tabButtons = tabs.map(function (item) {
         const selected = item.kind === active;
         return '<button class="export-tab" type="button" data-export-tab="' + item.kind + '" aria-pressed="' + (selected ? 'true' : 'false') + '">' + item.label + '</button>';
@@ -133,7 +195,7 @@
         title: 'Ekspor dokumen PRD',
         body:
           '<div class="export-tabs" role="group" aria-label="Pilih dokumen ekspor">' + tabButtons + '</div>' +
-          '<p class="export-note" id="export-desc">' + e(doc.description) + '</p>' +
+          '<p class="export-note" id="export-desc">' + e(isLoading ? 'Menyusun ' + doc.filename + ' dari PRD melalui AI...' : doc.description) + '</p>' +
           '<div id="export-panel">' +
             '<pre class="export-preview" tabindex="0" aria-label="Pratinjau ' + doc.filename + '">' + e(doc.content) + '</pre>' +
             '<div class="export-meta"><span>' + doc.filename + '</span><span>' + doc.content.length.toLocaleString('id-ID') + ' karakter · versi ' + versionNumber + '</span></div>' +
@@ -141,8 +203,8 @@
         foot:
           '<div class="export-dialog__foot">' +
             '<button class="btn btn--ghost btn--sm" type="button" data-dialog-close>Tutup</button>' +
-            '<button class="btn btn--outline btn--sm" type="button" data-export-copy>Salin</button>' +
-            '<button class="btn btn--primary btn--sm" type="button" data-export-download>Unduh ' + doc.filename + '</button>' +
+            '<button class="btn btn--outline btn--sm" type="button" data-export-copy' + (isLoading ? ' disabled' : '') + '>Salin</button>' +
+            '<button class="btn btn--primary btn--sm" type="button" data-export-download' + (isLoading ? ' disabled' : '') + '>Unduh ' + doc.filename + '</button>' +
           '</div>'
       });
       PA.setDialog(html, { onClick: handleClick });
@@ -371,7 +433,22 @@
   }
 
   PA.bindEditor = function (main, ctx) {
+    const queryId = ctx && ctx.query ? ctx.query.get('id') : '';
+    const isSample = ctx && ctx.query && ctx.query.get('sample') === '1';
     const prd = getPrd(ctx);
+
+    if (!isSample && queryId && (!prd || !prd.versionsLoaded) && PA.fb && typeof PA.fb.loadPrdById === 'function') {
+      PA.fb.loadPrdById(queryId).then(function (loaded) {
+        if (!loaded) return;
+        PA.persistPrd(loaded);
+        if (main.isConnected) {
+          refreshEditor(main, ctx);
+        }
+      }).catch(function () {
+        // Keep current view if offline
+      });
+    }
+
     if (!prd) return;
     const display = getDisplay(prd);
 
@@ -480,7 +557,7 @@
     });
 
     main.querySelectorAll('[data-edit-form]').forEach(function (form) {
-      form.addEventListener('submit', function (event) {
+      form.addEventListener('submit', async function (event) {
         event.preventDefault();
         if (editorUi.busy) return;
         const id = form.getAttribute('data-edit-form');
@@ -507,63 +584,96 @@
         const newSections = prd.sections.map(function (s) {
           return s.id === id ? { id: s.id, title: s.title, content: value } : { id: s.id, title: s.title, content: s.content };
         });
-        const n = addNewVersion(prd, newSections, 'Edit manual: ' + existing.title);
-        persistPrd(prd);
-        editorUi.editing = null;
-        editorUi.regenOpen = null;
-        editorUi.viewVersion = null;
-        refreshEditor(main, ctx);
-        PA.toast('Bagian "' + existing.title + '" disimpan sebagai Versi ' + n + '.');
+        try {
+          const n = await saveVersionToStore(prd, newSections, 'Edit manual: ' + existing.title);
+          editorUi.editing = null;
+          editorUi.regenOpen = null;
+          editorUi.viewVersion = null;
+          refreshEditor(main, ctx);
+          PA.toast('Bagian "' + existing.title + '" disimpan sebagai Versi ' + n + '.');
+        } catch (error) {
+          if (errorEl) {
+            errorEl.textContent = 'Gagal menyimpan perubahan ke Firestore. Coba lagi sebentar.';
+            errorEl.hidden = false;
+          }
+        }
       });
     });
 
     main.querySelectorAll('[data-regen-form]').forEach(function (form) {
-      form.addEventListener('submit', function (event) {
+      form.addEventListener('submit', async function (event) {
         event.preventDefault();
         if (editorUi.busy) return;
         const id = form.getAttribute('data-regen-form');
         const input = form.querySelector('[data-regen-input]');
         const instruction = input ? input.value.trim() : '';
+        const section = prd.sections.find(function (s) { return s.id === id; });
+        if (!section) return;
+
         editorUi.editing = null;
         editorUi.regenOpen = null;
         editorUi.busy = id;
         refreshEditor(main, ctx);
-        PA.after(function () {
-          const section = prd.sections.find(function (s) { return s.id === id; });
-          if (!section) {
-            editorUi.busy = null;
-            return;
+
+        try {
+          let newContent = '';
+          if (prd.sample) {
+            newContent = PA.regenerateSectionContent(prd, id, instruction);
+          } else {
+            const res = await PA.apiFetch('/api/prd/regenerate-section', {
+              method: 'POST',
+              body: {
+                title: prd.title,
+                projectType: prd.projectType,
+                idea: prd.idea || '',
+                answers: prd.answers || {},
+                sectionId: id,
+                currentContent: section.content,
+                instruction: instruction
+              }
+            });
+            newContent = res && typeof res.content === 'string' ? res.content : '';
           }
-          const newContent = PA.regenerateSectionContent(prd, id, instruction);
+
+          if (!newContent) {
+            throw new Error('Konten baru kosong.');
+          }
+
           const newSections = prd.sections.map(function (s) {
             return s.id === id ? { id: s.id, title: s.title, content: newContent } : { id: s.id, title: s.title, content: s.content };
           });
-          const n = addNewVersion(prd, newSections, 'Regenerate: ' + section.title);
-          persistPrd(prd);
+          const n = await saveVersionToStore(prd, newSections, 'Regenerate: ' + section.title);
           editorUi.busy = null;
           editorUi.editing = null;
           editorUi.regenOpen = null;
           editorUi.viewVersion = null;
           refreshEditor(main, ctx, '[data-action="regen"][data-section="' + id + '"]');
           PA.toast('Bagian "' + section.title + '" dibuat ulang sebagai Versi ' + n + '.');
-        }, 1250);
+        } catch (error) {
+          editorUi.busy = null;
+          refreshEditor(main, ctx, '[data-action="regen"][data-section="' + id + '"]');
+          PA.toast((error && error.message) || 'Server sedang sibuk, coba lagi sebentar.');
+        }
       });
     });
 
     const restoreBtn = main.querySelector('[data-action="restore-version"]');
     if (restoreBtn) {
-      restoreBtn.addEventListener('click', function () {
+      restoreBtn.addEventListener('click', async function () {
         if (editorUi.busy) return;
         const oldVersion = display.version;
         const newSections = PA.cloneSections(display.sections);
-        const n = addNewVersion(prd, newSections, 'Pulihkan dari Versi ' + oldVersion);
-        persistPrd(prd);
-        editorUi.viewVersion = null;
-        editorUi.editing = null;
-        editorUi.regenOpen = null;
-        editorUi.busy = null;
-        refreshEditor(main, ctx);
-        PA.toast('Versi ' + oldVersion + ' dipulihkan sebagai Versi ' + n + '.');
+        try {
+          const n = await saveVersionToStore(prd, newSections, 'Pulihkan dari Versi ' + oldVersion);
+          editorUi.viewVersion = null;
+          editorUi.editing = null;
+          editorUi.regenOpen = null;
+          editorUi.busy = null;
+          refreshEditor(main, ctx);
+          PA.toast('Versi ' + oldVersion + ' dipulihkan sebagai Versi ' + n + '.');
+        } catch (error) {
+          PA.toast('Gagal memulihkan versi. Coba lagi sebentar.');
+        }
       });
     }
 

@@ -1,0 +1,108 @@
+export type ProjectTypeId = 'web-crud' | 'mobile-app' | 'landing-page' | 'chatbot';
+
+export type PrdSectionId =
+  | 'ringkasan'
+  | 'masalah'
+  | 'persona'
+  | 'fitur'
+  | 'alur'
+  | 'teknis'
+  | 'data'
+  | 'nonfungsional'
+  | 'outscope'
+  | 'asumsi';
+
+export interface PrdSection {
+  id: PrdSectionId;
+  title: string;
+  content: string;
+}
+
+export interface ClarifyQuestion {
+  id: string;
+  tag: string;
+  question: string;
+  help: string;
+  placeholder: string;
+  quickPicks: string[];
+}
+
+export interface TaskPromptItem {
+  n: number;
+  num: string;
+  title: string;
+  tag: string;
+  text: string;
+}
+
+export interface ProviderRecord {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiKeyEncrypted: string;
+  keyMask: string;
+  model: string;
+  priority: number;
+  isActive: boolean;
+  dailyLimit: number;
+  usedToday: number;
+  usageDate: string;
+  cooldownUntil: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicProviderDto {
+  id: string;
+  name: string;
+  baseUrl: string;
+  keyMask: string;
+  model: string;
+  priority: number;
+  isActive: boolean;
+  dailyLimit: number;
+  usedToday: number;
+  cooldownUntil: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UsageLogRecord {
+  id: string;
+  providerId: string;
+  providerName: string;
+  kind: 'clarify' | 'generate' | 'regenerate' | 'tasks' | 'export' | 'test';
+  statusCode: number;
+  tokens: number;
+  latencyMs: number;
+  createdAt: string;
+}
+
+export interface QuotaEntry {
+  date: string;
+  count: number;
+}
+
+export interface QuotaStatus {
+  used: number;
+  limit: number;
+  remaining: number;
+  resetAt: string;
+  date: string;
+}
+
+export interface ServerStoreData {
+  dailyLimit: number;
+  providers: ProviderRecord[];
+  usageLogs: UsageLogRecord[];
+  quotasByUid: Record<string, QuotaEntry>;
+  quotasByIp: Record<string, QuotaEntry>;
+}
+
+export interface AuthUser {
+  uid: string;
+  email: string | null;
+  emailVerified: boolean;
+  isAnonymous: boolean;
+  isAdmin: boolean;
+}
