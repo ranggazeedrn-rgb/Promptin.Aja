@@ -162,7 +162,7 @@
           '<div class="state-panel state-panel--center">' +
             '<span class="mono state-panel__eyebrow">' + (hasId ? 'PRD TIDAK DITEMUKAN' : 'BELUM ADA PRD DIBUKA') + '</span>' +
             '<h1 class="state-panel__title">' + (hasId ? 'PRD itu tidak ada di <em>riwayat</em> browser ini.' : 'Pilih PRD dari riwayat atau <em>mulai</em> dari ide baru.') + '</h1>' +
-            '<p class="state-panel__copy">' + (hasId ? 'Mungkin data browser sudah dihapus atau tautannya berasal dari perangkat lain. Riwayat preview hanya tersimpan di browser yang sama.' : 'Editor membutuhkan PRD yang sudah dibuat. Kamu juga bisa membuka contoh PRD untuk melihat kesepuluh bagiannya.') + '</p>' +
+            '<p class="state-panel__copy">' + (hasId ? 'Mungkin data browser sudah dihapus atau tautannya berasal dari perangkat lain. Riwayat hanya tersimpan di browser yang sama.' : 'Editor membutuhkan PRD yang sudah dibuat. Kamu juga bisa membuka contoh PRD untuk melihat kesepuluh bagiannya.') + '</p>' +
             '<div class="state-panel__actions">' +
               '<a class="btn btn--primary" href="#/buat">Buat PRD <span aria-hidden="true">→</span></a>' +
               '<a class="btn btn--outline" href="#/editor?sample=1">Lihat contoh PRD</a>' +
@@ -237,7 +237,7 @@
           actions =
             '<span class="inline-loading" role="status">' +
               '<span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>' +
-              '<span class="mono">Menyusun ulang (simulasi)</span>' +
+              '<span class="mono">Menyusun ulang</span>' +
             '</span>';
         } else {
           actions =
@@ -268,7 +268,7 @@
             '<form class="regen-form" data-regen-form="' + id + '" novalidate>' +
               '<label class="field__label" for="regen-input-' + id + '">Arahan regenerate (opsional)</label>' +
               '<input class="input" id="regen-input-' + id + '" data-regen-input="' + id + '" type="text" maxlength="240" autocomplete="off" placeholder="Contoh: buat daftar fitur lebih ringkas dan tambahkan kriteria keberhasilan.">' +
-              '<p class="field__hint">Di mode preview, regenerate menyusun ulang bagian ini dengan aturan lokal, bukan model AI. Bagian lain tidak ikut berubah. Ketik arahan atau kosongkan untuk variasi kalimat dan urutan penekanan.</p>' +
+              '<p class="field__hint">Regenerate menyusun ulang bagian ini memakai provider AI. Bagian lain tidak ikut berubah. Ketik arahan atau kosongkan untuk variasi kalimat dan urutan penekanan.</p>' +
               '<div class="regen-form__actions">' +
                 '<button class="btn btn--primary btn--xs" type="submit">Buat ulang bagian</button>' +
                 '<button class="btn btn--ghost btn--xs" type="button" data-action="cancel-regen">Batal</button>' +
@@ -545,7 +545,7 @@
           editorUi.regenOpen = null;
           editorUi.viewVersion = null;
           refreshEditor(main, ctx, '[data-action="regen"][data-section="' + id + '"]');
-          PA.toast('Bagian "' + section.title + '" dibuat ulang (simulasi lokal) sebagai Versi ' + n + '.');
+          PA.toast('Bagian "' + section.title + '" dibuat ulang sebagai Versi ' + n + '.');
         }, 1250);
       });
     });

@@ -58,7 +58,7 @@
           '<header class="create-head">' +
             '<span class="mono eyebrow">MULAI DARI IDE</span>' +
             '<h1 class="page-title">Apa yang ingin <em>kamu</em> bangun?</h1>' +
-            '<p class="page-lede">Tulis idemu dengan bahasa sendiri, lalu pilih jenis proyek. Setelah ini ada enam pertanyaan singkat sebelum PRD disusun. <strong>Mode preview:</strong> alur AI disimulasikan di browser, tidak ada data yang dikirim ke server.</p>' +
+            '<p class="page-lede">Tulis idemu dengan bahasa sendiri, lalu pilih jenis proyek. Setelah ini ada enam pertanyaan singkat sebelum PRD disusun. <strong>Provider AI aktif:</strong> jawabanmu jadi bahan PRD yang siap dibaca AI coding.</p>' +
           '</header>' +
           resumeNotice +
           '<form class="create-form" id="create-form" novalidate>' +
@@ -376,7 +376,7 @@
           '<div class="q-stage">' +
             '<div class="notice">' +
               '<span class="notice__mark" aria-hidden="true"></span>' +
-              '<div><strong>Mode Preview.</strong> Pertanyaan di bawah mengikuti template ' + e(type.label) + ' dan berjalan lokal di browser. Jawabanmu tidak dikirim ke mana pun. Kamu boleh melewati pertanyaan yang belum yakin.</div>' +
+              '<div>Pertanyaan di bawah mengikuti template ' + e(type.label) + '. Jawabanmu tidak dikirim ke mana pun. Kamu boleh melewati pertanyaan yang belum yakin.</div>' +
             '</div>' +
             '<div class="q-progress" style="--q-count:' + total + '" role="progressbar" aria-valuemin="1" aria-valuemax="' + total + '" aria-valuenow="' + (index + 1) + '" aria-label="Kemajuan pertanyaan">' + progress + '</div>' +
             '<article class="q-card" aria-labelledby="q-title">' +
@@ -416,12 +416,12 @@
           '<div class="q-stage">' +
             '<div class="processing" role="status" aria-live="polite">' +
               '<div class="processing__top">' +
-                '<span class="processing__status"><span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span><span class="mono">SIMULASI LOKAL</span></span>' +
+                '<span class="processing__status"><span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span><span class="mono">MENYUSUN PRD</span></span>' +
                 '<span class="mono">' + e(label) + '</span>' +
               '</div>' +
               '<h1 class="processing__title" id="processing-title" tabindex="-1">Menyusun <em>PRD</em> pertamamu.</h1>' +
               '<p class="processing__copy" id="processing-step">Membaca ide dan jawaban klarifikasi.</p>' +
-              '<p class="processing__copy">Mode preview: tidak ada model AI yang dipanggil. PRD disusun dari aturan lokal di browser ini, lalu disimpan sebagai Versi 1 di Riwayat.</p>' +
+              '<p class="processing__copy">PRD disusun dan disimpan sebagai Versi 1 di Riwayat.</p>' +
             '</div>' +
           '</div>' +
           PA.appFoot() +

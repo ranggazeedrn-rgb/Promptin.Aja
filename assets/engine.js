@@ -571,7 +571,7 @@
     const info = describePrd(prd, sections);
     const head = '# ' + prd.title + '\n\n' +
       '> Jenis proyek: ' + info.type.label + ' · Versi: ' + versionNumber + ' · Diperbarui: ' + PA.formatDateTime(prd.updatedAt) + '\n' +
-      '> Dibuat dengan Promptin.Aja mode preview. Alur AI disimulasikan di browser.\n';
+      '> Dibuat dengan Promptin.Aja.\n';
     const body = info.sections.map(function (section) {
       return '## ' + section.n + '. ' + section.title + '\n\n' + section.content.trim();
     }).join('\n\n');
@@ -596,7 +596,7 @@
       '## Kebutuhan teknis\n\n' + get('teknis') + '\n\n' +
       '## Batas ruang lingkup\n\n' + get('outscope') + '\n\n' +
       '## Asumsi dan risiko\n\n' + get('asumsi') + '\n\n' +
-      '---\n\nDibuat dengan Promptin.Aja mode preview. Alur AI disimulasikan di browser.\n';
+      '---\n\nDibuat dengan Promptin.Aja.\n';
   }
 
   function buildClaudeMarkdown(prd, sections, versionNumber) {
@@ -623,7 +623,7 @@
       '2. Rencanakan perubahan sekecil mungkin dan sebutkan berkas yang akan disentuh.\n' +
       '3. Implementasikan lalu uji alur utama dan kasus tepi.\n' +
       '4. Laporkan hasil, keterbatasan, dan risiko yang belum terverifikasi.\n\n' +
-      '---\n\nDibuat dengan Promptin.Aja mode preview. Alur AI disimulasikan di browser.\n';
+      '---\n\nDibuat dengan Promptin.Aja.\n';
   }
 
   PA.buildExportDoc = function (kind, prd, sections, versionNumber) {

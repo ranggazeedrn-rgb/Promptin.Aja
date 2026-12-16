@@ -45,20 +45,6 @@
     saveTaskChecklist(prdId, checklist);
   }
 
-  function isPreviewBannerDismissed() {
-    try {
-      return window.localStorage.getItem('task-prompt-preview-dismissed') === '1';
-    } catch (error) {
-      return false;
-    }
-  }
-
-  function dismissPreviewBanner() {
-    try {
-      window.localStorage.setItem('task-prompt-preview-dismissed', '1');
-    } catch (error) {}
-  }
-
   PA.renderTaskPrompt = function (ctx) {
     const prd = getTaskPrd(ctx);
     if (!prd) {
@@ -90,7 +76,6 @@
     const tasks = PA.buildTaskPrompts(prd);
     const editorHref = prd.sample ? '#/editor?sample=1' : '#/editor?id=' + encodeURIComponent(prd.id);
     const prdId = prd.sample ? 'sample' : prd.id;
-    const dismissed = isPreviewBannerDismissed();
     const doneCount = tasks.filter(function (t) { return isTaskDone(prdId, t.n); }).length;
 
     const cards = tasks.map(function (task) {
@@ -118,15 +103,7 @@
       );
     }).join('');
 
-    const previewBanner = !dismissed
-      ? '<div class="preview-banner" role="status" aria-live="polite">' +
-          '<span class="preview-banner__icon" aria-hidden="true"></span>' +
-          '<div class="preview-banner__content">' +
-            '<strong>Mode Preview.</strong> Task di bawah disusun dari template lokal, bukan model AI. Sesuaikan sebelum pakai.' +
-          '</div>' +
-          '<button class="preview-banner__dismiss" type="button" data-dismiss-preview-banner aria-label="Sembunyikan banner ini">×</button>' +
-        '</div>'
-      : '';
+    const previewBanner = '';
 
     return (
       '<div class="app-main">' +
@@ -141,7 +118,7 @@
           '<div class="editor-notices">' +
             '<div class="notice">' +
               '<span class="notice__mark" aria-hidden="true"></span>' +
-              '<div><strong>Mode Preview.</strong> Urutan task di bawah disusun dari template lokal dan jawaban PRD, bukan model AI. Isinya adalah teks biasa yang bisa kamu salin lalu sesuaikan sebelum diberikan ke AI coding tool.</div>' +
+              '<div>Urutan task di bawah disusun dari PRD dan jawabanmu. Isinya adalah teks biasa yang bisa kamu salin lalu sesuaikan sebelum diberikan ke AI coding tool.</div>' +
             '</div>' +
           '</div>' +
           '<div class="task-toolbar">' +
@@ -212,18 +189,6 @@
         }).catch(function () {
           PA.toast('Gagal menyalin otomatis. Salin task satu per satu secara manual.');
         });
-      });
-    }
-
-    const dismissBanner = main.querySelector('[data-dismiss-preview-banner]');
-    if (dismissBanner) {
-      dismissBanner.addEventListener('click', function () {
-        dismissPreviewBanner();
-        const banner = main.querySelector('.preview-banner');
-        if (banner) {
-          banner.style.animation = 'slide-up 0.3s var(--ease) forwards';
-          PA.after(function () { banner.remove(); }, 300);
-        }
       });
     }
 

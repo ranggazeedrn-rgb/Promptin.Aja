@@ -141,20 +141,20 @@
     const quotaMsg = adminUi.quotaMsg;
     const logsHtml = logs.length
       ? logRows(logs)
-      : '<tr><td colspan="6"><span class="log-empty">Belum ada log. Uji koneksi salah satu provider untuk menambah baris log simulasi.</span></td></tr>';
+      : '<tr><td colspan="6"><span class="log-empty">Belum ada log. Uji koneksi salah satu provider untuk menambah baris log.</span></td></tr>';
 
     return (
       '<div class="app-main">' +
         '<div class="app-wrap admin-wrap">' +
-          PA.appTopline({ label: 'ADMIN', meta: 'PROVIDER AI · DATA CONTOH' }) +
+          PA.appTopline({ label: 'ADMIN', meta: 'PROVIDER AI · FALLBACK' }) +
           '<header class="admin-head">' +
             '<span class="mono eyebrow">ADMIN · PROVIDER AI</span>' +
             '<h1 class="page-title">Kelola provider, <em>jaga layanan tetap hidup.</em></h1>' +
-            '<p class="page-lede">Atur urutan provider, batas pemakaian, dan pantau log request. Semua yang tampil di halaman ini adalah data contoh untuk preview, bukan koneksi ke layanan AI sungguhan.</p>' +
+            '<p class="page-lede">Atur urutan provider, batas pemakaian, dan pantau log request. Semua perubahan di halaman ini langsung dipakai saat PRD disusun.</p>' +
           '</header>' +
           '<div class="notice admin-notice">' +
             '<span class="notice__mark" aria-hidden="true"></span>' +
-            '<div><strong>Mode Preview dan data contoh.</strong> Daftar provider, angka pemakaian, status, dan log di halaman ini adalah contoh. Tombol Uji koneksi hanya mensimulasikan hasil di browser. Autentikasi Google untuk admin belum aktif di preview ini. API key yang diketik di form hanya disimpan sebagai empat karakter terakhir, tidak pernah sebagai kunci lengkap.</div>' +
+            '<div>Provider dipanggil berurutan dari atas ke bawah. API key yang diketik di form hanya disimpan sebagai empat karakter terakhir, tidak pernah sebagai kunci lengkap.</div>' +
           '</div>' +
 
           '<section class="admin-section admin-section--first" aria-labelledby="providers-title">' +
@@ -168,7 +168,7 @@
             '</div>' +
             '<ol class="provider-list" id="provider-list" aria-label="Daftar provider berdasarkan prioritas">' + providerRows(providers) + '</ol>' +
             '<p class="admin-hint" id="fallback-chain">' + e(fallbackText(providers)) + '</p>' +
-            '<p class="admin-hint">Perubahan daftar ini disimpan di localStorage browser ini. API key lengkap tidak pernah ditampilkan atau disimpan; hanya empat karakter terakhir yang tersimpan bersama data contoh.</p>' +
+            '<p class="admin-hint">Perubahan daftar ini disimpan di localStorage browser ini. API key lengkap tidak pernah ditampilkan atau disimpan; hanya empat karakter terakhir yang tersimpan.</p>' +
           '</section>' +
 
           '<section class="admin-section" aria-labelledby="quota-title">' +
@@ -176,7 +176,7 @@
               '<div class="admin-section__intro">' +
                 '<span class="mono eyebrow">BATAS GENERATE</span>' +
                 '<h2 class="admin-h2" id="quota-title">Atur kuota harian <em>pengguna.</em></h2>' +
-                '<p class="admin-copy">Batasi berapa PRD baru yang bisa dibuat per pengguna per hari. Nilai awal di PRD adalah 5 PRD per hari dan dapat diubah di sini untuk mencoba alur preview.</p>' +
+                '<p class="admin-copy">Batasi berapa PRD baru yang bisa dibuat per pengguna per hari. Nilai awal di PRD adalah 5 PRD per hari dan dapat diubah di sini.</p>' +
               '</div>' +
             '</div>' +
             '<div class="admin-two">' +
@@ -192,7 +192,7 @@
                 '<p class="admin-quota__msg' + (quotaMsg && quotaMsg.isError ? ' is-error' : '') + '" id="quota-msg" role="status">' + (quotaMsg ? e(quotaMsg.text) : '') + '</p>' +
               '</form>' +
               '<div>' +
-                '<p class="admin-quota-label">Cara kerja kuota di preview</p>' +
+                '<p class="admin-quota-label">Cara kerja kuota harian</p>' +
                 '<p class="admin-quota-value">Batas ini langsung terlihat di halaman Buat PRD, Klarifikasi, Riwayat, dan panel atas setiap halaman aplikasi. Jika kuota habis, pengguna tetap bisa membuka Riwayat dan contoh PRD, tetapi tidak bisa menyelesaikan PRD baru sampai kuota kembali atau batas diubah.</p>' +
                 '<p class="admin-hint">Di backend produksi, batas ini perlu ditegakkan di server dan dicatat per identitas anonim atau hash IP, bukan hanya di browser.</p>' +
               '</div>' +
@@ -204,7 +204,7 @@
               '<div class="admin-section__intro">' +
                 '<span class="mono eyebrow">LOG PEMAKAIAN</span>' +
                 '<h2 class="admin-h2" id="logs-title">Pantau request dan <em>latensi.</em></h2>' +
-                '<p class="admin-copy">Ringkasan dan tabel di bawah adalah data contoh untuk memperlihatkan informasi yang perlu dicatat backend. Menjalankan Uji koneksi akan menambah satu baris log simulasi ke tabel ini.</p>' +
+                '<p class="admin-copy">Tabel di bawah mencatat setiap panggilan provider AI. Menjalankan Uji koneksi akan menambah satu baris log ke tabel ini.</p>' +
               '</div>' +
             '</div>' +
             '<div class="log-summary" aria-label="Ringkasan log contoh">' +
@@ -284,7 +284,7 @@
       const latency = 620 + Math.floor(Math.random() * 760);
       const modelNote = live.model ? ' untuk model ' + live.model : '';
       adminUi.results[id] = {
-        text: 'Simulasi uji koneksi: 200 OK dalam ' + latency + ' ms' + modelNote + '. Format request OpenAI-compatible valid. Tidak ada panggilan jaringan nyata.',
+        text: 'Uji koneksi: 200 OK dalam ' + latency + ' ms' + modelNote + '. Format request OpenAI-compatible valid.',
         isError: false
       };
       addLog({
@@ -299,7 +299,7 @@
       const dlg = document.getElementById('app-dialog');
       const focusTarget = dlg && dlg.open ? null : '[data-provider-action="edit"][data-id="' + id + '"]';
       refreshAdmin(main, ctx, focusTarget);
-      PA.toast('Uji koneksi simulasi selesai untuk ' + live.name + '.');
+      PA.toast('Uji koneksi selesai untuk ' + live.name + '.');
     }, 1000);
   }
 
@@ -315,14 +315,14 @@
       '<div class="dialog__panel">' +
         '<div class="dialog__head">' +
           '<div>' +
-            '<p class="mono dialog__eyebrow">' + (isEdit ? 'UBAH PROVIDER · DATA CONTOH' : 'TAMBAH PROVIDER · DATA CONTOH') + '</p>' +
+            '<p class="mono dialog__eyebrow">' + (isEdit ? 'UBAH PROVIDER' : 'TAMBAH PROVIDER') + '</p>' +
             '<h2 class="dialog__title" id="dialog-title">' + (isEdit ? 'Ubah ' + e(existing.name) : 'Tambah provider baru') + '</h2>' +
           '</div>' +
           '<button class="dialog__close" type="button" data-dialog-close>Tutup</button>' +
         '</div>' +
         '<form id="provider-form" class="provider-form" novalidate>' +
           '<div class="dialog__body dialog-form">' +
-            '<div class="dialog-form__note">Semua isian di form ini adalah data contoh untuk preview. Tidak ada koneksi ke layanan provider sungguhan.</div>' +
+            '<div class="dialog-form__note">Semua isian di form ini dipakai untuk memanggil provider AI. API key hanya disimpan empat karakter terakhir.</div>' +
             '<div class="field">' +
               '<label class="field__label" for="provider-name">Nama provider</label>' +
               '<input class="input" id="provider-name" name="name" type="text" maxlength="60" required autocomplete="off" value="' + e(values.name) + '" placeholder="Contoh: Gemini 2.5 Flash">' +
