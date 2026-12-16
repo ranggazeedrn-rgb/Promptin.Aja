@@ -3,7 +3,7 @@
 
   const PA = window.Promptin;
 
-  const LANDING_ANCHORS = ['cara-kerja', 'template', 'tanya-jawab', 'contoh', 'beranda'];
+  const LANDING_ANCHORS = ['beranda'];
 
   const APP_NAV = [
     { key: 'buat', label: 'Buat PRD', href: '#/buat' },
@@ -12,9 +12,21 @@
   ];
 
   const LANDING_NAV = [
-    { label: 'Cara Kerja', href: '#cara-kerja' },
-    { label: 'Template', href: '#template' },
-    { label: 'Tanya Jawab', href: '#tanya-jawab' }
+    { key: 'cara-kerja', label: 'Cara Kerja', href: '#/cara-kerja' },
+    { key: 'template', label: 'Template', href: '#/template' },
+    { key: 'faq', label: 'Tanya Jawab', href: '#/faq' }
+  ];
+
+  const INFO_PAGES = ['landing', 'cara-kerja', 'template', 'faq'];
+
+  const MOBILE_NAV = [
+    { key: '', label: 'Beranda', href: '#/' },
+    { key: 'cara-kerja', label: 'Cara Kerja', href: '#/cara-kerja' },
+    { key: 'template', label: 'Template', href: '#/template' },
+    { key: 'faq', label: 'Tanya Jawab', href: '#/faq' },
+    { key: 'buat', label: 'Buat PRD', href: '#/buat' },
+    { key: 'riwayat', label: 'Riwayat', href: '#/riwayat' },
+    { key: 'admin', label: 'Admin', href: '#/admin' }
   ];
 
   let currentKey = null;
@@ -66,7 +78,10 @@
       '/editor': 'editor',
       '/task-prompt': 'task',
       '/riwayat': 'riwayat',
-      '/admin': 'admin'
+      '/admin': 'admin',
+      '/cara-kerja': 'cara-kerja',
+      '/template': 'template',
+      '/faq': 'faq'
     };
     const page = pages[path] || 'notfound';
     const key = page === 'landing' ? 'landing' : page + '|' + path + (search ? '?' + search : '');
@@ -86,44 +101,40 @@
     if (page === 'create' || page === 'clarify' || page === 'editor' || page === 'task') return 'buat';
     if (page === 'riwayat') return 'riwayat';
     if (page === 'admin') return 'admin';
+    if (page === 'cara-kerja') return 'cara-kerja';
+    if (page === 'template') return 'template';
+    if (page === 'faq') return 'faq';
     return '';
   }
 
   function buildChrome(page, ctx) {
-    const isLanding = page === 'landing';
     const activeKey = activeNavKey(page, ctx);
+    const isInfo = INFO_PAGES.indexOf(page) !== -1;
 
-    if (isLanding) {
-      document.getElementById('primary-nav').innerHTML = LANDING_NAV.map(function (item) {
-        return '<a class="nav-link" href="' + item.href + '">' + item.label + '</a>';
+    if (isInfo) {
+      const nav = LANDING_NAV.concat([{ key: 'buat', label: 'Buat PRD', href: '#/buat' }]);
+      document.getElementById('primary-nav').innerHTML = nav.map(function (item) {
+        const current = item.key === activeKey;
+        return '<a class="nav-link" href="' + item.href + '"' + (current ? ' aria-current="page"' : '') + '>' + item.label + '</a>';
       }).join('');
 
-      const items = [
-        { label: 'Cara Kerja', href: '#cara-kerja' },
-        { label: 'Template', href: '#template' },
-        { label: 'Tanya Jawab', href: '#tanya-jawab' },
-        { label: 'Buat PRD', href: '#/buat', current: false }
-      ];
-      document.getElementById('mobile-nav').innerHTML = items.map(function (item, index) {
-        return '<a class="mobile-nav-link" href="' + item.href + '"' + (item.current ? ' aria-current="page"' : '') + '>' +
+      document.getElementById('mobile-nav').innerHTML = MOBILE_NAV.map(function (item, index) {
+        const current = item.key && item.key === activeKey;
+        return '<a class="mobile-nav-link" href="' + item.href + '"' + (current ? ' aria-current="page"' : '') + '>' +
           '<span>' + item.label + '</span><span class="mono">' + String(index + 1).padStart(2, '0') + '</span></a>';
       }).join('');
-      return;
+    } else {
+      document.getElementById('primary-nav').innerHTML = APP_NAV.map(function (item) {
+        const current = item.key === activeKey;
+        return '<a class="nav-link" href="' + item.href + '"' + (current ? ' aria-current="page"' : '') + '>' + item.label + '</a>';
+      }).join('');
+
+      document.getElementById('mobile-nav').innerHTML = MOBILE_NAV.map(function (item, index) {
+        const current = item.key && item.key === activeKey;
+        return '<a class="mobile-nav-link" href="' + item.href + '"' + (current ? ' aria-current="page"' : '') + '>' +
+          '<span>' + item.label + '</span><span class="mono">' + String(index + 1).padStart(2, '0') + '</span></a>';
+      }).join('');
     }
-
-    document.getElementById('primary-nav').innerHTML = APP_NAV.map(function (item) {
-      const current = item.key === activeKey;
-      return '<a class="nav-link" href="' + item.href + '"' + (current ? ' aria-current="page"' : '') + '>' + item.label + '</a>';
-    }).join('');
-
-    const mobileItems = [{ label: 'Beranda', href: '#/', key: '' }].concat(APP_NAV.map(function (item) {
-      return { label: item.label, href: item.href, key: item.key };
-    }));
-    document.getElementById('mobile-nav').innerHTML = mobileItems.map(function (item, index) {
-      const current = item.key && item.key === activeKey;
-      return '<a class="mobile-nav-link" href="' + item.href + '"' + (current ? ' aria-current="page"' : '') + '>' +
-        '<span>' + item.label + '</span><span class="mono">' + String(index + 1).padStart(2, '0') + '</span></a>';
-    }).join('');
 
     if (ctx && ctx.name === 'editor') PA.setDocumentTitle(ctx.isSample ? 'Contoh PRD' : 'Editor PRD');
     else if (ctx && ctx.name === 'admin') PA.setDocumentTitle('Admin Provider AI');
@@ -131,6 +142,11 @@
     else if (ctx && ctx.name === 'clarify') PA.setDocumentTitle('Klarifikasi');
     else if (ctx && ctx.name === 'task') PA.setDocumentTitle('Task Prompt');
     else if (ctx && ctx.name === 'riwayat') PA.setDocumentTitle('Riwayat');
+    else if (ctx && ctx.name === 'notfound') PA.setDocumentTitle('Halaman tidak ditemukan');
+    else if (ctx && ctx.name === 'cara-kerja') PA.setDocumentTitle('Cara Kerja');
+    else if (ctx && ctx.name === 'template') PA.setDocumentTitle('Template');
+    else if (ctx && ctx.name === 'faq') PA.setDocumentTitle('Tanya Jawab');
+  }
     else if (ctx && ctx.name === 'notfound') PA.setDocumentTitle('Halaman tidak ditemukan');
   }
 
@@ -196,6 +212,15 @@
       };
       if (typeof desktopQuery.addEventListener === 'function') desktopQuery.addEventListener('change', handleChange);
       else if (typeof desktopQuery.addListener === 'function') desktopQuery.addListener(handleChange);
+
+      const mobileQuery = window.matchMedia('(max-width: 768px)');
+      const updatePill = function (event) {
+        const pill = document.getElementById('status-pill');
+        if (pill) pill.innerHTML = PA.renderStatusPill(event.matches);
+      };
+      updatePill(mobileQuery);
+      if (typeof mobileQuery.addEventListener === 'function') mobileQuery.addEventListener('change', updatePill);
+      else if (typeof mobileQuery.addListener === 'function') mobileQuery.addListener(updatePill);
     }
   }
 
@@ -311,6 +336,20 @@
         ctx.name = 'admin';
         html = PA.renderAdmin(ctx);
         after = function () { PA.bindAdmin(main, ctx); };
+        break;
+      case 'cara-kerja':
+        ctx.name = 'cara-kerja';
+        html = PA.renderCaraKerja();
+        after = function () { PA.bindCaraKerja(main); };
+        break;
+      case 'template':
+        ctx.name = 'template';
+        html = PA.renderTemplate();
+        break;
+      case 'faq':
+        ctx.name = 'faq';
+        html = PA.renderFAQ();
+        after = function () { PA.bindFAQ(main); };
         break;
       default:
         ctx.name = 'notfound';

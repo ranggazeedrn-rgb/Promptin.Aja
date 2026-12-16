@@ -616,8 +616,11 @@
   PA.appFoot = function () {
     return (
       '<footer class="app-foot">' +
-        '<span>PROMPTIN.AJA · MODE PREVIEW · ALUR AI DISIMULASIKAN DI BROWSER</span>' +
+        '<span>PROMPTIN.AJA · PROVIDER AI AKTIF</span>' +
         '<div class="app-foot__links">' +
+          '<a href="#/cara-kerja">Cara Kerja</a>' +
+          '<a href="#/template">Template</a>' +
+          '<a href="#/faq">Tanya Jawab</a>' +
           '<a href="#/buat">Buat PRD</a>' +
           '<a href="#/riwayat">Riwayat</a>' +
           '<a href="#/admin">Admin</a>' +
