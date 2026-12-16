@@ -1,0 +1,311 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  where,
+  writeBatch,
+  type Timestamp
+} from 'firebase/firestore';
+import {
+  auth,
+  db,
+  ensureAnonymousSignedIn,
+  handleFirestoreError,
+  OperationType,
+  testFirestoreConnectionOnce,
+  waitForAuthReady
+} from '../lib/firebase';
+import type {
+  PrdDocument,
+  PrdSection,
+  PrdVersion,
+  ProjectTypeId,
+  TemplateCatalogItem
+} from '../types';
+
+function toIsoString(val: unknown): string {
+  if (!val) return new Date().toISOString();
+  if (typeof val === 'string') return val;
+  if (typeof val === 'object' && val !== null && 'toDate' in val) {
+    const ts = val as Timestamp;
+    if (typeof ts.toDate === 'function') {
+      return ts.toDate().toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
+function asProjectType(value: unknown): ProjectTypeId {
+  if (
+    value === 'web-crud' ||
+    value === 'mobile-app' ||
+    value === 'landing-page' ||
+    value === 'chatbot'
+  ) {
+    return value;
+  }
+  return 'web-crud';
+}
+
+function asStringRecord(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object') return {};
+  const result: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v === 'string') result[k] = v;
+  }
+  return result;
+}
+
+function asBooleanRecord(value: unknown): Record<string, boolean> {
+  if (!value || typeof value !== 'object') return {};
+  const result: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v === 'boolean') result[k] = v;
+  }
+  return result;
+}
+
+function asSections(value: unknown): PrdSection[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is PrdSection =>
+      typeof item === 'object' &&
+      item !== null &&
+      typeof (item as PrdSection).id === 'string' &&
+      typeof (item as PrdSection).title === 'string' &&
+      typeof (item as PrdSection).content === 'string'
+  );
+}
+
+export async function loadPrdsFromFirestore(): Promise<PrdDocument[]> {
+  await waitForAuthReady();
+  if (!db) return [];
+  const uid = auth?.currentUser?.uid;
+  if (!uid) return [];
+  void testFirestoreConnectionOnce();
+
+  const path = 'prds';
+  try {
+    const q = query(
+      collection(db, path),
+      where('ownerAnonId', '==', uid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const currentVersion = Number(data.currentVersion) || 1;
+      const sections = asSections(data.sections);
+      return {
+        id: typeof data.id === 'string' ? data.id : d.id,
+        ownerAnonId: typeof data.ownerAnonId === 'string' ? data.ownerAnonId : uid,
+        title: typeof data.title === 'string' ? data.title : 'PRD Tanpa Judul',
+        projectType: asProjectType(data.projectType),
+        idea: typeof data.idea === 'string' ? data.idea : '',
+        answers: asStringRecord(data.answers),
+        skipped: asBooleanRecord(data.skipped),
+        sections,
+        currentVersion,
+        versions: [
+          {
+            n: currentVersion,
+            label: `Versi ${currentVersion}`,
+            note: 'Versi terbaru',
+            createdAt: toIsoString(data.updatedAt || data.createdAt),
+            sections
+          }
+        ],
+        createdAt: toIsoString(data.createdAt),
+        updatedAt: toIsoString(data.updatedAt),
+        versionsLoaded: false
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function loadPrdByIdFromFirestore(prdId: string): Promise<PrdDocument | null> {
+  await waitForAuthReady();
+  if (!db || !prdId) return null;
+  const uid = auth?.currentUser?.uid;
+  if (!uid) return null;
+  void testFirestoreConnectionOnce();
+
+  const prdPath = `prds/${prdId}`;
+  let data: Record<string, unknown> | null = null;
+  try {
+    const snap = await getDoc(doc(db, 'prds', prdId));
+    if (!snap.exists()) return null;
+    data = snap.data();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, prdPath);
+  }
+
+  if (!data) return null;
+
+  const versionsPath = 'prdVersions';
+  let versions: PrdVersion[] = [];
+  try {
+    const vq = query(
+      collection(db, versionsPath),
+      where('ownerAnonId', '==', uid),
+      where('prdId', '==', prdId),
+      limit(50)
+    );
+    const vSnap = await getDocs(vq);
+    versions = vSnap.docs
+      .map((vd) => {
+        const v = vd.data();
+        const verNum = Number(v.versionNumber) || 1;
+        return {
+          n: verNum,
+          label: typeof v.label === 'string' ? v.label : `Versi ${verNum}`,
+          note: typeof v.note === 'string' ? v.note : 'Perubahan tersimpan',
+          createdAt: toIsoString(v.createdAt),
+          sections: asSections(v.sections)
+        };
+      })
+      .sort((a, b) => a.n - b.n);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, versionsPath);
+  }
+
+  const sections = asSections(data.sections);
+  const currentVersion = Number(data.currentVersion) || 1;
+
+  if (!versions.length) {
+    versions.push({
+      n: currentVersion,
+      label: `Versi ${currentVersion}`,
+      note: 'PRD pertama dari ide dan klarifikasi',
+      createdAt: toIsoString(data.createdAt),
+      sections
+    });
+  }
+
+  return {
+    id: typeof data.id === 'string' ? data.id : prdId,
+    ownerAnonId: typeof data.ownerAnonId === 'string' ? data.ownerAnonId : uid,
+    title: typeof data.title === 'string' ? data.title : 'PRD Tanpa Judul',
+    projectType: asProjectType(data.projectType),
+    idea: typeof data.idea === 'string' ? data.idea : '',
+    answers: asStringRecord(data.answers),
+    skipped: asBooleanRecord(data.skipped),
+    sections,
+    currentVersion,
+    versions,
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+    versionsLoaded: true
+  };
+}
+
+export async function saveNewPrdToFirestore(prdInput: PrdDocument): Promise<void> {
+  await waitForAuthReady();
+  if (!db) throw new Error('Firestore belum siap.');
+  const user = await ensureAnonymousSignedIn();
+  if (!user) throw new Error('Autentikasi anonim gagal.');
+
+  const prdId = prdInput.id;
+  const versionDocId = `${prdId}-v1`;
+  const batch = writeBatch(db);
+
+  batch.set(doc(db, 'prds', prdId), {
+    id: prdId,
+    ownerAnonId: user.uid,
+    title: String(prdInput.title || '').slice(0, 200),
+    projectType: prdInput.projectType,
+    idea: String(prdInput.idea || '').slice(0, 2000),
+    answers: prdInput.answers || {},
+    skipped: prdInput.skipped || {},
+    sections: prdInput.sections,
+    currentVersion: 1,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+
+  batch.set(doc(db, 'prdVersions', versionDocId), {
+    prdId,
+    ownerAnonId: user.uid,
+    versionNumber: 1,
+    label: 'Versi 1',
+    note: 'PRD pertama dari ide dan klarifikasi',
+    sections: prdInput.sections,
+    createdAt: serverTimestamp()
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `prds/${prdId}`);
+  }
+}
+
+export async function addPrdVersionToFirestore(
+  prd: PrdDocument,
+  newSections: PrdSection[],
+  note: string
+): Promise<PrdVersion> {
+  await waitForAuthReady();
+  if (!db) throw new Error('Firestore belum siap.');
+  const user = await ensureAnonymousSignedIn();
+  if (!user) throw new Error('Autentikasi anonim gagal.');
+
+  const nextN =
+    prd.versions.reduce((max, v) => Math.max(max, Number(v.n) || 0), 0) + 1;
+  const versionDocId = `${prd.id}-v${nextN}`;
+  const label = `Versi ${nextN}`;
+  const cleanNote = String(note || 'Perubahan tersimpan').slice(0, 300);
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'prds', prd.id), {
+    title: String(prd.title || '').slice(0, 200),
+    sections: newSections,
+    currentVersion: nextN,
+    updatedAt: serverTimestamp()
+  });
+  batch.set(doc(db, 'prdVersions', versionDocId), {
+    prdId: prd.id,
+    ownerAnonId: user.uid,
+    versionNumber: nextN,
+    label,
+    note: cleanNote,
+    sections: newSections,
+    createdAt: serverTimestamp()
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `prds/${prd.id}`);
+  }
+
+  return {
+    n: nextN,
+    label,
+    note: cleanNote,
+    createdAt: new Date().toISOString(),
+    sections: newSections
+  };
+}
+
+export async function loadTemplatesFromFirestore(): Promise<TemplateCatalogItem[]> {
+  await waitForAuthReady();
+  if (!db) return [];
+  const path = 'templates';
+  try {
+    const q = query(collection(db, path), limit(20));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<TemplateCatalogItem, 'id'>)
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}

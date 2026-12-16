@@ -1,0 +1,303 @@
+import { getFirebaseIdToken } from '../lib/firebase';
+import type {
+  ChatRoleId,
+  ClarifyQuestion,
+  DesignStylePreset,
+  ExportKind,
+  HealthResponse,
+  LogSummaryDto,
+  PrdSection,
+  PrdSectionId,
+  ProjectTypeId,
+  ProviderDto,
+  ProviderFormInput,
+  QuotaOverviewDto,
+  QuotaStatus,
+  TaskPromptItem,
+  UsageLogDto
+} from '../types';
+
+export interface ApiErrorPayload {
+  error?: string;
+  message?: string;
+  quota?: QuotaStatus;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly data: ApiErrorPayload | null;
+
+  constructor(message: string, status: number, data: ApiErrorPayload | null = null) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.data = data;
+  }
+}
+
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  auth?: boolean;
+  allowAnonymous?: boolean;
+}
+
+async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json'
+  };
+
+  if (options.auth !== false) {
+    const token = await getFirebaseIdToken({
+      allowAnonymous: options.allowAnonymous !== false
+    });
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  }
+
+  const init: RequestInit = {
+    method: options.method ?? 'GET',
+    headers
+  };
+
+  if (options.body !== undefined) {
+    init.body = JSON.stringify(options.body);
+  }
+
+  const response = await fetch(path, init);
+  let data: ApiErrorPayload | null = null;
+  try {
+    data = (await response.json()) as ApiErrorPayload;
+  } catch {
+    data = null;
+  }
+
+  if (!response.ok) {
+    const message = data?.error || data?.message || `Permintaan gagal (${response.status}).`;
+    throw new ApiError(message, response.status, data);
+  }
+
+  return data as T;
+}
+
+export async function fetchHealth(): Promise<HealthResponse> {
+  return apiFetch<HealthResponse>('/api/health', { auth: false });
+}
+
+export async function fetchQuota(): Promise<{ quota: QuotaStatus }> {
+  return apiFetch<{ quota: QuotaStatus }>('/api/quota');
+}
+
+export async function requestClarifyQuestions(
+  idea: string,
+  projectType: ProjectTypeId
+): Promise<{ questions: ClarifyQuestion[] }> {
+  return apiFetch<{ questions: ClarifyQuestion[] }>('/api/clarify', {
+    method: 'POST',
+    body: { idea, projectType }
+  });
+}
+
+export interface GeneratePrdApiResponse {
+  prd: {
+    title: string;
+    projectType: ProjectTypeId;
+    idea: string;
+    answers: Record<string, string>;
+    sections: PrdSection[];
+    currentVersion: number;
+  };
+  quota?: QuotaStatus;
+}
+
+export async function requestGeneratePrd(payload: {
+  idea: string;
+  projectType: ProjectTypeId;
+  answers: Record<string, string>;
+}): Promise<GeneratePrdApiResponse> {
+  return apiFetch<GeneratePrdApiResponse>('/api/prd/generate', {
+    method: 'POST',
+    body: payload
+  });
+}
+
+export async function requestRegenerateSection(payload: {
+  title: string;
+  projectType: ProjectTypeId;
+  idea: string;
+  answers: Record<string, string>;
+  sectionId: PrdSectionId;
+  currentContent: string;
+  instruction: string;
+}): Promise<{ sectionId: PrdSectionId; title: string; content: string }> {
+  return apiFetch<{ sectionId: PrdSectionId; title: string; content: string }>(
+    '/api/prd/regenerate-section',
+    {
+      method: 'POST',
+      body: payload
+    }
+  );
+}
+
+export async function requestTaskPrompts(payload: {
+  title: string;
+  projectType: ProjectTypeId;
+  sections: PrdSection[];
+}): Promise<{ tasks: TaskPromptItem[] }> {
+  return apiFetch<{ tasks: TaskPromptItem[] }>('/api/prd/tasks', {
+    method: 'POST',
+    body: payload
+  });
+}
+
+export async function requestAgentExport(payload: {
+  format: Extract<ExportKind, 'agents' | 'claude'>;
+  title: string;
+  projectType: ProjectTypeId;
+  sections: PrdSection[];
+}): Promise<{ format: 'agents' | 'claude'; filename: string; content: string }> {
+  return apiFetch<{ format: 'agents' | 'claude'; filename: string; content: string }>(
+    '/api/export/agents',
+    {
+      method: 'POST',
+      body: payload
+    }
+  );
+}
+
+export async function requestDesignExport(payload: {
+  title: string;
+  projectType: ProjectTypeId;
+  sections: PrdSection[];
+  stylePreset: DesignStylePreset;
+  direction?: string;
+}): Promise<{ format: 'design'; filename: string; stylePreset: DesignStylePreset; content: string }> {
+  return apiFetch<{
+    format: 'design';
+    filename: string;
+    stylePreset: DesignStylePreset;
+    content: string;
+  }>('/api/export/design', {
+    method: 'POST',
+    body: payload
+  });
+}
+
+export async function requestGeminiChat(payload: {
+  sessionId: string;
+  roleId: ChatRoleId;
+  message: string;
+  history: Array<{ role: 'user' | 'model'; text: string }>;
+  customSystemInstruction?: string;
+  prdContext?: { title: string; projectType: string; summary: string } | null;
+}): Promise<{
+  reply: string;
+  model: string;
+  thinkingLevel: string;
+  latencyMs: number;
+}> {
+  return apiFetch<{
+    reply: string;
+    model: string;
+    thinkingLevel: string;
+    latencyMs: number;
+  }>('/api/chat', {
+    method: 'POST',
+    body: payload
+  });
+}
+
+export async function fetchAdminProviders(): Promise<{
+  providers: ProviderDto[];
+  dailyLimit: number;
+}> {
+  return apiFetch<{ providers: ProviderDto[]; dailyLimit: number }>('/api/admin/providers', {
+    allowAnonymous: false
+  });
+}
+
+export async function fetchAdminLogs(): Promise<{
+  logs: UsageLogDto[];
+  summary: LogSummaryDto;
+  quotaOverview?: QuotaOverviewDto;
+}> {
+  return apiFetch<{
+    logs: UsageLogDto[];
+    summary: LogSummaryDto;
+    quotaOverview?: QuotaOverviewDto;
+  }>('/api/admin/logs', {
+    allowAnonymous: false
+  });
+}
+
+export async function createAdminProvider(
+  input: ProviderFormInput
+): Promise<{ provider: ProviderDto }> {
+  return apiFetch<{ provider: ProviderDto }>('/api/admin/providers', {
+    method: 'POST',
+    allowAnonymous: false,
+    body: input
+  });
+}
+
+export async function updateAdminProvider(
+  id: string,
+  input: Partial<ProviderFormInput>
+): Promise<{ provider: ProviderDto }> {
+  return apiFetch<{ provider: ProviderDto }>(
+    `/api/admin/providers/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      allowAnonymous: false,
+      body: input
+    }
+  );
+}
+
+export async function deleteAdminProvider(id: string): Promise<{ deleted: boolean; id: string }> {
+  return apiFetch<{ deleted: boolean; id: string }>(
+    `/api/admin/providers/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+      allowAnonymous: false
+    }
+  );
+}
+
+export async function reorderAdminProviders(
+  orderedIds: string[]
+): Promise<{ providers: ProviderDto[] }> {
+  return apiFetch<{ providers: ProviderDto[] }>('/api/admin/providers/reorder', {
+    method: 'PATCH',
+    allowAnonymous: false,
+    body: { orderedIds }
+  });
+}
+
+export async function testAdminProvider(id: string): Promise<{
+  ok: boolean;
+  statusCode: number;
+  latencyMs: number;
+  tokens: number;
+  message: string;
+}> {
+  return apiFetch<{
+    ok: boolean;
+    statusCode: number;
+    latencyMs: number;
+    tokens: number;
+    message: string;
+  }>(`/api/admin/providers/${encodeURIComponent(id)}/test`, {
+    method: 'POST',
+    allowAnonymous: false
+  });
+}
+
+export async function updateAdminDailyLimit(dailyLimit: number): Promise<{ dailyLimit: number }> {
+  return apiFetch<{ dailyLimit: number }>('/api/admin/settings', {
+    method: 'PATCH',
+    allowAnonymous: false,
+    body: { dailyLimit }
+  });
+}

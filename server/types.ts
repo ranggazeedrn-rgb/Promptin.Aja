@@ -1,5 +1,14 @@
 export type ProjectTypeId = 'web-crud' | 'mobile-app' | 'landing-page' | 'chatbot';
 
+export type DesignStylePreset = 'otomatis' | 'clean-saas' | 'editorial' | 'warm-craft' | 'dark-tech';
+
+export type ChatRoleId = 'general' | 'fast' | 'reasoning' | 'interactive' | 'custom';
+
+export interface ChatTurnMessage {
+  role: 'user' | 'model';
+  text: string;
+}
+
 export type PrdSectionId =
   | 'ringkasan'
   | 'masalah'
@@ -71,7 +80,7 @@ export interface UsageLogRecord {
   id: string;
   providerId: string;
   providerName: string;
-  kind: 'clarify' | 'generate' | 'regenerate' | 'tasks' | 'export' | 'test';
+  kind: 'clarify' | 'generate' | 'regenerate' | 'tasks' | 'export' | 'test' | 'chat';
   statusCode: number;
   tokens: number;
   latencyMs: number;

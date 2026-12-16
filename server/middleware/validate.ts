@@ -1,12 +1,20 @@
 import net from 'node:net';
 import { config } from '../config.js';
-import type { PrdSection, PrdSectionId, ProjectTypeId } from '../types.js';
+import type { DesignStylePreset, PrdSection, PrdSectionId, ProjectTypeId } from '../types.js';
 
 export const PROJECT_TYPES: readonly ProjectTypeId[] = [
   'web-crud',
   'mobile-app',
   'landing-page',
   'chatbot'
+] as const;
+
+export const DESIGN_STYLE_PRESETS: readonly DesignStylePreset[] = [
+  'otomatis',
+  'clean-saas',
+  'editorial',
+  'warm-craft',
+  'dark-tech'
 ] as const;
 
 export const PRD_SECTION_DEFS: readonly { id: PrdSectionId; title: string }[] = [
@@ -24,6 +32,10 @@ export const PRD_SECTION_DEFS: readonly { id: PrdSectionId; title: string }[] = 
 
 export function isProjectType(value: unknown): value is ProjectTypeId {
   return typeof value === 'string' && (PROJECT_TYPES as readonly string[]).includes(value);
+}
+
+export function isDesignStylePreset(value: unknown): value is DesignStylePreset {
+  return typeof value === 'string' && (DESIGN_STYLE_PRESETS as readonly string[]).includes(value);
 }
 
 export function isSectionId(value: unknown): value is PrdSectionId {

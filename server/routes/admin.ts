@@ -264,12 +264,22 @@ adminRouter.post('/admin/providers/:id/test', async (req: AuthenticatedRequest, 
 
 adminRouter.get('/admin/logs', (_req: AuthenticatedRequest, res: Response) => {
   const store = readStore();
-  const logs = store.usageLogs.slice(0, 100);
+  const logs = store.usageLogs.slice(0, 200);
   const errorCount = logs.filter((l) => l.statusCode >= 400).length;
   const avgLatencyMs = logs.length
     ? Math.round(logs.reduce((sum, l) => sum + l.latencyMs, 0) / logs.length)
     : 0;
+  const totalTokens = logs.reduce((sum, l) => sum + (Number(l.tokens) || 0), 0);
+  const successRate = logs.length
+    ? Math.round(((logs.length - errorCount) / logs.length) * 1000) / 10
+    : 100;
   const usedProviders = new Set(logs.map((l) => l.providerId)).size;
+
+  const today = todayKey();
+  const uidEntriesToday = Object.values(store.quotasByUid).filter(
+    (entry) => entry && entry.date === today && entry.count > 0
+  );
+  const totalGeneratesToday = uidEntriesToday.reduce((sum, entry) => sum + entry.count, 0);
 
   res.json({
     logs,
@@ -277,7 +287,14 @@ adminRouter.get('/admin/logs', (_req: AuthenticatedRequest, res: Response) => {
       totalRequests: logs.length,
       errorCount,
       avgLatencyMs,
-      usedProviders
+      usedProviders,
+      totalTokens,
+      successRate
+    },
+    quotaOverview: {
+      date: today,
+      activeUsersToday: uidEntriesToday.length,
+      totalGeneratesToday
     }
   });
 });

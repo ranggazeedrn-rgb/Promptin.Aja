@@ -1,0 +1,228 @@
+export type ProjectTypeId = 'web-crud' | 'mobile-app' | 'landing-page' | 'chatbot';
+
+export type PrdSectionId =
+  | 'ringkasan'
+  | 'masalah'
+  | 'persona'
+  | 'fitur'
+  | 'alur'
+  | 'teknis'
+  | 'data'
+  | 'nonfungsional'
+  | 'outscope'
+  | 'asumsi';
+
+export interface PrdSection {
+  id: PrdSectionId;
+  title: string;
+  content: string;
+}
+
+export interface PrdVersion {
+  n: number;
+  label: string;
+  note: string;
+  createdAt: string;
+  sections: PrdSection[];
+}
+
+export interface PrdDocument {
+  id: string;
+  ownerAnonId?: string;
+  title: string;
+  projectType: ProjectTypeId;
+  idea: string;
+  answers: Record<string, string>;
+  skipped: Record<string, boolean>;
+  sections: PrdSection[];
+  currentVersion: number;
+  versions: PrdVersion[];
+  createdAt: string;
+  updatedAt: string;
+  versionsLoaded?: boolean;
+  sample?: boolean;
+}
+
+export interface ClarifyQuestion {
+  id: string;
+  tag: string;
+  question: string;
+  help: string;
+  placeholder: string;
+  quickPicks?: string[];
+}
+
+export interface DraftState {
+  idea: string;
+  projectType: ProjectTypeId;
+  questions: ClarifyQuestion[] | null;
+  answers: Record<string, string>;
+  skipped: Record<string, boolean>;
+  index: number;
+  startedAt: string;
+}
+
+export interface TaskPromptItem {
+  n: number;
+  num: string;
+  title: string;
+  tag: string;
+  text: string;
+}
+
+export interface QuotaStatus {
+  date: string;
+  used: number;
+  limit: number;
+  remaining: number;
+  resetAt: string;
+}
+
+export interface GatewayHealth {
+  active: boolean;
+  providerCount: number;
+  readyCount: number;
+  mode: 'store' | 'env-gemini' | 'unconfigured' | 'unknown';
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  status: string;
+  gateway: GatewayHealth;
+}
+
+export interface ProviderDto {
+  id: string;
+  name: string;
+  baseUrl: string;
+  keyMask: string;
+  model: string;
+  priority: number;
+  isActive: boolean;
+  dailyLimit: number;
+  usedToday: number;
+  cooldownUntil: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProviderFormInput {
+  name: string;
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  isActive: boolean;
+  dailyLimit: number;
+}
+
+export interface UsageLogDto {
+  id: string;
+  providerId: string;
+  providerName: string;
+  kind: 'clarify' | 'generate' | 'regenerate' | 'tasks' | 'export' | 'test' | 'chat';
+  statusCode: number;
+  tokens: number;
+  latencyMs: number;
+  createdAt: string;
+}
+
+export interface LogSummaryDto {
+  totalRequests: number;
+  errorCount: number;
+  avgLatencyMs: number;
+  usedProviders: number;
+  totalTokens?: number;
+  successRate?: number;
+}
+
+export interface QuotaOverviewDto {
+  date: string;
+  activeUsersToday: number;
+  totalGeneratesToday: number;
+}
+
+export type DesignStylePreset = 'otomatis' | 'clean-saas' | 'editorial' | 'warm-craft' | 'dark-tech';
+
+export type ExportKind = 'prd' | 'agents' | 'claude' | 'design';
+
+export interface ExportDocument {
+  kind: ExportKind;
+  filename: string;
+  label: string;
+  description: string;
+  content: string;
+}
+
+export interface PersonaTemplate {
+  name: string;
+  role: string;
+  goals: string;
+  needs: string;
+}
+
+export interface ProjectTypeConfig {
+  id: ProjectTypeId;
+  label: string;
+  category: string;
+  word: string;
+  tone: 1 | 2 | 3 | 4;
+  shortDesc: string;
+  desc: string;
+  noun: string;
+  q1: string;
+  q1Placeholder: string;
+  q3: string;
+  q3Placeholder: string;
+  goals: string[];
+  problemIntro: string;
+  problems: string[];
+  personas: PersonaTemplate[];
+  features: {
+    must: string[];
+    should: string[];
+    could: string[];
+    wont: string[];
+  };
+  flow: string[];
+  stack: string[];
+  data: string[];
+  nfr: string[];
+  outOfScope: string[];
+  assumptions: string[];
+  risks: string[];
+}
+
+export interface AccordionItemData {
+  id: string;
+  num: string;
+  title: string;
+  tag: string;
+  paragraphs: string[];
+}
+
+export interface AuthUserState {
+  uid: string;
+  email: string | null;
+  emailVerified: boolean;
+  isAnonymous: boolean;
+}
+
+export interface TemplateCatalogItem {
+  id: string;
+  name?: string;
+  projectType?: ProjectTypeId;
+  questions?: ClarifyQuestion[];
+}
+
+export type ChatRoleId = 'general' | 'fast' | 'reasoning' | 'interactive' | 'custom';
+
+export interface ChatMessageItem {
+  id: string;
+  role: 'user' | 'model';
+  text: string;
+  model?: string;
+  thinkingLevel?: string;
+  latencyMs?: number;
+  createdAt: string;
+}
+

@@ -1,8 +1,10 @@
 const { chromium } = require('@playwright/test');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:4321';
-const OUT = path.resolve(__dirname, '..');
+const OUT = path.resolve(__dirname, '..', 'test-results', 'screenshots');
+fs.mkdirSync(OUT, { recursive: true });
 
 const routes = [
   { hash: '#/', slug: 'landing' },

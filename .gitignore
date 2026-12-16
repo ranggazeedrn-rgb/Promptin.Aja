@@ -2,7 +2,9 @@ node_modules/
 package-lock.json
 test-results/
 playwright-report/
+dist/
 dist-server/
 server/data/
+.superpowers/
 .env
 .env.local

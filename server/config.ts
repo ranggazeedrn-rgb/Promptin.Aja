@@ -59,7 +59,7 @@ export const config = {
   storeFilePath: path.join(rootDir, 'server', 'data', 'store.json'),
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID || appletConfig.projectId || '',
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
-  geminiModel: (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+  geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
   encryptionKey: (process.env.ENCRYPTION_KEY || '').trim(),
   adminEmails: parseAdminEmails(process.env.ADMIN_EMAILS),
   defaultDailyLimit: parseDailyLimit(process.env.DAILY_GENERATE_LIMIT),

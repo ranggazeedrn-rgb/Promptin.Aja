@@ -12,7 +12,7 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "ID unik dokumen PRD."
         },
-        "userId": {
+        "ownerAnonId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -64,7 +64,7 @@
       },
       "required": [
         "id",
-        "userId",
+        "ownerAnonId",
         "title",
         "projectType",
         "idea",
@@ -86,7 +86,7 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "ID dokumen PRD induk."
         },
-        "userId": {
+        "ownerAnonId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -119,7 +119,7 @@
       },
       "required": [
         "prdId",
-        "userId",
+        "ownerAnonId",
         "versionNumber",
         "label",
         "sections",
@@ -157,7 +157,7 @@
   "firestore": {
     "/prds/{prdId}": {
       "schema": { "$ref": "#/entities/Prd" },
-      "description": "Dokumen PRD per pengguna (dibatasi userId == request.auth.uid)."
+      "description": "Dokumen PRD per pengguna (dibatasi ownerAnonId == request.auth.uid)."
     },
     "/prdVersions/{versionId}": {
       "schema": { "$ref": "#/entities/PrdVersion" },

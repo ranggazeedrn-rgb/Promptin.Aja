@@ -72,6 +72,18 @@ function buildCandidates(): CandidateProvider[] {
       // Skip providers whose encrypted key cannot be decrypted with current ENCRYPTION_KEY
     }
   }
+
+  if (config.geminiApiKey) {
+    candidates.push({
+      id: 'env-gemini-default',
+      name: 'Gemini (Default Env)',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: config.geminiModel,
+      apiKey: config.geminiApiKey,
+      isEnvDefault: true
+    });
+  }
+
   return candidates;
 }
 

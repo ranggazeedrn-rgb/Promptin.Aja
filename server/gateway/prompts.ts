@@ -1,6 +1,7 @@
 import { PRD_SECTION_DEFS } from '../middleware/validate.js';
 import type {
   ClarifyQuestion,
+  DesignStylePreset,
   PrdSection,
   PrdSectionId,
   ProjectTypeId,
@@ -307,3 +308,59 @@ export function parseExportAgentsResponse(raw: string): string | null {
   }
   return null;
 }
+
+const DESIGN_PRESET_GUIDANCE: Record<DesignStylePreset, string> = {
+  otomatis: 'Pilih arah visual yang paling selaras dengan target pengguna, platform, dan tujuan produk di PRD.',
+  'clean-saas':
+    'Gaya Clean SaaS: latar terang netral (#F8FAFC / #FFFFFF), border halus 1px, aksen indigo/biru tegas, tipografi sans-serif bersih, kepadatan data nyaman untuk kerja harian.',
+  editorial:
+    'Gaya Editorial Modern: latar krem hangat (#FCFBF9), teks charcoal pekat (#171717), pairing serif elegan untuk judul + sans bersih untuk isi + monospace untuk label teknis, banyak whitespace.',
+  'warm-craft':
+    'Gaya Hangat & Membumi: permukaan lembut bertekstur kertas hangat (#FAF7F2), aksen hangat yang ramah pemula, sudut membulat lembut, hierarki sangat jelas.',
+  'dark-tech':
+    'Gaya Gelap & Presisi: latar gelap netral (#0B0D12), permukaan kartu bertingkat (#131722), border halus transparan, aksen elektrik kontras tinggi, fokus kecepatan teknis.'
+};
+
+export function buildExportDesignMessages(params: {
+  title: string;
+  projectType: ProjectTypeId;
+  sections: PrdSection[];
+  stylePreset: DesignStylePreset;
+  direction: string;
+}): ChatMessage[] {
+  const prdSummary = params.sections
+    .map((s) => `## ${s.title}\n${s.content}`)
+    .join('\n\n')
+    .slice(0, 9000);
+
+  return [
+    {
+      role: 'system',
+      content:
+        'Kamu adalah product designer dan design-system architect senior untuk Promptin.Aja. ' +
+        'Susun file DESIGN.md berbahasa Indonesia yang konkret, konsisten, dan siap dipakai sebagai panduan visual oleh AI coding tools (vibe coding) berdasarkan PRD proyek ini. ' +
+        'Wajib mencakup bagian-bagian berikut dengan nilai konkret (bukan deskripsi abstrak):\n' +
+        '1. Ringkasan Gaya & Prinsip Visual (arah visual, kepribadian antarmuka, dan hierarki informasi)\n' +
+        '2. Palet Warna (tabel token dengan kode HEX pasti untuk latar utama, latar permukaan/kartu, teks utama, teks sekunder, border, aksen utama, dan status sukses/peringatan/error beserta aturan kontras)\n' +
+        '3. Tipografi (pasangan font heading, isi, dan label/angka, skala ukuran mobile-desktop, bobot, serta line-height)\n' +
+        '4. Tata Letak, Grid & Spasi (lebar kontainer maksimal, sistem grid, skala spasi, dan perilaku responsif 360px hingga desktop tanpa luapan horizontal)\n' +
+        '5. Komponen Inti & State UI (aturan tombol, form/input, kartu, navigasi, serta wajib state loading, kosong, error, dan berhasil sesuai fitur PRD)\n' +
+        '6. Motion, Aksesibilitas & Larangan Desain (durasi/easing transisi, fokus keyboard terlihat, target sentuh minimal 44px, dukungan prefers-reduced-motion, dan daftar larangan MUST-NOT agar AI coding tool tidak merusak konsistensi visual).\n' +
+        'Kembalikan HANYA JSON valid tanpa teks tambahan di luar JSON: { "content": "isi DESIGN.md dalam format Markdown lengkap" }.'
+    },
+    {
+      role: 'user',
+      content:
+        `Judul proyek: ${params.title}\n` +
+        `Jenis proyek: ${PROJECT_TYPE_LABELS[params.projectType]}\n` +
+        `Preset gaya visual: ${DESIGN_PRESET_GUIDANCE[params.stylePreset]}\n` +
+        `Arahan tambahan pengguna: ${params.direction || 'Tidak ada arahan tambahan; sesuaikan sepenuhnya dengan persona dan alur di PRD.'}\n\n` +
+        `Dokumen PRD:\n${prdSummary}`
+    }
+  ];
+}
+
+export function parseExportDesignResponse(raw: string): string | null {
+  return parseExportAgentsResponse(raw);
+}
+

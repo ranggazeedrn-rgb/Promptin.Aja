@@ -25,7 +25,7 @@ service cloud.firestore {
     function isValidPrd(data) {
       return data.keys().hasAll([
           'id',
-          'userId',
+          'ownerAnonId',
           'title',
           'projectType',
           'idea',
@@ -36,7 +36,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id',
-          'userId',
+          'ownerAnonId',
           'title',
           'projectType',
           'idea',
@@ -48,10 +48,10 @@ service cloud.firestore {
           'updatedAt'
         ])
         && isValidId(data.id)
-        && data.userId is string
-        && data.userId == request.auth.uid
-        && data.userId.size() >= 1
-        && data.userId.size() <= 128
+        && data.ownerAnonId is string
+        && data.ownerAnonId == request.auth.uid
+        && data.ownerAnonId.size() >= 1
+        && data.ownerAnonId.size() <= 128
         && data.title is string
         && data.title.size() >= 1
         && data.title.size() <= 200
@@ -75,7 +75,7 @@ service cloud.firestore {
     function isValidPrdVersion(data) {
       return data.keys().hasAll([
           'prdId',
-          'userId',
+          'ownerAnonId',
           'versionNumber',
           'label',
           'sections',
@@ -83,7 +83,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'prdId',
-          'userId',
+          'ownerAnonId',
           'versionNumber',
           'label',
           'note',
@@ -91,10 +91,10 @@ service cloud.firestore {
           'createdAt'
         ])
         && isValidId(data.prdId)
-        && data.userId is string
-        && data.userId == request.auth.uid
-        && data.userId.size() >= 1
-        && data.userId.size() <= 128
+        && data.ownerAnonId is string
+        && data.ownerAnonId == request.auth.uid
+        && data.ownerAnonId.size() >= 1
+        && data.ownerAnonId.size() <= 128
         && data.versionNumber is int
         && data.versionNumber >= 1
         && data.versionNumber <= 1000
@@ -110,8 +110,8 @@ service cloud.firestore {
     }
 
     match /prds/{prdId} {
-      allow get: if isSignedIn() && isValidId(prdId) && existing().userId == request.auth.uid;
-      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(prdId) && existing().ownerAnonId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerAnonId == request.auth.uid;
       allow create: if isSignedIn()
         && isValidId(prdId)
         && isValidPrd(incoming())
@@ -121,27 +121,27 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidId(prdId)
         && isValidPrd(incoming())
-        && existing().userId == request.auth.uid
+        && existing().ownerAnonId == request.auth.uid
         && incoming().id == existing().id
-        && incoming().userId == existing().userId
+        && incoming().ownerAnonId == existing().ownerAnonId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().currentVersion >= existing().currentVersion
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'sections', 'currentVersion', 'updatedAt']);
-      allow delete: if isSignedIn() && isValidId(prdId) && existing().userId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(prdId) && existing().ownerAnonId == request.auth.uid;
     }
 
     match /prdVersions/{versionId} {
-      allow get: if isSignedIn() && isValidId(versionId) && existing().userId == request.auth.uid;
-      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(versionId) && existing().ownerAnonId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerAnonId == request.auth.uid;
       allow create: if isSignedIn()
         && isValidId(versionId)
         && isValidPrdVersion(incoming())
         && incoming().createdAt == request.time
         && existsAfter(/databases/$(database)/documents/prds/$(incoming().prdId))
-        && getAfter(/databases/$(database)/documents/prds/$(incoming().prdId)).data.userId == request.auth.uid;
+        && getAfter(/databases/$(database)/documents/prds/$(incoming().prdId)).data.ownerAnonId == request.auth.uid;
       allow update: if false;
-      allow delete: if isSignedIn() && isValidId(versionId) && existing().userId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(versionId) && existing().ownerAnonId == request.auth.uid;
     }
 
     match /templates/{templateId} {

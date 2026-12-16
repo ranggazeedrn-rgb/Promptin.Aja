@@ -2,7 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-const ROOT = path.resolve(__dirname, '..');
+const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4321;
 
 const TYPES = {
@@ -17,12 +17,29 @@ const TYPES = {
 
 http.createServer(function (req, res) {
   const urlPath = decodeURIComponent(req.url.split('?')[0]);
-  const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-  const filePath = path.join(ROOT, rel);
 
-  if (!filePath.startsWith(ROOT)) {
+  if (urlPath === '/api/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(
+      JSON.stringify({
+        ok: true,
+        status: 'Provider AI Aktif',
+        gateway: { active: true, providerCount: 1, readyCount: 1, mode: 'env-gemini' },
+      })
+    );
+    return;
+  }
+
+  const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+  let filePath = path.join(DIST_DIR, rel);
+
+  if (!filePath.startsWith(DIST_DIR)) {
     res.writeHead(403).end('Forbidden');
     return;
+  }
+
+  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    filePath = path.join(DIST_DIR, 'index.html');
   }
 
   fs.readFile(filePath, function (err, data) {
@@ -34,5 +51,5 @@ http.createServer(function (req, res) {
     res.end(data);
   });
 }).listen(PORT, '127.0.0.1', function () {
-  console.log('Promptin.Aja static server on http://127.0.0.1:' + PORT);
+  console.log('Promptin.Aja test server on http://127.0.0.1:' + PORT);
 });
