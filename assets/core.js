@@ -532,6 +532,41 @@
     }, 800);
   };
 
+  PA.bindAccordions = function (main) {
+    const triggers = (main || document).querySelectorAll('.accordion__trigger');
+    triggers.forEach(function (trigger) {
+      trigger.addEventListener('click', function () {
+        const item = trigger.closest('.accordion__item');
+        const accordion = trigger.closest('.accordion');
+        if (!item || !accordion) return;
+        const willOpen = !item.classList.contains('is-open');
+        accordion.querySelectorAll('.accordion__item').forEach(function (other) {
+          const otherTrigger = other.querySelector('.accordion__trigger');
+          const otherPanel = other.querySelector('.accordion__panel');
+          if (other === item) return;
+          other.classList.remove('is-open');
+          if (otherTrigger) otherTrigger.setAttribute('aria-expanded', 'false');
+          if (otherPanel) {
+            otherPanel.setAttribute('inert', '');
+            otherPanel.setAttribute('aria-hidden', 'true');
+          }
+        });
+        item.classList.toggle('is-open', willOpen);
+        trigger.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+        const panel = item.querySelector('.accordion__panel');
+        if (panel) {
+          if (willOpen) {
+            panel.removeAttribute('inert');
+            panel.removeAttribute('aria-hidden');
+          } else {
+            panel.setAttribute('inert', '');
+            panel.setAttribute('aria-hidden', 'true');
+          }
+        }
+      });
+    });
+  };
+
   PA.setDocumentTitle = function (title) {
     document.title = title ? title + ' · Promptin.Aja' : 'Promptin.Aja · Tulis ide, jadi PRD';
   };
