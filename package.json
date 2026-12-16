@@ -1,0 +1,13 @@
+{
+  "name": "promptin-aja-tests",
+  "private": true,
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.40.0"
+  },
+  "dependencies": {
+    "serve": "^14.2.8"
+  }
+}

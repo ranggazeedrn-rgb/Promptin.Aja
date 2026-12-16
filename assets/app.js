@@ -147,8 +147,6 @@
     else if (ctx && ctx.name === 'template') PA.setDocumentTitle('Template');
     else if (ctx && ctx.name === 'faq') PA.setDocumentTitle('Tanya Jawab');
   }
-    else if (ctx && ctx.name === 'notfound') PA.setDocumentTitle('Halaman tidak ditemukan');
-  }
 
   function closeMenu(restoreFocus) {
     const toggle = toggleEl();

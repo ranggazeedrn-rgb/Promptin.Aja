@@ -574,10 +574,8 @@
   PA.renderStatusPill = function (isMobile) {
     const label = isMobile ? 'AI AKTIF' : 'Provider AI Aktif';
     return (
-      '<span class="status-pill" title="Provider AI aktif">' +
-        '<span class="status-pill__dot" aria-hidden="true"></span>' +
-        '<span class="status-pill__label">' + label + '</span>' +
-      '</span>'
+      '<span class="status-pill__dot" aria-hidden="true"></span>' +
+      '<span class="status-pill__label">' + label + '</span>'
     );
   };
 
