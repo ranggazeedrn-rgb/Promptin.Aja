@@ -1,0 +1,1 @@
+# SDD ledger — plan: /mnt/sdcard/Promptin.Aja/docs/superpowers/plans/2026-12-16-production-ui-transform.md
