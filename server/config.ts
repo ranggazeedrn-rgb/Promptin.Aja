@@ -56,7 +56,10 @@ export const config = {
   port: Number(process.env.PORT) || 3000,
   host: '0.0.0.0',
   rootDir,
-  storeFilePath: path.join(rootDir, 'server', 'data', 'store.json'),
+  storeFilePath:
+    process.env.VERCEL === '1'
+      ? path.join('/tmp', 'promptin-aja-store.json')
+      : path.join(rootDir, 'server', 'data', 'store.json'),
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID || appletConfig.projectId || '',
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
   geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
