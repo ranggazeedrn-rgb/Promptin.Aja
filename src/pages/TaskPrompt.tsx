@@ -286,7 +286,7 @@ export function TaskPrompt() {
     copyText(task.text)
       .then(() => {
         markCopied(`task-${task.n}`);
-        showToast(`Task ${task.num} disalin. Tempel ke AI coding tool.`);
+        showToast(`Task ${task.num} disalin ke papan klip.`);
       })
       .catch(() => {
         showToast('Gagal menyalin otomatis. Pilih teks task lalu salin manual.');
@@ -302,7 +302,7 @@ export function TaskPrompt() {
     copyText(combined)
       .then(() => {
         markCopied('all');
-        showToast(`${tasks.length} task prompt disalin berurutan.`);
+        showToast(`${tasks.length} task prompt disalin ke papan klip.`);
       })
       .catch(() => {
         showToast('Gagal menyalin otomatis. Salin task satu per satu secara manual.');
@@ -334,32 +334,20 @@ export function TaskPrompt() {
         />
 
         <header className="page-head">
-          <span className="mono eyebrow">TASK PROMPT</span>
           <h1 className="page-title">
             Langkah kecil berurutan, <em>satu per satu.</em>
           </h1>
           <p className="page-lede">
-            Salin setiap task ke AI coding tool secara berurutan. Periksa hasil tiap task sebelum
-            lanjut, dan jangan menggabungkan beberapa task dalam satu permintaan.
+            Salin satu per satu ke AI coding tool secara berurutan, lalu periksa hasilnya sebelum
+            lanjut.
           </p>
         </header>
 
-        <div className="editor-notices">
-          <div className="notice">
-            <span className="notice__mark" aria-hidden="true" />
-            <div>
-              Urutan task di bawah disusun AI dari PRD dan jawabanmu. Kamu bisa menyalin tiap task
-              satu per satu dan menandai progres pengerjaan.
-            </div>
-          </div>
-        </div>
-
         <div className="task-toolbar">
           <div className="task-source">
-            <span className="mono">SUMBER</span>
             <strong>{prd.title}</strong>
-            <span>· Versi {prd.currentVersion}</span>
-            {prd.sample ? <span>· Contoh interaktif</span> : null}
+            <span>· V{prd.currentVersion}</span>
+            {prd.sample ? <span>· Contoh</span> : null}
           </div>
           <div className="task-toolbar__actions">
             <button
@@ -451,7 +439,7 @@ export function TaskPrompt() {
         </div>
 
         {visibleTasks.length === 0 ? (
-          <div className="task-empty-filter">
+          <div key={`empty-${filter}`} className="task-empty-filter tab-panel-enter">
             <p>
               {filter === 'todo'
                 ? 'Semua task sudah ditandai selesai.'
@@ -466,7 +454,7 @@ export function TaskPrompt() {
             </button>
           </div>
         ) : (
-          <ol className="task-list">
+          <ol key={`list-${filter}`} className="task-list tab-panel-enter">
             {visibleTasks.map((task) => {
               const done = Boolean(checklist[task.n]);
               const isNext = Boolean(nextTask && nextTask.n === task.n);
@@ -542,11 +530,6 @@ export function TaskPrompt() {
             })}
           </ol>
         )}
-
-        <p className="task-note">
-          Tip: tempel satu task per percakapan. Setelah AI coding selesai, minta ringkasan berkas
-          yang diubah dan hasil pengujian sebelum memberi task berikutnya.
-        </p>
 
         <ExportDialog
           open={exportOpen}

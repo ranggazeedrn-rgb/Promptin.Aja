@@ -16,10 +16,9 @@ export function CaraKerja() {
         <AppTopline label="CARA KERJA" meta="4 LANGKAH" />
         <div className="split">
           <div className="split__intro" data-reveal>
-            <span className="mono eyebrow">CARA KERJA</span>
-            <h2 className="h-display split__title">
+            <h1 className="h-display split__title">
               Dari ide mentah ke <em>task prompt.</em>
-            </h2>
+            </h1>
             <p className="lede">
               Empat langkah singkat. Tidak perlu pengalaman menulis spesifikasi, tidak perlu
               memasang apa pun.

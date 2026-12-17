@@ -25,10 +25,9 @@ import {
 
 export const prdRouter = Router();
 
-prdRouter.get('/quota', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  res.json({
-    quota: getQuotaStatusForRequest(req)
-  });
+prdRouter.get('/quota', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const quota = await getQuotaStatusForRequest(req);
+  res.json({ quota });
 });
 
 prdRouter.post(
@@ -64,7 +63,7 @@ prdRouter.post(
         parse: parseGeneratePrdResponse
       });
 
-      const quota = consumeQuotaForRequest(req);
+      const quota = await consumeQuotaForRequest(req);
 
       res.json({
         prd: {
@@ -77,7 +76,6 @@ prdRouter.post(
         },
         quota,
         meta: {
-          provider: result.providerName,
           latencyMs: result.latencyMs,
           tokens: result.tokens
         }
@@ -147,7 +145,6 @@ prdRouter.post(
         title: def.title,
         content: result.data,
         meta: {
-          provider: result.providerName,
           latencyMs: result.latencyMs,
           tokens: result.tokens
         }
@@ -198,7 +195,6 @@ prdRouter.post(
       res.json({
         tasks: result.data,
         meta: {
-          provider: result.providerName,
           latencyMs: result.latencyMs,
           tokens: result.tokens
         }

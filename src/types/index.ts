@@ -82,7 +82,7 @@ export interface GatewayHealth {
   active: boolean;
   providerCount: number;
   readyCount: number;
-  mode: 'store' | 'env-gemini' | 'unconfigured' | 'unknown';
+  mode: 'ready' | 'store' | 'env-gemini' | 'unconfigured' | 'unknown';
 }
 
 export interface HealthResponse {
@@ -140,6 +140,8 @@ export interface QuotaOverviewDto {
   activeUsersToday: number;
   totalGeneratesToday: number;
 }
+
+export type StorageMode = 'firestore' | 'tmp' | 'local';
 
 export type DesignStylePreset = 'otomatis' | 'clean-saas' | 'editorial' | 'warm-craft' | 'dark-tech';
 

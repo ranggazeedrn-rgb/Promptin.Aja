@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -27,7 +28,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     }
     timerRef.current = window.setTimeout(() => {
       setVisible(false);
-    }, 3200);
+    }, 2800);
   }, []);
 
   useEffect(() => {
@@ -48,7 +49,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         aria-live="polite"
         aria-atomic="true"
       >
-        {message}
+        <Check size={13} strokeWidth={2.3} className="toast__icon" aria-hidden="true" />
+        <span>{message}</span>
       </div>
     </ToastContext.Provider>
   );

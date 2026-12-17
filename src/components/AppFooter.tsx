@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 export function AppFooter() {
   return (
     <footer className="app-foot">
-      <span>PROMPTIN.AJA · PROVIDER AI AKTIF</span>
+      <span>PROMPTIN.AJA</span>
       <div className="app-foot__links">
         <Link to="/cara-kerja">Cara Kerja</Link>
         <Link to="/template">Template</Link>

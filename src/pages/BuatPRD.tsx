@@ -3,7 +3,6 @@ import {
   ArrowRight,
   ArrowUp,
   FileText,
-  Lightbulb,
   MessageSquare,
   Paintbrush,
   Plus,
@@ -32,28 +31,24 @@ const STUDIO_TABS: ReadonlyArray<{
   id: StudioMode;
   label: string;
   placeholder: string;
-  hint: string;
 }> = [
   {
     id: 'plan',
     label: 'Plan PRD',
     placeholder:
-      'Ceritakan ide aplikasimu, masalah yang diselesaikan, siapa penggunanya, dan fitur utama yang kamu bayangkan...',
-    hint: 'Setelah dikirim, AI menyiapkan 6 pertanyaan klarifikasi singkat sebelum PRD 10 bagian disusun.'
+      'Ceritakan ide aplikasimu, masalah yang diselesaikan, siapa penggunanya, dan fitur utama yang kamu bayangkan...'
   },
   {
     id: 'design',
     label: 'Desain',
     placeholder:
-      'Jelaskan konsep produk sekaligus arah visual, warna, tipografi, atau nuansa antarmuka yang kamu inginkan...',
-    hint: 'Arah gaya visual yang dipilih dibawa langsung ke penyusunan PRD dan dokumen DESIGN.md.'
+      'Jelaskan konsep produk sekaligus arah visual, warna, tipografi, atau nuansa antarmuka yang kamu inginkan...'
   },
   {
     id: 'chat',
     label: 'Chat',
     placeholder:
-      'Tanya apa saja, diskusikan ide produk, atau minta saran ruang lingkup MVP sebelum membuat PRD...',
-    hint: 'Terhubung langsung ke asisten multi-turn Gemini untuk mematangkan ide sebelum masuk PRD.'
+      'Tanya apa saja, diskusikan ide produk, atau minta saran ruang lingkup MVP sebelum membuat PRD...'
   }
 ] as const;
 
@@ -136,15 +131,13 @@ export function BuatPRD() {
   const minLength = studioMode === 'chat' ? 3 : 20;
   const remainingCharsNeeded = Math.max(0, minLength - trimmedLength);
   const readinessText =
-    trimmedLength === 0
+    remainingCharsNeeded > 0
       ? studioMode === 'chat'
-        ? 'Tulis minimal 3 karakter'
-        : 'Minimal 20 karakter agar konteks PRD jelas'
-      : remainingCharsNeeded > 0
-        ? `Tambahkan ${remainingCharsNeeded} karakter lagi`
-        : studioMode === 'chat'
-          ? 'Siap dikirim ke Asisten AI'
-          : 'Siap dilanjutkan ke klarifikasi';
+        ? 'Min. 3 karakter'
+        : 'Min. 20 karakter'
+      : studioMode === 'chat'
+        ? 'Siap dikirim'
+        : 'Siap dilanjutkan';
 
   const latestPrd = prds
     .slice()
@@ -193,7 +186,7 @@ export function BuatPRD() {
 
     if (trimmed.length < 20) {
       setIdeaError(
-        'Tulis ide minimal 20 karakter agar PRD punya cukup konteks. Contoh: aplikasi kasir sederhana untuk satu warung dengan laporan harian.'
+        'Tulis ide minimal 20 karakter agar konteks PRD jelas. Contoh: aplikasi kasir sederhana untuk satu warung dengan laporan harian.'
       );
       ideaInputRef.current?.focus();
       return;
@@ -250,11 +243,10 @@ export function BuatPRD() {
     <div className="app-main studio-page">
       <div className="studio-glow" aria-hidden="true" />
       <div className="app-wrap studio-wrap">
-        <AppTopline label="BUAT PRD" step={1} meta="IDE DAN TEMPLATE" />
+        <AppTopline label="BUAT PRD" step={1} />
 
         <div className="studio-stage">
           <header className="studio-hero">
-            <span className="mono eyebrow">STUDIO PERENCANAAN PRODUK</span>
             <h1 className="page-title studio-hero__title">
               {greetingName ? (
                 <>
@@ -266,19 +258,6 @@ export function BuatPRD() {
                 </>
               )}
             </h1>
-            <p className="page-lede studio-hero__lede">
-              Pilih mode di atas kotak prompt untuk menyusun PRD, menentukan arah desain, atau
-              berdiskusi cepat sebelum mulai membangun.
-            </p>
-            <div className="studio-flow-guide" aria-label="Alur hasil Promptin.Aja">
-              <span className="studio-flow-guide__step">01. Tulis ide</span>
-              <span aria-hidden="true">/</span>
-              <span className="studio-flow-guide__step">02. Jawab 6 klarifikasi</span>
-              <span aria-hidden="true">/</span>
-              <span className="studio-flow-guide__step">
-                03. PRD, DESIGN.md &amp; Task Prompt
-              </span>
-            </div>
           </header>
 
           {draft?.idea ? (
@@ -393,7 +372,7 @@ export function BuatPRD() {
                 required
                 value={idea}
                 aria-invalid={ideaError ? 'true' : undefined}
-                aria-describedby="idea-hint idea-error"
+                aria-describedby="idea-error"
                 placeholder={activeTab.placeholder}
                 onKeyDown={handleTextareaKeyDown}
                 onChange={(event) => {
@@ -404,7 +383,12 @@ export function BuatPRD() {
               />
 
               {studioMode === 'design' ? (
-                <div className="studio-design-strip" role="group" aria-label="Pilih gaya visual">
+                <div
+                  key="studio-design-strip"
+                  className="studio-design-strip tab-panel-enter"
+                  role="group"
+                  aria-label="Pilih gaya visual"
+                >
                   <div className="studio-design-strip__head">
                     <span className="mono studio-design-strip__label">ARAH VISUAL</span>
                     <span className="studio-design-strip__summary">
@@ -501,13 +485,6 @@ export function BuatPRD() {
                       </select>
                     </div>
                   )}
-
-                  {studioMode !== 'design' ? (
-                    <span className="studio-mode-badge">
-                      <Lightbulb size={13} strokeWidth={1.9} aria-hidden="true" />
-                      <span>{studioMode === 'chat' ? 'Gemini Multi-Turn' : 'Klarifikasi AI'}</span>
-                    </span>
-                  ) : null}
                 </div>
 
                 <div className="studio-toolbar__right">
@@ -554,29 +531,31 @@ export function BuatPRD() {
               </div>
             </div>
 
-            <div className="studio-feedback">
-              <p className="field__hint studio-hint" id="idea-hint">
-                {activeTab.hint} Tekan <kbd className="studio-kbd">Ctrl+Enter</kbd> untuk kirim
-                cepat.
-              </p>
-              <p className="field__error" id="idea-error" role="alert" hidden={!ideaError}>
-                {ideaError}
-              </p>
-              <p
-                ref={formErrorRef}
-                className="form-error"
-                id="create-error"
-                role="alert"
-                hidden={!submitError}
-              >
-                {submitError}
-              </p>
-            </div>
+            {ideaError || submitError ? (
+              <div key={`feedback-${studioMode}`} className="studio-feedback tab-panel-enter">
+                <p className="field__error" id="idea-error" role="alert" hidden={!ideaError}>
+                  {ideaError}
+                </p>
+                <p
+                  ref={formErrorRef}
+                  className="form-error"
+                  id="create-error"
+                  role="alert"
+                  hidden={!submitError}
+                >
+                  {submitError}
+                </p>
+              </div>
+            ) : null}
           </form>
 
           {/* Contextual quick template or starter selector below composer */}
           {studioMode === 'chat' ? (
-            <section className="studio-quick" aria-label="Contoh pertanyaan cepat">
+            <section
+              key="quick-chat"
+              className="studio-quick tab-panel-enter"
+              aria-label="Contoh pertanyaan cepat"
+            >
               <span className="mono studio-quick__label">CONTOH PERTANYAAN CEPAT</span>
               <div className="studio-starter-grid">
                 {CHAT_STARTERS.map((starter) => (
@@ -596,7 +575,7 @@ export function BuatPRD() {
               </div>
             </section>
           ) : (
-            <fieldset className="choice-set studio-quick">
+            <fieldset key="quick-templates" className="choice-set studio-quick tab-panel-enter">
               <legend className="mono studio-quick__label">
                 TEMPLATE PROYEK TERPILIH · {selectedType.label.toUpperCase()}
               </legend>
@@ -642,9 +621,6 @@ export function BuatPRD() {
                 staggerMs={18}
                 durationMs={580}
               />
-              <p className="studio-shortcuts__text">
-                Buka contoh PRD, DESIGN.md, dan Task Prompt sebelum menulis ide sendiri.
-              </p>
             </div>
             <div className="studio-shortcuts__links">
               <Link className="studio-shortcut-link" to="/editor?sample=1">

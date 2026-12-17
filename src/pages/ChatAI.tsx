@@ -9,13 +9,14 @@ import { useToast } from '../hooks/useToast';
 import { copyText } from '../lib/clipboard';
 import { getSamplePrd } from '../lib/export-builders';
 import { formatRelative, truncate } from '../lib/formatters';
+import { getChatModeLabel } from '../lib/chat-modes';
 import { requestGeminiChat } from '../services/api';
 import type { ChatMessageItem, ChatRoleId, PrdDocument } from '../types';
 
 interface RoleOption {
   id: ChatRoleId;
   label: string;
-  modelLabel: string;
+  modeLabel: string;
   tag: string;
   description: string;
   defaultInstruction: string;
@@ -26,7 +27,7 @@ const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
   {
     id: 'general',
     label: 'Konsultan PRD & Produk',
-    modelLabel: 'gemini-3.5-flash-lite · low',
+    modeLabel: 'Mode Standar',
     tag: 'UMUM',
     description: 'Membantu konsep produk, prioritas MVP (MoSCoW), dan ruang lingkup.',
     defaultInstruction:
@@ -39,7 +40,7 @@ const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
   {
     id: 'fast',
     label: 'Asisten Kilat',
-    modelLabel: 'gemini-3.5-flash-lite · minimal',
+    modeLabel: 'Mode Ringkas',
     tag: 'CEPAT',
     description: 'Jawaban ringkas langsung ke inti untuk tanya istilah atau cek daftar.',
     defaultInstruction:
@@ -52,7 +53,7 @@ const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
   {
     id: 'reasoning',
     label: 'Arsitek Sistem & Penalaran',
-    modelLabel: 'gemini-3.5-flash-lite · high',
+    modeLabel: 'Mode Mendalam',
     tag: 'MENDALAM',
     description: 'Analisis arsitektur, struktur data, keamanan, dan kasus tepi.',
     defaultInstruction:
@@ -65,7 +66,7 @@ const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
   {
     id: 'interactive',
     label: 'Desainer Alur Interaktif',
-    modelLabel: 'gemini-3.5-flash-lite · medium',
+    modeLabel: 'Mode Seimbang',
     tag: 'INTERAKTIF',
     description: 'Merancang user flow, state antarmuka, dan microcopy ramah pengguna.',
     defaultInstruction:
@@ -78,7 +79,7 @@ const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
   {
     id: 'custom',
     label: 'Peran Kustom',
-    modelLabel: 'gemini-3.5-flash-lite · low',
+    modeLabel: 'Mode Standar',
     tag: 'KUSTOM',
     description: 'Tulis sendiri instruksi peran sesuai kebutuhan spesifikmu.',
     defaultInstruction:
@@ -267,7 +268,6 @@ export function ChatAI() {
         id: `m_${Date.now().toString(36)}`,
         role: 'model',
         text: res.reply,
-        model: res.model,
         thinkingLevel: res.thinkingLevel,
         latencyMs: res.latencyMs,
         createdAt: new Date().toISOString()
@@ -277,7 +277,7 @@ export function ChatAI() {
       const msg =
         error instanceof Error && error.message
           ? error.message
-          : 'Layanan Gemini sedang sibuk. Coba lagi sebentar.';
+          : 'Asisten AI sedang sibuk. Coba lagi sebentar.';
       setMessages((prev) => prev.filter((item) => item.id !== userMsg.id));
       setDraft(text);
       setChatError(msg);
@@ -349,23 +349,18 @@ export function ChatAI() {
   return (
     <div className="app-main">
       <div className="app-wrap">
-        <AppTopline
-          label="ASISTEN AI GEMINI"
-          meta={`${activeRole.modelLabel.toUpperCase()} · ${messages.length} PESAN`}
-        />
+        <AppTopline label="ASISTEN AI" meta={activeRole.modeLabel.toUpperCase()} />
 
         <header className="page-head">
-          <span className="mono eyebrow">ASISTEN MULTI-TURN · GEMINI</span>
           <h1 className="page-title">
             Diskusi ide dan PRD secara <em>bertahap.</em>
           </h1>
           <p className="page-lede">
-            Ajukan pertanyaan lanjutan dalam satu utas percakapan. Lampirkan PRD bila ingin
-            membedah dokumen tertentu, atau ubah hasil diskusi menjadi rencana PRD.
+            Lampirkan PRD untuk membedah fitur, atau ubah hasil diskusi langsung menjadi rencana PRD.
           </p>
         </header>
 
-        <section className="chat-shell" aria-label="Chatbot multi-turn Gemini">
+        <section className="chat-shell" aria-label="Asisten multi-turn">
           <aside className="chat-controls" aria-label="Pengaturan peran dan konteks asisten">
             <div className="chat-control-block">
               <label className="field__label" htmlFor="chat-prd-context">
@@ -386,11 +381,6 @@ export function ChatAI() {
                   </option>
                 ))}
               </select>
-              {selectedPrd ? (
-                <p className="chat-context-active">
-                  Terpasang: <strong>{selectedPrd.title}</strong>
-                </p>
-              ) : null}
             </div>
 
             <div className="chat-control-block">
@@ -438,11 +428,7 @@ export function ChatAI() {
                   />
                 </div>
               </div>
-            ) : (
-              <p className="field__hint chat-model-note">
-                Model: <code>gemini-3.5-flash-lite</code> · {activeRole.modelLabel.split('·')[1]?.trim()}
-              </p>
-            )}
+            ) : null}
           </aside>
 
           <div className="chat-panel">
@@ -452,7 +438,7 @@ export function ChatAI() {
                 <div>
                   <strong className="chat-panel__role">{activeRole.label}</strong>
                   <span className="mono chat-panel__model">
-                    {activeRole.modelLabel}
+                    {activeRole.modeLabel.toUpperCase()}
                     {selectedPrd ? ` · KONTEKS: ${selectedPrd.title}` : ''}
                   </span>
                 </div>
@@ -478,14 +464,13 @@ export function ChatAI() {
             >
               {messages.length === 0 ? (
                 <div className="chat-empty">
-                  <span className="mono eyebrow">UTAS BARU</span>
                   <h2 className="chat-empty__title">
                     Mulai diskusi dengan <em>{activeRole.label}.</em>
                   </h2>
                   <p className="chat-empty__copy">
                     {selectedPrd
-                      ? `Asisten sudah membawa konteks "${selectedPrd.title}". Tanyakan perbaikan fitur, risiko teknis, atau langkah eksekusi.`
-                      : 'Riwayat percakapan dipertahankan di tiap giliran sehingga kamu bisa meminta penjelasan lanjutan, revisi, atau rincian teknis tanpa mengulang konteks awal.'}
+                      ? `Membahas "${selectedPrd.title}". Tanyakan perbaikan fitur, risiko teknis, atau langkah eksekusi.`
+                      : 'Pilih pertanyaan cepat di bawah atau tulis pertanyaanmu sendiri.'}
                   </p>
                   <div className="chat-starters">
                     {(selectedPrd
@@ -520,7 +505,7 @@ export function ChatAI() {
                       <span className="mono chat-msg__author">
                         {item.role === 'user'
                           ? 'KAMU'
-                          : `ASISTEN · ${item.model || activeRole.modelLabel}`}
+                          : `ASISTEN · ${getChatModeLabel(item.thinkingLevel, roleId).toUpperCase()}`}
                       </span>
                       <div className="chat-msg__tools">
                         <span className="mono chat-msg__time tabular-nums">
@@ -569,7 +554,7 @@ export function ChatAI() {
                 <div className="chat-msg chat-msg--model chat-msg--loading" role="status">
                   <div className="chat-msg__head">
                     <span className="mono chat-msg__author">
-                      ASISTEN · {activeRole.modelLabel}
+                      ASISTEN · {activeRole.modeLabel.toUpperCase()}
                     </span>
                   </div>
                   <div className="inline-loading">
@@ -592,7 +577,7 @@ export function ChatAI() {
 
             <form className="chat-composer" onSubmit={handleSubmit} noValidate>
               <label className="sr-only" htmlFor="chat-input">
-                Tulis pesan untuk asisten Gemini
+                Tulis pesan untuk asisten AI
               </label>
               <textarea
                 id="chat-input"

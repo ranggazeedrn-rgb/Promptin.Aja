@@ -14,7 +14,7 @@ import type { ProjectTypeId } from '../types';
 type TypeFilter = 'all' | ProjectTypeId;
 
 export function Riwayat() {
-  const { prds, prdsLoaded, prdsLoading, prdsError, quota, syncPrds } = usePrdStore();
+  const { prds, prdsLoaded, prdsLoading, prdsError, syncPrds } = usePrdStore();
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -48,17 +48,12 @@ export function Riwayat() {
 
         <div className="riwayat-head">
           <div className="riwayat-head__copy">
-            <span className="mono eyebrow">RIWAYAT PRD</span>
             <h1 className="page-title">
               PRD yang pernah <em>kamu buat.</em>
             </h1>
             <p className="page-lede">
-              Semua PRD di halaman ini tersimpan aman di Firestore untuk sesi perangkat ini. Buka
-              untuk melanjutkan edit, melihat versi lama, mengekspor, atau membuat task prompt.
-            </p>
-            <p className="mono riwayat-count tabular-nums">
-              {sortedPrds.length} PRD TERSIMPAN · KUOTA {quota.remaining} DARI {quota.limit} TERSISA
-              HARI INI · <em>Reset pukul 00.00</em>
+              Tersimpan untuk sesi perangkat ini. Buka untuk menyunting, mengekspor, atau membuat
+              task prompt.
             </p>
           </div>
           <div className="riwayat-head__actions">

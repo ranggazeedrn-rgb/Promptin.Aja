@@ -102,11 +102,11 @@ function pruneSessions(): void {
   }
 }
 
-function getCandidateApiKeys(): string[] {
+async function getCandidateApiKeys(): Promise<string[]> {
   const keys: string[] = [];
 
   try {
-    const store = readStore();
+    const store = await readStore();
     const geminiProviders = store.providers
       .filter((p) => p.isActive && /generativelanguage\.googleapis\.com/i.test(p.baseUrl))
       .sort((a, b) => a.priority - b.priority);
@@ -235,10 +235,10 @@ export async function sendGeminiChatTurn(params: {
   latencyMs: number;
   tokens: number;
 }> {
-  const apiKeys = getCandidateApiKeys();
+  const apiKeys = await getCandidateApiKeys();
   if (apiKeys.length === 0) {
     throw new GeminiChatError(
-      'Kunci API Gemini belum tersedia. Periksa panel Settings > Secrets atau tambahkan provider Gemini di Admin.',
+      'Layanan asisten AI belum tersedia saat ini. Periksa konfigurasi layanan atau coba lagi sebentar.',
       503
     );
   }
@@ -343,30 +343,30 @@ export async function sendGeminiChatTurn(params: {
 
   if (lastParsedError.apiKeyInvalid || lastParsedError.status === 403) {
     throw new GeminiChatError(
-      'Kunci API Gemini ditolak oleh server Google. Periksa GEMINI_API_KEY di Settings > Secrets atau perbarui provider Gemini di Admin.',
+      'Koneksi asisten AI ditolak saat ini. Periksa konfigurasi di halaman Admin atau coba lagi sebentar.',
       lastParsedError.status === 403 ? 403 : 400
     );
   }
   if (lastParsedError.status === 429) {
     throw new GeminiChatError(
-      'Batas pemakaian model gratis Gemini sedang penuh. Tunggu sebentar lalu coba lagi.',
+      'Batas pemakaian asisten AI sedang penuh. Tunggu sebentar lalu coba lagi.',
       429
     );
   }
   if (lastParsedError.status === 400) {
     throw new GeminiChatError(
-      'Permintaan chat tidak dapat diproses oleh Gemini. Coba mulai percakapan baru atau ubah pesanmu.',
+      'Permintaan chat tidak dapat diproses saat ini. Coba mulai percakapan baru atau ubah pesanmu.',
       400
     );
   }
   if (lastParsedError.status === 404) {
     throw new GeminiChatError(
-      'Model Gemini tidak tersedia pada endpoint saat ini.',
+      'Layanan asisten AI tidak tersedia saat ini. Coba lagi sebentar.',
       502
     );
   }
   throw new GeminiChatError(
-    'Layanan Gemini sedang sibuk atau tidak merespons. Coba lagi sebentar.',
+    'Asisten AI sedang sibuk atau tidak merespons. Coba lagi sebentar.',
     503
   );
 }

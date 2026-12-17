@@ -3,11 +3,15 @@ import { Router, type Response } from 'express';
 import { testStoredProvider } from '../gateway/index.js';
 import { encryptSecret, maskApiKey } from '../lib/crypto.js';
 import {
+  deleteProviderById,
+  getStorageMode,
   readStore,
-  syncProviderDailyCounters,
+  saveAllProviders,
+  saveDailyLimit,
+  saveProvider,
+  syncAndPersistProviderCounters,
   todayKey,
-  toPublicProvider,
-  writeStore
+  toPublicProvider
 } from '../lib/store.js';
 import {
   requireAdmin,
@@ -25,11 +29,9 @@ export const adminRouter = Router();
 
 adminRouter.use('/admin', requireAuth, requireAdmin);
 
-adminRouter.get('/admin/providers', (_req: AuthenticatedRequest, res: Response) => {
-  const store = readStore();
-  if (syncProviderDailyCounters(store)) {
-    writeStore(store);
-  }
+adminRouter.get('/admin/providers', async (_req: AuthenticatedRequest, res: Response) => {
+  const store = await readStore({ forceRefresh: true });
+  await syncAndPersistProviderCounters(store);
   const providers = store.providers
     .slice()
     .sort((a, b) => a.priority - b.priority)
@@ -37,11 +39,12 @@ adminRouter.get('/admin/providers', (_req: AuthenticatedRequest, res: Response) 
 
   res.json({
     providers,
-    dailyLimit: store.dailyLimit
+    dailyLimit: store.dailyLimit,
+    storageMode: getStorageMode()
   });
 });
 
-adminRouter.post('/admin/providers', (req: AuthenticatedRequest, res: Response) => {
+adminRouter.post('/admin/providers', async (req: AuthenticatedRequest, res: Response) => {
   const body = req.body as Record<string, unknown> | undefined;
   const name = cleanInputString(body?.name, 60);
   const baseUrl = validateProviderBaseUrl(body?.baseUrl);
@@ -71,7 +74,7 @@ adminRouter.post('/admin/providers', (req: AuthenticatedRequest, res: Response) 
     return;
   }
 
-  const store = readStore();
+  const store = await readStore({ forceRefresh: true });
   const maxPriority = store.providers.reduce((max, p) => Math.max(max, p.priority), 0);
   const priorityRaw = body?.priority !== undefined ? Number(body.priority) : maxPriority + 1;
   const priority =
@@ -102,14 +105,15 @@ adminRouter.post('/admin/providers', (req: AuthenticatedRequest, res: Response) 
   store.providers.forEach((p, idx) => {
     p.priority = idx + 1;
   });
-  writeStore(store);
+  await saveAllProviders(store.providers);
 
   res.status(201).json({
-    provider: toPublicProvider(record)
+    provider: toPublicProvider(record),
+    storageMode: getStorageMode()
   });
 });
 
-adminRouter.patch('/admin/providers/reorder', (req: AuthenticatedRequest, res: Response) => {
+adminRouter.patch('/admin/providers/reorder', async (req: AuthenticatedRequest, res: Response) => {
   const body = req.body as Record<string, unknown> | undefined;
   const orderedIds = Array.isArray(body?.orderedIds)
     ? body.orderedIds.filter((id): id is string => typeof id === 'string')
@@ -120,7 +124,7 @@ adminRouter.patch('/admin/providers/reorder', (req: AuthenticatedRequest, res: R
     return;
   }
 
-  const store = readStore();
+  const store = await readStore({ forceRefresh: true });
   const orderMap = new Map<string, number>();
   orderedIds.forEach((id, idx) => orderMap.set(id, idx + 1));
 
@@ -139,16 +143,17 @@ adminRouter.patch('/admin/providers/reorder', (req: AuthenticatedRequest, res: R
   store.providers.forEach((p, idx) => {
     p.priority = idx + 1;
   });
-  writeStore(store);
+  await saveAllProviders(store.providers);
 
   res.json({
-    providers: store.providers.map(toPublicProvider)
+    providers: store.providers.map(toPublicProvider),
+    storageMode: getStorageMode()
   });
 });
 
-adminRouter.patch('/admin/providers/:id', (req: AuthenticatedRequest, res: Response) => {
+adminRouter.patch('/admin/providers/:id', async (req: AuthenticatedRequest, res: Response) => {
   const id = req.params.id;
-  const store = readStore();
+  const store = await readStore({ forceRefresh: true });
   const provider = store.providers.find((p) => p.id === id);
   if (!provider) {
     res.status(404).json({ error: 'Provider tidak ditemukan.' });
@@ -220,38 +225,36 @@ adminRouter.patch('/admin/providers/:id', (req: AuthenticatedRequest, res: Respo
   }
 
   provider.updatedAt = new Date().toISOString();
-  store.providers.sort((a, b) => a.priority - b.priority);
-  store.providers.forEach((p, idx) => {
-    p.priority = idx + 1;
-  });
-  writeStore(store);
+  if (body?.priority !== undefined) {
+    store.providers.sort((a, b) => a.priority - b.priority);
+    store.providers.forEach((p, idx) => {
+      p.priority = idx + 1;
+    });
+    await saveAllProviders(store.providers);
+  } else {
+    await saveProvider(provider);
+  }
 
   res.json({
-    provider: toPublicProvider(provider)
+    provider: toPublicProvider(provider),
+    storageMode: getStorageMode()
   });
 });
 
-adminRouter.delete('/admin/providers/:id', (req: AuthenticatedRequest, res: Response) => {
-  const id = req.params.id;
-  const store = readStore();
-  const idx = store.providers.findIndex((p) => p.id === id);
-  if (idx === -1) {
+adminRouter.delete('/admin/providers/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const id = String(req.params.id ?? '');
+  const deleted = await deleteProviderById(id);
+  if (!deleted) {
     res.status(404).json({ error: 'Provider tidak ditemukan.' });
     return;
   }
 
-  store.providers.splice(idx, 1);
-  store.providers.forEach((p, index) => {
-    p.priority = index + 1;
-  });
-  writeStore(store);
-
-  res.json({ deleted: true, id });
+  res.json({ deleted: true, id, storageMode: getStorageMode() });
 });
 
 adminRouter.post('/admin/providers/:id/test', async (req: AuthenticatedRequest, res: Response) => {
-  const id = req.params.id;
-  const store = readStore();
+  const id = String(req.params.id ?? '');
+  const store = await readStore({ forceRefresh: true });
   const provider = store.providers.find((p) => p.id === id);
   if (!provider) {
     res.status(404).json({ error: 'Provider tidak ditemukan.' });
@@ -262,8 +265,8 @@ adminRouter.post('/admin/providers/:id/test', async (req: AuthenticatedRequest, 
   res.status(result.ok ? 200 : 502).json(result);
 });
 
-adminRouter.get('/admin/logs', (_req: AuthenticatedRequest, res: Response) => {
-  const store = readStore();
+adminRouter.get('/admin/logs', async (_req: AuthenticatedRequest, res: Response) => {
+  const store = await readStore({ forceRefresh: true });
   const logs = store.usageLogs.slice(0, 200);
   const errorCount = logs.filter((l) => l.statusCode >= 400).length;
   const avgLatencyMs = logs.length
@@ -295,16 +298,20 @@ adminRouter.get('/admin/logs', (_req: AuthenticatedRequest, res: Response) => {
       date: today,
       activeUsersToday: uidEntriesToday.length,
       totalGeneratesToday
-    }
+    },
+    storageMode: getStorageMode()
   });
 });
 
-adminRouter.get('/admin/settings', (_req: AuthenticatedRequest, res: Response) => {
-  const store = readStore();
-  res.json({ dailyLimit: store.dailyLimit });
+adminRouter.get('/admin/settings', async (_req: AuthenticatedRequest, res: Response) => {
+  const store = await readStore({ forceRefresh: true });
+  res.json({
+    dailyLimit: store.dailyLimit,
+    storageMode: getStorageMode()
+  });
 });
 
-adminRouter.patch('/admin/settings', (req: AuthenticatedRequest, res: Response) => {
+adminRouter.patch('/admin/settings', async (req: AuthenticatedRequest, res: Response) => {
   const body = req.body as Record<string, unknown> | undefined;
   const dailyLimit = Number(body?.dailyLimit);
   if (!Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 20) {
@@ -312,9 +319,10 @@ adminRouter.patch('/admin/settings', (req: AuthenticatedRequest, res: Response) 
     return;
   }
 
-  const store = readStore();
-  store.dailyLimit = dailyLimit;
-  writeStore(store);
+  const saved = await saveDailyLimit(dailyLimit);
 
-  res.json({ dailyLimit: store.dailyLimit });
+  res.json({
+    dailyLimit: saved,
+    storageMode: getStorageMode()
+  });
 });

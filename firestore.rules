@@ -161,5 +161,9 @@ service cloud.firestore {
     match /quotas/{quotaId} {
       allow read, write: if false;
     }
+
+    match /settings/{settingId} {
+      allow read, write: if false;
+    }
   }
 }

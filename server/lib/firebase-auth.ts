@@ -1,11 +1,20 @@
-import { getApp, getApps, initializeApp, type App } from 'firebase-admin/app';
+import { cert, getApp, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { config } from '../config.js';
 import type { AuthUser } from '../types.js';
 
-function getAdminApp(): App {
+let cachedFirestore: Firestore | null = null;
+
+export function getAdminApp(): App {
   if (getApps().length > 0) {
     return getApp();
+  }
+  if (config.firebaseServiceAccount) {
+    return initializeApp({
+      credential: cert(config.firebaseServiceAccount),
+      projectId: config.firebaseProjectId || config.firebaseServiceAccount.projectId
+    });
   }
   if (!config.firebaseProjectId) {
     throw new Error('FIREBASE_PROJECT_ID is not configured');
@@ -13,6 +22,24 @@ function getAdminApp(): App {
   return initializeApp({
     projectId: config.firebaseProjectId
   });
+}
+
+export function isFirestoreStorageConfigured(): boolean {
+  return Boolean(config.firebaseServiceAccount);
+}
+
+export function getAdminFirestore(): Firestore | null {
+  if (!config.firebaseServiceAccount) {
+    return null;
+  }
+  if (cachedFirestore) {
+    return cachedFirestore;
+  }
+  const app = getAdminApp();
+  const dbId = config.firebaseDatabaseId;
+  cachedFirestore =
+    dbId && dbId !== '(default)' ? getFirestore(app, dbId) : getFirestore(app);
+  return cachedFirestore;
 }
 
 export async function verifyFirebaseBearerToken(token: string): Promise<AuthUser> {

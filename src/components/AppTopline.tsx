@@ -30,9 +30,9 @@ export function AppTopline({ label, step, meta }: AppToplineProps) {
         {resolvedMeta ? <span className="app-topline__meta">{resolvedMeta}</span> : null}
       </div>
       <div className="app-topline__quota">
-        <span className="mono">KUOTA HARI INI</span>
-        <span>
-          {quota.remaining} dari {quota.limit} tersisa · <em>Reset pukul 00.00</em>
+        <span className="mono">KUOTA</span>
+        <span className="tabular-nums">
+          {quota.remaining}/{quota.limit} · <em>Reset 00.00</em>
         </span>
       </div>
     </div>

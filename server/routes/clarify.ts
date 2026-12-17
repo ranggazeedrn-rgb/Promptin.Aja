@@ -37,7 +37,6 @@ clarifyRouter.post('/clarify', requireAuth, async (req: AuthenticatedRequest, re
     res.json({
       questions: result.data,
       meta: {
-        provider: result.providerName,
         latencyMs: result.latencyMs
       }
     });

@@ -6,6 +6,7 @@ import {
   limit,
   query,
   serverTimestamp,
+  updateDoc,
   where,
   writeBatch,
   type Timestamp
@@ -292,6 +293,25 @@ export async function addPrdVersionToFirestore(
     createdAt: new Date().toISOString(),
     sections: newSections
   };
+}
+
+export async function updatePrdTitleInFirestore(prdId: string, title: string): Promise<void> {
+  await waitForAuthReady();
+  if (!db) throw new Error('Firestore belum siap.');
+  const user = await ensureAnonymousSignedIn();
+  if (!user) throw new Error('Autentikasi anonim gagal.');
+
+  const cleanTitle = String(title || '').trim().slice(0, 200);
+  if (!cleanTitle) throw new Error('Judul PRD tidak boleh kosong.');
+
+  try {
+    await updateDoc(doc(db, 'prds', prdId), {
+      title: cleanTitle,
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `prds/${prdId}`);
+  }
 }
 
 export async function loadTemplatesFromFirestore(): Promise<TemplateCatalogItem[]> {

@@ -94,7 +94,7 @@ export function ExportDialog({
         setCacheVersion((prev) => prev + 1);
       }
     } catch {
-      showToast('Gateway AI sedang sibuk, menampilkan draf DESIGN.md dari struktur PRD.');
+      showToast('Layanan AI sedang sibuk, menampilkan draf DESIGN.md dari struktur PRD.');
     } finally {
       setLoadingKind((prev) => (prev === 'design' ? null : prev));
     }
@@ -245,7 +245,12 @@ export function ExportDialog({
         </div>
 
         {active === 'design' ? (
-          <form className="design-gen" onSubmit={handleDesignGenerateSubmit} noValidate>
+          <form
+            key="design-gen-panel"
+            className="design-gen tab-panel-enter"
+            onSubmit={handleDesignGenerateSubmit}
+            noValidate
+          >
             <div className="design-gen__head">
               <span className="mono design-gen__label">PRESET GAYA VISUAL</span>
               <span className="design-gen__hint">
@@ -287,12 +292,12 @@ export function ExportDialog({
           </form>
         ) : null}
 
-        <p className="export-note" id="export-desc">
+        <p key={`note-${active}`} className="export-note tab-panel-enter" id="export-desc">
           {isLoading
             ? `Menyusun ${doc.filename} dari PRD melalui AI...`
             : doc.description}
         </p>
-        <div id="export-panel">
+        <div key={`panel-${active}`} id="export-panel" className="tab-panel-enter">
           <pre
             className="export-preview"
             tabIndex={0}

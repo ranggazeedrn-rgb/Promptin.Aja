@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { usePrdStore } from '../hooks/usePrdStore';
 
 interface NavItem {
   key: string;
@@ -64,13 +63,7 @@ function isInfoRoute(pathname: string): boolean {
 
 export function Header() {
   const location = useLocation();
-  const { health, healthStatusText } = usePrdStore();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [isMobilePill, setIsMobilePill] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(max-width: 768px)').matches
-      : false
-  );
 
   const headerRef = useRef<HTMLElement | null>(null);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
@@ -93,11 +86,6 @@ export function Header() {
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
 
-    const mobileQuery = window.matchMedia('(max-width: 768px)');
-    const onMobileChange = (event: MediaQueryListEvent) => setIsMobilePill(event.matches);
-    setIsMobilePill(mobileQuery.matches);
-    mobileQuery.addEventListener('change', onMobileChange);
-
     const desktopQuery = window.matchMedia('(min-width: 1021px)');
     const onDesktopChange = (event: MediaQueryListEvent) => {
       if (event.matches) setMenuOpen(false);
@@ -105,7 +93,6 @@ export function Header() {
     desktopQuery.addEventListener('change', onDesktopChange);
 
     return () => {
-      mobileQuery.removeEventListener('change', onMobileChange);
       desktopQuery.removeEventListener('change', onDesktopChange);
     };
   }, []);
@@ -144,8 +131,6 @@ export function Header() {
     };
   }, [menuOpen]);
 
-  const pillLabel = isMobilePill ? 'AI AKTIF' : 'Provider AI Aktif';
-
   return (
     <>
       <div className="site-header__blend">
@@ -169,18 +154,6 @@ export function Header() {
       <header className="site-header" id="site-header" ref={headerRef}>
         <div className="site-header__inner">
           <div className="site-header__actions">
-            <span
-              className="status-pill"
-              id="status-pill"
-              title={healthStatusText}
-              data-gateway-active={health.active ? 'true' : 'false'}
-            >
-              <span
-                className={`status-pill__dot${health.active ? '' : ' is-off'}`}
-                aria-hidden="true"
-              />
-              <span className="status-pill__label">{pillLabel}</span>
-            </span>
             <button
               ref={toggleRef}
               className="menu-toggle"
@@ -223,7 +196,7 @@ export function Header() {
           })}
         </nav>
         <p className="mono mobile-menu__note">
-          PROMPTIN.AJA · TULIS IDE, JADI PRD · PROVIDER AI AKTIF
+          PROMPTIN.AJA · TULIS IDE, JADI PRD
         </p>
       </div>
     </>

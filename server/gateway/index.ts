@@ -3,8 +3,8 @@ import { decryptSecret } from '../lib/crypto.js';
 import {
   appendUsageLog,
   readStore,
-  syncProviderDailyCounters,
-  writeStore
+  saveProvider,
+  syncAndPersistProviderCounters
 } from '../lib/store.js';
 import type { ProviderRecord, UsageLogRecord } from '../types.js';
 import { callOpenAICompatible, type ChatMessage } from './openai-client.js';
@@ -25,11 +25,9 @@ interface CandidateProvider {
   isEnvDefault: boolean;
 }
 
-function buildCandidates(): CandidateProvider[] {
-  const store = readStore();
-  if (syncProviderDailyCounters(store)) {
-    writeStore(store);
-  }
+async function buildCandidates(): Promise<CandidateProvider[]> {
+  const store = await readStore();
+  await syncAndPersistProviderCounters(store);
 
   if (store.providers.length === 0) {
     if (!config.geminiApiKey) return [];
@@ -87,16 +85,14 @@ function buildCandidates(): CandidateProvider[] {
   return candidates;
 }
 
-export function getGatewayHealthStatus(): {
+export async function getGatewayHealthStatus(): Promise<{
   active: boolean;
   providerCount: number;
   readyCount: number;
   mode: 'store' | 'env-gemini' | 'unconfigured';
-} {
-  const store = readStore();
-  if (syncProviderDailyCounters(store)) {
-    writeStore(store);
-  }
+}> {
+  const store = await readStore();
+  await syncAndPersistProviderCounters(store);
 
   if (store.providers.length === 0) {
     const active = Boolean(config.geminiApiKey);
@@ -124,21 +120,21 @@ function shouldCooldown(statusCode: number, timedOut: boolean): boolean {
   return timedOut || statusCode === 429 || statusCode >= 500;
 }
 
-function markProviderSuccess(providerId: string): void {
-  const store = readStore();
+async function markProviderSuccess(providerId: string): Promise<void> {
+  const store = await readStore();
   const target = store.providers.find((p) => p.id === providerId);
   if (!target) return;
   target.usedToday += 1;
   target.cooldownUntil = 0;
-  writeStore(store);
+  await saveProvider(target);
 }
 
-function markProviderCooldown(providerId: string): void {
-  const store = readStore();
+async function markProviderCooldown(providerId: string): Promise<void> {
+  const store = await readStore();
   const target = store.providers.find((p) => p.id === providerId);
   if (!target) return;
   target.cooldownUntil = Date.now() + config.cooldownMs;
-  writeStore(store);
+  await saveProvider(target);
 }
 
 export interface GatewayCallOptions<T> {
@@ -159,7 +155,7 @@ export async function runGatewayWithFallback<T>(
   tokens: number;
   latencyMs: number;
 }> {
-  const candidates = buildCandidates();
+  const candidates = await buildCandidates();
   if (candidates.length === 0) {
     throw new GatewayUnavailableError();
   }
@@ -181,7 +177,7 @@ export async function runGatewayWithFallback<T>(
     if (result.ok) {
       const parsed = options.parse(result.content);
       if (parsed !== null) {
-        appendUsageLog({
+        await appendUsageLog({
           providerId: candidate.id,
           providerName: candidate.name,
           kind: options.kind,
@@ -190,7 +186,7 @@ export async function runGatewayWithFallback<T>(
           latencyMs: result.latencyMs
         });
         if (!candidate.isEnvDefault) {
-          markProviderSuccess(candidate.id);
+          await markProviderSuccess(candidate.id);
         }
         return {
           data: parsed,
@@ -203,7 +199,7 @@ export async function runGatewayWithFallback<T>(
 
       // Provider returned HTTP 200 but malformed/invalid JSON schema
       lastErrorReason = 'server_error';
-      appendUsageLog({
+      await appendUsageLog({
         providerId: candidate.id,
         providerName: candidate.name,
         kind: options.kind,
@@ -212,13 +208,13 @@ export async function runGatewayWithFallback<T>(
         latencyMs: result.latencyMs
       });
       if (!candidate.isEnvDefault) {
-        markProviderCooldown(candidate.id);
+        await markProviderCooldown(candidate.id);
       }
       continue;
     }
 
     lastErrorReason = result.errorReason;
-    appendUsageLog({
+    await appendUsageLog({
       providerId: candidate.id,
       providerName: candidate.name,
       kind: options.kind,
@@ -228,13 +224,13 @@ export async function runGatewayWithFallback<T>(
     });
 
     if (!candidate.isEnvDefault && shouldCooldown(result.statusCode, result.timedOut)) {
-      markProviderCooldown(candidate.id);
+      await markProviderCooldown(candidate.id);
     }
   }
 
   if (lastErrorReason === 'api_key_invalid') {
     throw new GatewayUnavailableError(
-      'Kunci API Gemini ditolak oleh server Google. Periksa GEMINI_API_KEY di Settings > Secrets atau tambahkan provider aktif di halaman Admin.'
+      'Layanan AI belum siap memproses permintaan saat ini. Periksa konfigurasi layanan di halaman Admin atau coba lagi sebentar.'
     );
   }
 
@@ -275,7 +271,7 @@ export async function testStoredProvider(provider: ProviderRecord): Promise<{
     maxTokens: 16
   });
 
-  appendUsageLog({
+  await appendUsageLog({
     providerId: provider.id,
     providerName: provider.name,
     kind: 'test',
@@ -285,11 +281,11 @@ export async function testStoredProvider(provider: ProviderRecord): Promise<{
   });
 
   if (result.ok) {
-    const store = readStore();
+    const store = await readStore();
     const target = store.providers.find((p) => p.id === provider.id);
     if (target) {
       target.cooldownUntil = 0;
-      writeStore(store);
+      await saveProvider(target);
     }
     return {
       ok: true,
@@ -304,7 +300,7 @@ export async function testStoredProvider(provider: ProviderRecord): Promise<{
     ok: false,
     statusCode: result.statusCode,
     latencyMs: result.latencyMs,
-    tokens: result.tokens,
+    tokens: result.latencyMs ? result.tokens : 0,
     message: result.timedOut
       ? `Uji koneksi gagal: timeout setelah ${result.latencyMs} ms.`
       : `Uji koneksi gagal dengan status HTTP ${result.statusCode} (${result.latencyMs} ms).`

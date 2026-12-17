@@ -329,18 +329,12 @@ export function Klarifikasi() {
   return (
     <div className="app-main">
       <div className="app-wrap app-wrap--narrow">
-        <AppTopline
-          label="KLARIFIKASI"
-          step={2}
-          meta={`${type.label} · PERTANYAAN ${index + 1} DARI ${total}`}
-        />
+        <AppTopline label="KLARIFIKASI" step={2} meta={type.label.toUpperCase()} />
 
         <div className="q-stage">
           <div className="q-context-bar">
             <div className="q-context-bar__copy">
-              <span className="mono q-context-bar__eyebrow">
-                IDE PROYEK · {type.label.toUpperCase()}
-              </span>
+              <span className="mono q-context-bar__eyebrow">IDE PROYEK</span>
               <p className="q-context-bar__idea">{truncate(draft.idea, 140)}</p>
             </div>
             <Link
@@ -408,7 +402,7 @@ export function Klarifikasi() {
                   maxLength={600}
                   value={answerText}
                   aria-invalid={errorMsg ? 'true' : undefined}
-                  aria-describedby="q-hint q-error"
+                  aria-describedby="q-error"
                   placeholder={currentQuestion.placeholder}
                   onKeyDown={handleAnswerKeyDown}
                   onChange={(event) => {
@@ -416,11 +410,6 @@ export function Klarifikasi() {
                     if (errorMsg) setErrorMsg('');
                   }}
                 />
-                <p className="field__hint" id="q-hint">
-                  Ketik jawabanmu atau pilih saran cepat di bawah. Tekan{' '}
-                  <kbd className="studio-kbd">Ctrl+Enter</kbd> untuk lanjut, atau lewati jika belum
-                  yakin.
-                </p>
               </div>
 
               {quickPicks.length ? (

@@ -18,7 +18,6 @@ const forbiddenText = /Mode Preview|Simulasi|Data Contoh|Preview antarmuka/i;
 for (const route of routes) {
   test(`${route.name} loads`, async ({ page }) => {
     const isMobile = test.info().project.name === 'Mobile 390px';
-    const expectedLabel = isMobile ? 'AI AKTIF' : 'Provider AI Aktif';
 
     const errors = [];
     page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
@@ -26,9 +25,8 @@ for (const route of routes) {
     await page.goto(route.hash);
     await page.waitForLoadState('networkidle');
 
-    // Status pill visible with correct label
-    await expect(page.locator('.status-pill')).toBeVisible();
-    await expect(page.locator('.status-pill__label')).toHaveText(expectedLabel);
+    // Status pill removed from navbar
+    await expect(page.locator('.status-pill')).toHaveCount(0);
 
     // Brand visible
     await expect(page.locator('.site-header__blend .brand')).toBeVisible();

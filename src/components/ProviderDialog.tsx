@@ -17,6 +17,51 @@ interface FieldErrors {
   dailyLimit?: boolean;
 }
 
+type PresetId = 'gemini' | 'nvidia' | 'custom';
+
+interface BaseUrlPreset {
+  id: PresetId;
+  label: string;
+  baseUrl: string;
+  defaultModel: string;
+  defaultName: string;
+  hint: string;
+}
+
+const BASE_URL_PRESETS: ReadonlyArray<BaseUrlPreset> = [
+  {
+    id: 'gemini',
+    label: 'Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.5-flash',
+    defaultName: 'Gemini',
+    hint: 'Endpoint OpenAI-compatible resmi Google Gemini'
+  },
+  {
+    id: 'nvidia',
+    label: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    defaultModel: 'meta/llama-3.3-70b-instruct',
+    defaultName: 'NVIDIA NIM',
+    hint: 'NVIDIA NIM OpenAI-compatible inference API'
+  },
+  {
+    id: 'custom',
+    label: 'Custom',
+    baseUrl: '',
+    defaultModel: '',
+    defaultName: '',
+    hint: 'Gunakan endpoint OpenAI-compatible HTTPS lainnya'
+  }
+];
+
+function detectPreset(url: string): PresetId {
+  const normalized = url.trim().toLowerCase().replace(/\/+$/, '');
+  if (normalized === 'https://generativelanguage.googleapis.com/v1beta/openai') return 'gemini';
+  if (normalized === 'https://integrate.api.nvidia.com/v1') return 'nvidia';
+  return 'custom';
+}
+
 export function ProviderDialog({
   open,
   provider,
@@ -33,15 +78,27 @@ export function ProviderDialog({
   const [errors, setErrors] = useState<FieldErrors>({});
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [selectedPreset, setSelectedPreset] = useState<PresetId>('gemini');
 
   useEffect(() => {
     if (!open) return;
-    setName(provider?.name ?? '');
-    setBaseUrl(provider?.baseUrl ?? '');
-    setModel(provider?.model ?? '');
+    if (provider) {
+      setName(provider.name ?? '');
+      setBaseUrl(provider.baseUrl ?? '');
+      setModel(provider.model ?? '');
+      setDailyLimit(String(provider.dailyLimit ?? 100));
+      setIsActive(provider.isActive);
+      setSelectedPreset(detectPreset(provider.baseUrl ?? ''));
+    } else {
+      const firstPreset = BASE_URL_PRESETS[0];
+      setName('');
+      setBaseUrl(firstPreset.baseUrl);
+      setModel(firstPreset.defaultModel);
+      setDailyLimit('100');
+      setIsActive(true);
+      setSelectedPreset('gemini');
+    }
     setApiKey('');
-    setDailyLimit(String(provider?.dailyLimit ?? 100));
-    setIsActive(provider ? provider.isActive : true);
     setErrors({});
     setErrorMsg('');
     setSubmitting(false);
@@ -50,6 +107,32 @@ export function ProviderDialog({
   const clearError = (field: keyof FieldErrors) => {
     setErrors((prev) => ({ ...prev, [field]: false }));
     setErrorMsg('');
+  };
+
+  const handleSelectPreset = (preset: BaseUrlPreset) => {
+    setSelectedPreset(preset.id);
+    if (preset.id === 'custom') {
+      if (detectPreset(baseUrl) !== 'custom') {
+        setBaseUrl('');
+      }
+      clearError('baseUrl');
+      return;
+    }
+
+    setBaseUrl(preset.baseUrl);
+    clearError('baseUrl');
+
+    const prevPresetDefaults = BASE_URL_PRESETS.map((p) => p.defaultModel).filter(Boolean);
+    if (!model.trim() || prevPresetDefaults.includes(model.trim())) {
+      setModel(preset.defaultModel);
+      clearError('model');
+    }
+
+    const prevNames = BASE_URL_PRESETS.map((p) => p.defaultName).filter(Boolean);
+    if (!isEdit && (!name.trim() || prevNames.includes(name.trim()))) {
+      setName(preset.defaultName);
+      clearError('name');
+    }
   };
 
   const handleSubmit = async (event: FormEvent) => {
@@ -129,6 +212,9 @@ export function ProviderDialog({
     }
   };
 
+  const activePresetInfo =
+    BASE_URL_PRESETS.find((preset) => preset.id === selectedPreset) ?? BASE_URL_PRESETS[2];
+
   return (
     <Dialog
       open={open}
@@ -140,8 +226,29 @@ export function ProviderDialog({
       <form id="provider-form" className="provider-form" onSubmit={handleSubmit} noValidate>
         <div className="dialog__body dialog-form">
           <div className="dialog-form__note">
-            API key dienkripsi di server menggunakan AES-256-GCM dan tidak pernah dikirim ulang ke
-            browser.
+            API key dienkripsi di server menggunakan AES-256-GCM, disimpan permanen di database
+            server, dan hanya tampil tersamarkan di dashboard.
+          </div>
+
+          <div className="field">
+            <span className="field__label">Preset cepat Base URL</span>
+            <div className="preset-chips" role="group" aria-label="Pilih preset Base URL">
+              {BASE_URL_PRESETS.map((preset) => {
+                const active = selectedPreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`preset-chip${active ? ' is-active' : ''}`}
+                    aria-pressed={active}
+                    onClick={() => handleSelectPreset(preset)}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="field__hint">{activePresetInfo.hint}</p>
           </div>
 
           <div className="field">
@@ -184,7 +291,9 @@ export function ProviderDialog({
                 aria-invalid={errors.baseUrl ? 'true' : undefined}
                 placeholder="https://api.example.com/v1"
                 onChange={(event) => {
-                  setBaseUrl(event.target.value);
+                  const val = event.target.value;
+                  setBaseUrl(val);
+                  setSelectedPreset(detectPreset(val));
                   clearError('baseUrl');
                 }}
               />
@@ -205,7 +314,7 @@ export function ProviderDialog({
                 spellCheck={false}
                 value={model}
                 aria-invalid={errors.model ? 'true' : undefined}
-                placeholder="nama-model"
+                placeholder="gemini-2.5-flash"
                 onChange={(event) => {
                   setModel(event.target.value);
                   clearError('model');

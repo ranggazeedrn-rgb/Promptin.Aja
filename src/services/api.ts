@@ -13,6 +13,7 @@ import type {
   ProviderFormInput,
   QuotaOverviewDto,
   QuotaStatus,
+  StorageMode,
   TaskPromptItem,
   UsageLogDto
 } from '../types';
@@ -193,13 +194,13 @@ export async function requestGeminiChat(payload: {
   prdContext?: { title: string; projectType: string; summary: string } | null;
 }): Promise<{
   reply: string;
-  model: string;
+  model?: string;
   thinkingLevel: string;
   latencyMs: number;
 }> {
   return apiFetch<{
     reply: string;
-    model: string;
+    model?: string;
     thinkingLevel: string;
     latencyMs: number;
   }>('/api/chat', {
@@ -211,8 +212,13 @@ export async function requestGeminiChat(payload: {
 export async function fetchAdminProviders(): Promise<{
   providers: ProviderDto[];
   dailyLimit: number;
+  storageMode?: StorageMode;
 }> {
-  return apiFetch<{ providers: ProviderDto[]; dailyLimit: number }>('/api/admin/providers', {
+  return apiFetch<{
+    providers: ProviderDto[];
+    dailyLimit: number;
+    storageMode?: StorageMode;
+  }>('/api/admin/providers', {
     allowAnonymous: false
   });
 }
@@ -221,11 +227,13 @@ export async function fetchAdminLogs(): Promise<{
   logs: UsageLogDto[];
   summary: LogSummaryDto;
   quotaOverview?: QuotaOverviewDto;
+  storageMode?: StorageMode;
 }> {
   return apiFetch<{
     logs: UsageLogDto[];
     summary: LogSummaryDto;
     quotaOverview?: QuotaOverviewDto;
+    storageMode?: StorageMode;
   }>('/api/admin/logs', {
     allowAnonymous: false
   });
@@ -233,8 +241,8 @@ export async function fetchAdminLogs(): Promise<{
 
 export async function createAdminProvider(
   input: ProviderFormInput
-): Promise<{ provider: ProviderDto }> {
-  return apiFetch<{ provider: ProviderDto }>('/api/admin/providers', {
+): Promise<{ provider: ProviderDto; storageMode?: StorageMode }> {
+  return apiFetch<{ provider: ProviderDto; storageMode?: StorageMode }>('/api/admin/providers', {
     method: 'POST',
     allowAnonymous: false,
     body: input
@@ -244,8 +252,8 @@ export async function createAdminProvider(
 export async function updateAdminProvider(
   id: string,
   input: Partial<ProviderFormInput>
-): Promise<{ provider: ProviderDto }> {
-  return apiFetch<{ provider: ProviderDto }>(
+): Promise<{ provider: ProviderDto; storageMode?: StorageMode }> {
+  return apiFetch<{ provider: ProviderDto; storageMode?: StorageMode }>(
     `/api/admin/providers/${encodeURIComponent(id)}`,
     {
       method: 'PATCH',
@@ -255,8 +263,10 @@ export async function updateAdminProvider(
   );
 }
 
-export async function deleteAdminProvider(id: string): Promise<{ deleted: boolean; id: string }> {
-  return apiFetch<{ deleted: boolean; id: string }>(
+export async function deleteAdminProvider(
+  id: string
+): Promise<{ deleted: boolean; id: string; storageMode?: StorageMode }> {
+  return apiFetch<{ deleted: boolean; id: string; storageMode?: StorageMode }>(
     `/api/admin/providers/${encodeURIComponent(id)}`,
     {
       method: 'DELETE',
@@ -267,12 +277,15 @@ export async function deleteAdminProvider(id: string): Promise<{ deleted: boolea
 
 export async function reorderAdminProviders(
   orderedIds: string[]
-): Promise<{ providers: ProviderDto[] }> {
-  return apiFetch<{ providers: ProviderDto[] }>('/api/admin/providers/reorder', {
-    method: 'PATCH',
-    allowAnonymous: false,
-    body: { orderedIds }
-  });
+): Promise<{ providers: ProviderDto[]; storageMode?: StorageMode }> {
+  return apiFetch<{ providers: ProviderDto[]; storageMode?: StorageMode }>(
+    '/api/admin/providers/reorder',
+    {
+      method: 'PATCH',
+      allowAnonymous: false,
+      body: { orderedIds }
+    }
+  );
 }
 
 export async function testAdminProvider(id: string): Promise<{
@@ -294,8 +307,11 @@ export async function testAdminProvider(id: string): Promise<{
   });
 }
 
-export async function updateAdminDailyLimit(dailyLimit: number): Promise<{ dailyLimit: number }> {
-  return apiFetch<{ dailyLimit: number }>('/api/admin/settings', {
+export async function updateAdminDailyLimit(dailyLimit: number): Promise<{
+  dailyLimit: number;
+  storageMode?: StorageMode;
+}> {
+  return apiFetch<{ dailyLimit: number; storageMode?: StorageMode }>('/api/admin/settings', {
     method: 'PATCH',
     allowAnonymous: false,
     body: { dailyLimit }

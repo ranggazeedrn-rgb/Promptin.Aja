@@ -82,7 +82,7 @@ chatRouter.post('/chat', requireAuth, async (req: AuthenticatedRequest, res: Res
       prdContext
     });
 
-    appendUsageLog({
+    await appendUsageLog({
       providerId: `gemini-${result.model}`,
       providerName: `Gemini (${result.model})`,
       kind: 'chat',
@@ -93,7 +93,6 @@ chatRouter.post('/chat', requireAuth, async (req: AuthenticatedRequest, res: Res
 
     res.json({
       reply: result.reply,
-      model: result.model,
       thinkingLevel: result.thinkingLevel,
       latencyMs: result.latencyMs
     });
@@ -103,9 +102,9 @@ chatRouter.post('/chat', requireAuth, async (req: AuthenticatedRequest, res: Res
     const messageText =
       error instanceof GeminiChatError
         ? error.message
-        : 'Layanan Gemini sedang sibuk. Coba lagi sebentar.';
+        : 'Asisten AI sedang sibuk. Coba lagi sebentar.';
 
-    appendUsageLog({
+    await appendUsageLog({
       providerId: 'gemini-interactions',
       providerName: 'Gemini Interactions',
       kind: 'chat',

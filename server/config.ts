@@ -11,6 +11,12 @@ interface FirebaseAppletConfig {
   firestoreDatabaseId?: string;
 }
 
+export interface FirebaseServiceAccountConfig {
+  projectId: string;
+  clientEmail: string;
+  privateKey: string;
+}
+
 function loadFirebaseAppletConfig(): FirebaseAppletConfig {
   const candidates = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
@@ -32,6 +38,54 @@ function loadFirebaseAppletConfig(): FirebaseAppletConfig {
   return {};
 }
 
+export function parseServiceAccountKey(raw: string | undefined): FirebaseServiceAccountConfig | null {
+  if (!raw || typeof raw !== 'string') return null;
+  let trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Strip surrounding single/double quotes if pasted verbatim into env UI
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+
+  let jsonText = trimmed;
+  if (!jsonText.startsWith('{')) {
+    try {
+      const decoded = Buffer.from(trimmed, 'base64').toString('utf8').trim();
+      if (decoded.startsWith('{')) {
+        jsonText = decoded;
+      } else {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  try {
+    const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const projectId = typeof parsed.project_id === 'string' ? parsed.project_id.trim() : '';
+    const clientEmail = typeof parsed.client_email === 'string' ? parsed.client_email.trim() : '';
+    const rawPrivateKey = typeof parsed.private_key === 'string' ? parsed.private_key : '';
+    const privateKey = rawPrivateKey.replace(/\\n/g, '\n').trim();
+
+    if (!projectId || !clientEmail || !privateKey) {
+      return null;
+    }
+    return {
+      projectId,
+      clientEmail,
+      privateKey
+    };
+  } catch {
+    return null;
+  }
+}
+
 function parseAdminEmails(raw: string | undefined): Set<string> {
   if (!raw) return new Set<string>();
   return new Set(
@@ -49,6 +103,8 @@ function parseDailyLimit(raw: string | undefined): number {
 }
 
 const appletConfig = loadFirebaseAppletConfig();
+const firebaseServiceAccount = parseServiceAccountKey(process.env.FIREBASE_SERVICE_ACCOUNT_KEY);
+const isVercel = process.env.VERCEL === '1';
 
 const rootDir = path.resolve(__dirname, '..');
 
@@ -56,11 +112,18 @@ export const config = {
   port: Number(process.env.PORT) || 3000,
   host: '0.0.0.0',
   rootDir,
-  storeFilePath:
-    process.env.VERCEL === '1'
-      ? path.join('/tmp', 'promptin-aja-store.json')
-      : path.join(rootDir, 'server', 'data', 'store.json'),
-  firebaseProjectId: process.env.FIREBASE_PROJECT_ID || appletConfig.projectId || '',
+  isVercel,
+  storeFilePath: isVercel
+    ? path.join('/tmp', 'promptin-aja-store.json')
+    : path.join(rootDir, 'server', 'data', 'store.json'),
+  firebaseProjectId:
+    process.env.FIREBASE_PROJECT_ID ||
+    firebaseServiceAccount?.projectId ||
+    appletConfig.projectId ||
+    '',
+  firebaseDatabaseId:
+    (process.env.FIREBASE_DATABASE_ID || appletConfig.firestoreDatabaseId || '(default)').trim(),
+  firebaseServiceAccount,
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
   geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
   encryptionKey: (process.env.ENCRYPTION_KEY || '').trim(),

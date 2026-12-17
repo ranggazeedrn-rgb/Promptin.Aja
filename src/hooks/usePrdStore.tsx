@@ -109,7 +109,7 @@ export function PrdStoreProvider({ children }: { children: ReactNode }) {
   const [draft, setDraftState] = useState<DraftState | null>(() => readDraftFromStorage());
   const [quota, setQuota] = useState<QuotaStatus>(DEFAULT_QUOTA);
   const [health, setHealth] = useState<GatewayHealth>(DEFAULT_HEALTH);
-  const [healthStatusText, setHealthStatusText] = useState('Provider AI Aktif');
+  const [healthStatusText, setHealthStatusText] = useState('Layanan AI Aktif');
 
   const setQuotaFromServer = useCallback((next: QuotaStatus) => {
     if (!next || typeof next !== 'object') return;
@@ -130,7 +130,7 @@ export function PrdStoreProvider({ children }: { children: ReactNode }) {
       const res = await fetchHealth();
       if (res?.gateway) {
         setHealth(res.gateway);
-        setHealthStatusText(res.status || 'Provider AI Aktif');
+        setHealthStatusText(res.status || 'Layanan AI Aktif');
       }
     } catch {
       // Keep optimistic fallback when server health check is unreachable

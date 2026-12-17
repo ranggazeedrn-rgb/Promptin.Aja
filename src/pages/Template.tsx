@@ -17,10 +17,9 @@ export function Template() {
         <AppTopline label="TEMPLATE" meta={`${types.length} JENIS PROYEK`} />
         <div className="section-head" data-reveal>
           <div>
-            <span className="mono eyebrow">TEMPLATE</span>
-            <h2 className="h-display section-title">
+            <h1 className="h-display section-title">
               Mulai dari <em>titik</em> yang paling dekat.
-            </h2>
+            </h1>
           </div>
           <p className="section-copy">
             Pilih jenis proyek untuk mengisi pertanyaan klarifikasi dan struktur awal PRD. Setiap

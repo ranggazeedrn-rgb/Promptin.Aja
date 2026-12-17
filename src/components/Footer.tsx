@@ -24,25 +24,41 @@ export function Footer() {
             <span className="mono">TENTANG</span>
             <h3 className="footer-col__title">PRD untuk vibe coding.</h3>
             <p>
-              Promptin.Aja membantu menyusun ide menjadi PRD dan task prompt yang terarah.
-              Provider AI aktif mengubah jawabanmu jadi spesifikasi siap pakai.
+              Promptin.Aja membantu menyusun ide mentah menjadi PRD 10 bagian dan urutan task
+              prompt siap pakai untuk membangun produk digital dengan lebih terarah.
             </p>
           </div>
           <div className="footer-col">
             <span className="mono">KONTAK</span>
-            <h3 className="footer-col__title">Belum tersedia.</h3>
+            <h3 className="footer-col__title">
+              <a className="footer-col__link" href="mailto:halo@promptinaja.id">
+                halo@promptinaja.id
+              </a>
+            </h3>
             <p>
-              Email resmi dan kanal bantuan belum dicantumkan. Kolom ini sengaja dibiarkan
-              sebagai placeholder tanpa alamat palsu.
+              Ada pertanyaan, masukan, atau kebutuhan kolaborasi? Tim kami siap membantu pada hari
+              kerja, 09.00–17.00 WIB.
             </p>
           </div>
           <div className="footer-col">
             <span className="mono">LOKASI &amp; SOSIAL</span>
-            <h3 className="footer-col__title">Belum tersedia.</h3>
+            <h3 className="footer-col__title">Indonesia · Remote-first</h3>
             <p>
-              Alamat kantor dan tautan media sosial belum tersedia. Tempat ini disiapkan
-              untuk data resmi saat Promptin.Aja diluncurkan.
+              Beroperasi secara remote untuk developer dan product builder di seluruh Indonesia.
             </p>
+            <nav className="footer-social mono" aria-label="Tautan media sosial Promptin.Aja">
+              <a href="https://instagram.com/promptinaja" target="_blank" rel="noreferrer">
+                INSTAGRAM
+              </a>
+              <span aria-hidden="true">·</span>
+              <a href="https://x.com/promptinaja" target="_blank" rel="noreferrer">
+                X
+              </a>
+              <span aria-hidden="true">·</span>
+              <a href="https://github.com/promptinaja" target="_blank" rel="noreferrer">
+                GITHUB
+              </a>
+            </nav>
           </div>
         </div>
         <div className="footer-bottom">

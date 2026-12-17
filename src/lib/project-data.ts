@@ -382,7 +382,7 @@ export const PROJECT_TYPES: Record<ProjectTypeId, ProjectTypeConfig> = {
     ],
     stack: [
       '**Frontend:** Next.js atau React dengan TypeScript dan Tailwind CSS.',
-      '**Backend:** gateway AI di Express atau Cloud Functions yang menyimpan API key provider di sisi server.',
+      '**Backend:** gateway AI di Express atau Cloud Functions yang menyimpan API key di sisi server.',
       '**Pengetahuan:** berkas Markdown atau tabel FAQ yang diindeks menjadi potongan teks dan dicari sebelum memanggil model.',
       '**Database:** Postgres atau Firestore untuk log percakapan teranonimkan, kuota, dan umpan balik.'
     ],
@@ -393,10 +393,10 @@ export const PROJECT_TYPES: Record<ProjectTypeId, ProjectTypeConfig> = {
       '**quotas:** `anonId`, `date`, `messageCount`.'
     ],
     nfr: [
-      '**Performa:** respons pertama tampil dalam waktu wajar dan antarmuka menampilkan status memproses; gunakan streaming bila provider mendukung.',
+      '**Performa:** respons pertama tampil dalam waktu wajar dan antarmuka menampilkan status memproses; gunakan streaming bila layanan AI mendukung.',
       '**Keamanan:** API key hanya di backend, input divalidasi, dan prompt pengguna tidak dieksekusi sebagai instruksi sistem.',
       '**Privasi:** pengguna diberi peringatan agar tidak memasukkan data rahasia; log untuk evaluasi dianonimkan.',
-      '**Keandalan:** jika provider gagal atau kena limit, tampilkan pesan yang jelas dan opsi mencoba lagi.'
+      '**Keandalan:** jika layanan gagal atau kena limit, tampilkan pesan yang jelas dan opsi mencoba lagi.'
     ],
     outOfScope: [
       'Integrasi tiket internal dan CRM pada MVP.',
@@ -617,7 +617,7 @@ export const QUICK_PICKS: Record<ProjectTypeId, Record<string, string[]>> = {
       'Postgres log anonim + quota per anonId/hari'
     ],
     constraints: [
-      'Gratis tier provider, fallback chain aktif',
+      'Gratis tier AI, fallback chain aktif',
       'Input <500 char, jawaban <1000 token',
       'No data sensitif di log, PII warning UI'
     ],
@@ -677,9 +677,9 @@ export const FAQ_ITEMS: AccordionItemData[] = [
     id: 'faq-1',
     num: '01',
     title: 'Apakah ini memakai AI asli?',
-    tag: '[PROVIDER]',
+    tag: '[TEKNOLOGI]',
     paragraphs: [
-      'Ya. Promptin.Aja memanggil provider AI lewat gateway backend terpadu. Bila provider utama gagal, timeout, atau terkena limit, permintaan otomatis dialihkan ke provider cadangan sesuai prioritas.'
+      'Ya. Promptin.Aja memanggil layanan AI lewat gateway backend terpadu. Bila jalur utama gagal, timeout, atau terkena limit, permintaan otomatis dialihkan ke jalur cadangan sesuai prioritas.'
     ]
   },
   {
@@ -712,10 +712,10 @@ export const FAQ_ITEMS: AccordionItemData[] = [
   {
     id: 'faq-5',
     num: '05',
-    title: 'Apakah halaman Admin terhubung ke provider sungguhan?',
+    title: 'Apakah halaman Admin terhubung ke layanan AI sungguhan?',
     tag: '[ADMIN]',
     paragraphs: [
-      'Ya. Halaman Admin dilindungi Google Sign-In dan daftar ADMIN_EMAILS di backend. API key provider dienkripsi dengan AES-256-GCM di server dan hanya tampil tersamarkan (...abcd) di dashboard.'
+      'Ya. Halaman Admin dilindungi Google Sign-In dan daftar ADMIN_EMAILS di backend. Kunci akses layanan AI dienkripsi dengan AES-256-GCM di server dan hanya tampil tersamarkan (...abcd) di dashboard.'
     ]
   },
   {

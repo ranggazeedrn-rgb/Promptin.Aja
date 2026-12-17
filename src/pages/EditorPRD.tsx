@@ -1,5 +1,17 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import {
+  ArrowRight,
+  ArrowUp,
+  Check,
+  Download,
+  FileText,
+  ListChecks,
+  MessageSquare,
+  Pencil,
+  RotateCcw,
+  X
+} from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatedHeading } from '../components/AnimatedHeading';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
@@ -12,23 +24,57 @@ import { useReveal } from '../hooks/useReveal';
 import { useToast } from '../hooks/useToast';
 import { copyText } from '../lib/clipboard';
 import {
+  buildSampleTaskPrompts,
   cloneSections,
   getSamplePrd,
   regenerateSampleSectionContent
 } from '../lib/export-builders';
 import { formatRelative } from '../lib/formatters';
-import { PROJECT_TYPES } from '../lib/project-data';
-import { requestRegenerateSection } from '../services/api';
+import { PROJECT_TYPES, QUESTIONS } from '../lib/project-data';
+import { requestRegenerateSection, requestTaskPrompts } from '../services/api';
 import {
   addPrdVersionToFirestore,
-  loadPrdByIdFromFirestore
+  loadPrdByIdFromFirestore,
+  updatePrdTitleInFirestore
 } from '../services/firestore';
-import type { ExportKind, PrdDocument, PrdSection, PrdSectionId } from '../types';
+import type {
+  ExportKind,
+  PrdDocument,
+  PrdSection,
+  PrdSectionId,
+  TaskPromptItem
+} from '../types';
+
+type WorkspaceTab = 'summary' | 'prd' | 'tasks';
+type TaskFilter = 'all' | 'todo' | 'done';
+
+function loadChecklist(prdId: string): Record<number, boolean> {
+  try {
+    const raw = window.localStorage.getItem(`task-checklist-${prdId || 'sample'}`);
+    if (raw) return JSON.parse(raw) as Record<number, boolean>;
+  } catch {
+    // Ignore storage error
+  }
+  return {};
+}
+
+function saveChecklist(prdId: string, checklist: Record<number, boolean>): void {
+  try {
+    window.localStorage.setItem(
+      `task-checklist-${prdId || 'sample'}`,
+      JSON.stringify(checklist)
+    );
+  } catch {
+    // Ignore storage error
+  }
+}
 
 export function EditorPRD() {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const isSample = searchParams.get('sample') === '1';
   const queryId = searchParams.get('id') || '';
+  const initialTabParam = searchParams.get('tab');
 
   const { findPrd, upsertPrd } = usePrdStore();
   const { showToast } = useToast();
@@ -37,6 +83,16 @@ export function EditorPRD() {
   const [loadingById, setLoadingById] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(() =>
+    initialTabParam === 'prd' || initialTabParam === 'tasks' ? initialTabParam : 'summary'
+  );
+
+  // Inline title edit state
+  const [titleEditing, setTitleEditing] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [savingTitle, setSavingTitle] = useState(false);
+
+  // Document editing & versioning state
   const [viewVersion, setViewVersion] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<PrdSectionId | null>(null);
   const [editDraft, setEditDraft] = useState('');
@@ -53,10 +109,22 @@ export function EditorPRD() {
   const [exportOpen, setExportOpen] = useState(false);
   const [exportTab, setExportTab] = useState<ExportKind>('prd');
 
+  // Embedded Task Prompt state
+  const [tasksByKey, setTasksByKey] = useState<Record<string, TaskPromptItem[]>>({});
+  const [taskErrorByKey, setTaskErrorByKey] = useState<Record<string, string>>({});
+  const [taskLoadingKey, setTaskLoadingKey] = useState<string | null>(null);
+  const [taskCopiedKey, setTaskCopiedKey] = useState<string | null>(null);
+  const [checklist, setChecklist] = useState<Record<number, boolean>>({});
+  const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
+
+  // Bottom sticky chat composer state
+  const [chatFollowUp, setChatFollowUp] = useState('');
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const storePrd = !isSample && queryId ? findPrd(queryId) : null;
   const prd = isSample ? samplePrd : storePrd;
+  const prdStorageKey = isSample ? 'sample' : prd?.id || 'sample';
 
   useEffect(() => {
     setViewVersion(null);
@@ -65,11 +133,20 @@ export function EditorPRD() {
     setBusySectionId(null);
     setCopiedSectionId(null);
     setSideOpen(false);
+    setTitleEditing(false);
     setLoadError(null);
+    setActiveTab(
+      initialTabParam === 'prd' || initialTabParam === 'tasks' ? initialTabParam : 'summary'
+    );
     if (isSample) {
       setSamplePrd(getSamplePrd());
     }
-  }, [isSample, queryId]);
+  }, [isSample, queryId, initialTabParam]);
+
+  useEffect(() => {
+    setChecklist(loadChecklist(prdStorageKey));
+    setTaskFilter('all');
+  }, [prdStorageKey]);
 
   useEffect(() => {
     if (isSample || !queryId) return;
@@ -101,14 +178,16 @@ export function EditorPRD() {
     };
   }, [isSample, queryId, storePrd?.versionsLoaded, upsertPrd]);
 
-  useReveal(rootRef, [prd?.id, prd?.currentVersion, viewVersion], { instant: true });
+  useReveal(rootRef, [prd?.id, prd?.currentVersion, viewVersion, activeTab], { instant: true });
 
   useEffect(() => {
-    if (!prd || typeof IntersectionObserver === 'undefined') return;
+    if (activeTab !== 'prd' || !prd || typeof IntersectionObserver === 'undefined') return;
     const container = rootRef.current;
     if (!container) return;
 
-    const sectionEls = Array.from(container.querySelectorAll<HTMLElement>('.prd-section[data-section]'));
+    const sectionEls = Array.from(
+      container.querySelectorAll<HTMLElement>('.prd-section[data-section]')
+    );
     if (!sectionEls.length) return;
 
     const observer = new IntersectionObserver(
@@ -129,7 +208,64 @@ export function EditorPRD() {
     }
 
     return () => observer.disconnect();
-  }, [prd?.id, prd?.currentVersion, viewVersion]);
+  }, [activeTab, prd?.id, prd?.currentVersion, viewVersion]);
+
+  const currentVersionNumForTasks = prd ? Number(prd.currentVersion) || 1 : 1;
+  const viewedVersionForTasks =
+    prd && viewVersion !== null && viewVersion !== currentVersionNumForTasks
+      ? prd.versions.find((v) => Number(v.n) === viewVersion) ?? null
+      : null;
+  const displayVersionForTasks = viewedVersionForTasks
+    ? Number(viewedVersionForTasks.n)
+    : currentVersionNumForTasks;
+  const taskCacheKey = prd ? `${prd.id || 'sample'}:v${displayVersionForTasks}` : '';
+
+  const loadTasksForCurrentPrd = async () => {
+    if (!prd || prd.sample || !taskCacheKey) return;
+    if (taskLoadingKey === taskCacheKey) return;
+
+    const sectionsForTasks = viewedVersionForTasks ? viewedVersionForTasks.sections : prd.sections;
+
+    setTaskLoadingKey(taskCacheKey);
+    setTaskErrorByKey((prev) => {
+      const next = { ...prev };
+      delete next[taskCacheKey];
+      return next;
+    });
+
+    try {
+      const res = await requestTaskPrompts({
+        title: prd.title,
+        projectType: prd.projectType,
+        sections: sectionsForTasks
+      });
+      if (Array.isArray(res.tasks) && res.tasks.length) {
+        setTasksByKey((prev) => ({ ...prev, [taskCacheKey]: res.tasks }));
+      } else {
+        setTaskErrorByKey((prev) => ({
+          ...prev,
+          [taskCacheKey]: 'Server sedang sibuk, coba lagi sebentar.'
+        }));
+      }
+    } catch (error) {
+      setTaskErrorByKey((prev) => ({
+        ...prev,
+        [taskCacheKey]:
+          error instanceof Error && error.message
+            ? error.message
+            : 'Server sedang sibuk, coba lagi sebentar.'
+      }));
+    } finally {
+      setTaskLoadingKey((prev) => (prev === taskCacheKey ? null : prev));
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'tasks' || !prd || prd.sample || !taskCacheKey) return;
+    if (tasksByKey[taskCacheKey] || taskErrorByKey[taskCacheKey]) return;
+    void loadTasksForCurrentPrd();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, prd?.id, taskCacheKey]);
 
   if (loadingById && !prd) {
     return (
@@ -241,20 +377,75 @@ export function EditorPRD() {
   const nextVersionNumber =
     prd.versions.reduce((max, v) => Math.max(max, Number(v.n) || 0), 0) + 1;
 
-  const taskHref = prd.sample
-    ? '/task-prompt?sample=1'
-    : `/task-prompt?id=${encodeURIComponent(prd.id)}`;
   const chatContextId = prd.sample ? 'sample' : prd.id;
   const timeText = archived
     ? `Diarsipkan ${formatRelative(viewedVersionObj?.createdAt || prd.updatedAt)}`
     : `Diperbarui ${formatRelative(prd.updatedAt)}`;
 
   const sortedVersions = prd.versions.slice().sort((a, b) => Number(b.n) - Number(a.n));
+  const clarifyQuestions = QUESTIONS[prd.projectType] ?? QUESTIONS['web-crud'];
 
   const isSectionEdited = (sectionId: PrdSectionId, currentContent: string): boolean => {
     if (!prd.versions || prd.versions.length <= 1) return false;
     const original = prd.versions[0]?.sections.find((s) => s.id === sectionId);
     return Boolean(original && original.content !== currentContent);
+  };
+
+  const handleStartTitleEdit = () => {
+    setTitleDraft(prd.title);
+    setTitleEditing(true);
+  };
+
+  const handleCancelTitleEdit = () => {
+    setTitleEditing(false);
+    setTitleDraft(prd.title);
+  };
+
+  const handleSaveTitle = async (event?: FormEvent) => {
+    if (event) event.preventDefault();
+    const cleaned = titleDraft.trim().slice(0, 200);
+    if (!cleaned) {
+      showToast('Judul PRD tidak boleh kosong.');
+      return;
+    }
+    if (cleaned === prd.title) {
+      setTitleEditing(false);
+      return;
+    }
+
+    if (prd.sample) {
+      setSamplePrd((prev) => ({
+        ...prev,
+        title: cleaned,
+        updatedAt: new Date().toISOString()
+      }));
+      setTitleEditing(false);
+      showToast('Judul contoh PRD diperbarui.');
+      return;
+    }
+
+    setSavingTitle(true);
+    try {
+      await updatePrdTitleInFirestore(prd.id, cleaned);
+      upsertPrd({
+        ...prd,
+        title: cleaned,
+        updatedAt: new Date().toISOString()
+      });
+      setTitleEditing(false);
+      showToast('Judul PRD disimpan.');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Gagal menyimpan judul PRD.');
+    } finally {
+      setSavingTitle(false);
+    }
+  };
+
+  const handleTitleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      handleCancelTitleEdit();
+    }
   };
 
   const commitNewVersion = async (newSections: PrdSection[], note: string): Promise<number> => {
@@ -317,7 +508,7 @@ export function EditorPRD() {
     copyText(formatted)
       .then(() => {
         setCopiedSectionId(section.id);
-        showToast(`Bagian "${section.title}" disalin.`);
+        showToast(`Bagian "${section.title}" disalin ke papan klip.`);
         window.setTimeout(() => {
           setCopiedSectionId((prev) => (prev === section.id ? null : prev));
         }, 2000);
@@ -425,450 +616,944 @@ export function EditorPRD() {
     }
   };
 
-  return (
-    <div className="app-main" ref={rootRef}>
-      <div className="app-wrap">
-        <AppTopline
-          label="EDITOR PRD"
-          step={3}
-          meta={`${type.label} · ${displaySections.length} BAGIAN`}
-        />
+  const handleSendFollowUp = (event: FormEvent) => {
+    event.preventDefault();
+    const message = chatFollowUp.trim();
+    if (!message) {
+      chatInputRef.current?.focus();
+      return;
+    }
+    navigate('/chat', {
+      state: {
+        initialPrdId: chatContextId,
+        initialMessage: message
+      }
+    });
+  };
 
-        <div className="editor-layout">
-          <aside
-            className={`editor-side${sideOpen ? ' is-open' : ''}`}
-            aria-label="Riwayat versi PRD"
-          >
+  // Task prompt derived state
+  const tasks = prd.sample ? buildSampleTaskPrompts(prd) : tasksByKey[taskCacheKey];
+  const taskErrMsg = !prd.sample ? taskErrorByKey[taskCacheKey] : undefined;
+  const doneCount = tasks ? tasks.filter((t) => Boolean(checklist[t.n])).length : 0;
+  const todoCount = tasks ? tasks.length - doneCount : 0;
+  const nextTask = tasks ? tasks.find((t) => !checklist[t.n]) ?? null : null;
+  const visibleTasks = tasks
+    ? tasks.filter((t) => {
+        const isDone = Boolean(checklist[t.n]);
+        if (taskFilter === 'todo') return !isDone;
+        if (taskFilter === 'done') return isDone;
+        return true;
+      })
+    : [];
+
+  const markTaskCopied = (key: string) => {
+    setTaskCopiedKey(key);
+    window.setTimeout(() => {
+      setTaskCopiedKey((prev) => (prev === key ? null : prev));
+    }, 2300);
+  };
+
+  const handleCopySingleTask = (task: TaskPromptItem) => {
+    copyText(task.text)
+      .then(() => {
+        markTaskCopied(`task-${task.n}`);
+        showToast(`Task ${task.num} disalin ke papan klip.`);
+      })
+      .catch(() => {
+        showToast('Gagal menyalin otomatis. Pilih teks task lalu salin manual.');
+      });
+  };
+
+  const handleCopyAllTasks = () => {
+    if (!tasks?.length) return;
+    const combined = tasks
+      .map((task) => `TASK ${task.num} DARI ${tasks.length}: ${task.title}\n\n${task.text}`)
+      .join('\n\n========================================\n\n');
+    copyText(combined)
+      .then(() => {
+        markTaskCopied('all');
+        showToast(`${tasks.length} task prompt disalin ke papan klip.`);
+      })
+      .catch(() => {
+        showToast('Gagal menyalin otomatis. Salin task satu per satu secara manual.');
+      });
+  };
+
+  const handleToggleTaskDone = (taskNum: number, checked: boolean) => {
+    const next = { ...checklist, [taskNum]: checked };
+    setChecklist(next);
+    saveChecklist(prdStorageKey, next);
+    if (checked) {
+      showToast(`Task ${taskNum} ditandai selesai.`);
+    }
+  };
+
+  const handleResetChecklist = () => {
+    setChecklist({});
+    saveChecklist(prdStorageKey, {});
+    setTaskFilter('all');
+    showToast('Progres checklist direset.');
+  };
+
+  return (
+    <div className="app-main prd-workspace-main" ref={rootRef}>
+      <div className="app-wrap">
+        <AppTopline label="WORKSPACE PRD" step={3} />
+
+        {/* Compact Project Top Bar */}
+        <header className="prd-topbar" aria-label="Header proyek PRD">
+          <div className="prd-topbar__main">
+            <div className="prd-topbar__title-block">
+              {titleEditing ? (
+                <form className="prd-title-form" onSubmit={handleSaveTitle} noValidate>
+                  <label className="sr-only" htmlFor="prd-inline-title">
+                    Ubah judul PRD
+                  </label>
+                  <input
+                    id="prd-inline-title"
+                    className="input prd-title-input"
+                    type="text"
+                    maxLength={200}
+                    autoFocus
+                    disabled={savingTitle}
+                    value={titleDraft}
+                    onKeyDown={handleTitleKeyDown}
+                    onChange={(event) => setTitleDraft(event.target.value)}
+                  />
+                  <button
+                    className="btn btn--primary btn--xs prd-title-icon-btn"
+                    type="submit"
+                    aria-label="Simpan judul PRD"
+                    disabled={savingTitle}
+                  >
+                    <Check size={14} aria-hidden="true" />
+                    <span className="sr-only">Simpan</span>
+                  </button>
+                  <button
+                    className="btn btn--ghost btn--xs prd-title-icon-btn"
+                    type="button"
+                    aria-label="Batal ubah judul"
+                    disabled={savingTitle}
+                    onClick={handleCancelTitleEdit}
+                  >
+                    <X size={14} aria-hidden="true" />
+                    <span className="sr-only">Batal</span>
+                  </button>
+                </form>
+              ) : (
+                <div className="prd-title-display">
+                  <h1 className="prd-topbar__title">{prd.title}</h1>
+                  <button
+                    type="button"
+                    className="prd-title-edit-btn"
+                    aria-label="Edit judul PRD"
+                    title="Ubah judul PRD"
+                    onClick={handleStartTitleEdit}
+                  >
+                    <Pencil size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
+              <div className="prd-topbar__meta-row">
+                <span className="mono prd-type-badge">
+                  {type.label.toUpperCase()} · V{displayVersion}
+                  {archived ? ' (ARSIP)' : ''}
+                </span>
+                <span className="prd-topbar__time">{timeText}</span>
+                {prd.sample ? (
+                  <span className="mono prd-sample-badge">CONTOH INTERAKTIF</span>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="prd-topbar__actions">
+              <button
+                className="btn btn--outline btn--xs"
+                type="button"
+                id="open-export"
+                onClick={() => {
+                  setExportTab('prd');
+                  setExportOpen(true);
+                }}
+              >
+                <Download size={13} aria-hidden="true" />
+                Ekspor
+              </button>
+              <Link className="btn btn--ghost btn--xs" to="/riwayat">
+                Riwayat
+              </Link>
+            </div>
+          </div>
+
+          <nav className="prd-tabs" role="tablist" aria-label="Tampilan proyek PRD">
             <button
-              className="editor-side__toggle"
               type="button"
-              id="version-toggle"
-              aria-expanded={sideOpen ? 'true' : 'false'}
-              aria-controls="version-body"
-              onClick={() => setSideOpen((prev) => !prev)}
+              role="tab"
+              id="prd-tab-summary"
+              aria-selected={activeTab === 'summary'}
+              aria-controls="prd-panel-summary"
+              className={`prd-tab${activeTab === 'summary' ? ' is-active' : ''}`}
+              onClick={() => setActiveTab('summary')}
             >
-              <span className="editor-side__toggle-label">
-                Versi &amp; Daftar Isi <span className="mono">{prd.versions.length}</span>
-              </span>
-              <span className="editor-side__chevron" aria-hidden="true" />
+              <MessageSquare size={14} aria-hidden="true" />
+              <span>Ringkasan &amp; Diskusi</span>
             </button>
 
-            <div className="editor-side__body" id="version-body">
-              <span className="mono editor-side__eyebrow">VERSI TERSIMPAN</span>
-              <h2 className="editor-side__title">Riwayat versi</h2>
-              <p className="editor-side__hint">
-                Pilih versi untuk melihat isinya. Memulihkan versi lama selalu membuat versi baru.
+            <button
+              type="button"
+              role="tab"
+              id="prd-tab-prd"
+              aria-selected={activeTab === 'prd'}
+              aria-controls="prd-panel-prd"
+              className={`prd-tab${activeTab === 'prd' ? ' is-active' : ''}`}
+              onClick={() => setActiveTab('prd')}
+            >
+              <FileText size={14} aria-hidden="true" />
+              <span>Dokumen PRD</span>
+              <span className="mono prd-tab__count tabular-nums">{displaySections.length}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              id="prd-tab-tasks"
+              aria-selected={activeTab === 'tasks'}
+              aria-controls="prd-panel-tasks"
+              className={`prd-tab${activeTab === 'tasks' ? ' is-active' : ''}`}
+              onClick={() => setActiveTab('tasks')}
+            >
+              <ListChecks size={14} aria-hidden="true" />
+              <span>Task Prompt</span>
+              {tasks ? (
+                <span className="mono prd-tab__count tabular-nums">{tasks.length}</span>
+              ) : null}
+            </button>
+          </nav>
+        </header>
+
+        {/* TAB 1: RINGKASAN & DISKUSI */}
+        {activeTab === 'summary' ? (
+          <section
+            key="panel-summary"
+            id="prd-panel-summary"
+            role="tabpanel"
+            aria-labelledby="prd-tab-summary"
+            className="prd-conversation tab-panel-enter"
+          >
+            {/* User Initial Idea Bubble (Right-Aligned) */}
+            <div className="prd-bubble-row prd-bubble-row--user">
+              <div className="prd-idea-bubble">
+                <span className="mono prd-idea-bubble__label">IDE AWAL KAMU</span>
+                <p className="prd-idea-bubble__text">
+                  {prd.idea?.trim() || 'Ide awal belum tercatat pada dokumen ini.'}
+                </p>
+              </div>
+            </div>
+
+            {/* Assistant Intro Message (Left-Aligned) */}
+            <div className="prd-assistant-turn">
+              <p className="prd-assistant-turn__copy">
+                Menarik! Berikut ringkasan jawaban klarifikasimu sebelum PRD disusun:
               </p>
 
-              <div className="version-list">
-                {sortedVersions.map((v) => {
-                  const isCurrent = Number(v.n) === currentVersionNum;
-                  const isViewed = Number(v.n) === displayVersion;
-                  return (
-                    <button
-                      key={v.n}
-                      className="version-item"
-                      type="button"
-                      aria-current={isViewed ? 'true' : 'false'}
-                      disabled={busyAny}
-                      onClick={() => {
-                        setViewVersion(isCurrent ? null : Number(v.n));
-                        setEditingId(null);
-                        setRegenOpenId(null);
-                      }}
-                    >
-                      <span className="version-item__top">
-                        <span className="version-item__label">
-                          {v.label || `Versi ${v.n}`}
-                        </span>
-                        {isCurrent ? (
-                          <span className="version-item__badge">Terbaru</span>
-                        ) : isViewed ? (
-                          <span className="version-item__badge">Dilihat</span>
-                        ) : null}
-                      </span>
-                      <span className="version-item__note">
-                        {v.note || 'Perubahan tersimpan'}
-                      </span>
-                      <span className="version-item__time">{formatRelative(v.createdAt)}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {/* Single Structured Summary Card */}
+              <article className="prd-qa-card" aria-label="Ringkasan jawaban klarifikasi">
+                <div className="prd-qa-card__list">
+                  {clarifyQuestions.map((questionItem) => {
+                    const answerVal = prd.answers?.[questionItem.id]?.trim();
+                    const isSkipped = Boolean(prd.skipped?.[questionItem.id]);
 
-              <nav className="section-jump" aria-label="Lompat ke bagian PRD">
-                <span className="mono editor-side__eyebrow">LOMPAT KE BAGIAN</span>
-                <ul className="section-jump__list">
-                  {displaySections.map((section, index) => {
-                    const edited = isSectionEdited(section.id, section.content);
-                    const isActive = activeJumpId === section.id;
-                    const num = String(index + 1).padStart(2, '0');
                     return (
-                      <li key={section.id}>
-                        <a
-                          className={`section-jump__link${edited ? ' is-edited' : ''}${
-                            isActive ? ' is-active' : ''
-                          }`}
-                          href={`#sec-${section.id}`}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            setActiveJumpId(section.id);
-                            setSideOpen(false);
-                            const target = rootRef.current?.querySelector<HTMLElement>(
-                              `#sec-${section.id}`
-                            );
-                            if (target) {
-                              target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                              target.focus({ preventScroll: true });
-                            }
-                          }}
-                        >
-                          <span className="mono">{num}</span>
-                          <span className="section-jump__title">{section.title}</span>
-                        </a>
-                      </li>
+                      <div key={questionItem.id} className="prd-qa-item">
+                        <div className="prd-qa-item__meta">
+                          <span className="mono prd-qa-item__tag">{questionItem.tag}</span>
+                        </div>
+                        <p className="prd-qa-item__question">{questionItem.question}</p>
+                        {answerVal ? (
+                          <p className="prd-qa-item__answer">{answerVal}</p>
+                        ) : (
+                          <p className="prd-qa-item__answer prd-qa-item__answer--empty">
+                            {isSkipped
+                              ? 'Dilewati saat klarifikasi — AI melengkapi bagian ini otomatis.'
+                              : 'Belum diisi secara manual — disusun otomatis dari konteks ide.'}
+                          </p>
+                        )}
+                      </div>
                     );
                   })}
-                </ul>
-              </nav>
-
-              <div className="editor-side__links">
-                <Link className="text-link" to="/riwayat">
-                  Riwayat PRD{' '}
-                  <span className="text-link__arrow" aria-hidden="true">
-                    →
-                  </span>
-                </Link>
-                <Link className="text-link" to="/buat">
-                  Buat PRD baru{' '}
-                  <span className="text-link__arrow" aria-hidden="true">
-                    →
-                  </span>
-                </Link>
-              </div>
-            </div>
-          </aside>
-
-          <div className="editor-main">
-            <header className="editor-intro">
-              <span className="mono eyebrow">
-                {prd.sample ? 'CONTOH PRD' : 'HASIL PRD'}
-              </span>
-              <h1 className="page-title">
-                Rapikan PRD, <em>bagian demi bagian.</em>
-              </h1>
-              <p className="page-lede">
-                Edit manual atau minta satu bagian dibuat ulang tanpa menyentuh bagian lain. Setiap
-                perubahan tersimpan sebagai versi baru yang bisa dilihat dan dipulihkan.
-              </p>
-            </header>
-
-            <div className="doc-bar">
-              <div className="doc-bar__info">
-                <p className="mono doc-bar__label">
-                  {prd.sample
-                    ? 'CONTOH PRD · TIDAK MASUK RIWAYAT'
-                    : `PRD TERSIMPAN · ${type.label}`}
-                </p>
-                <h2 className="doc-title">{prd.title}</h2>
-                <p className="doc-meta">
-                  <span>
-                    Versi {displayVersion}
-                    {archived ? ' (arsip)' : ''}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>{displaySections.length} bagian</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{timeText}</span>
-                  {prd.sample ? (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>Contoh interaktif</span>
-                    </>
-                  ) : null}
-                </p>
-              </div>
-
-              <div className="export-group">
-                <button
-                  className="btn btn--primary btn--sm btn--pulse"
-                  type="button"
-                  id="open-export"
-                  onClick={() => {
-                    setExportTab('prd');
-                    setExportOpen(true);
-                  }}
-                >
-                  Ekspor <span aria-hidden="true">↓</span>
-                </button>
-                <button
-                  className="btn btn--outline btn--sm"
-                  type="button"
-                  id="open-design-export"
-                  onClick={() => {
-                    setExportTab('design');
-                    setExportOpen(true);
-                  }}
-                >
-                  DESIGN.md
-                </button>
-                <Link className="btn btn--outline btn--sm" to={taskHref}>
-                  Task Prompt <span aria-hidden="true">→</span>
-                </Link>
-                <Link
-                  className="btn btn--ghost btn--sm"
-                  to="/chat"
-                  state={{ initialPrdId: chatContextId }}
-                >
-                  Diskusi AI
-                </Link>
-              </div>
-            </div>
-
-            <div className="editor-notices">
-              {archived ? (
-                <div className="section-banner" role="status">
-                  <div>
-                    <strong>Kamu sedang melihat arsip Versi {displayVersion}.</strong> Versi
-                    terbaru adalah Versi {currentVersionNum}. Pulihkan untuk melanjutkan edit, atau
-                    kembali ke versi terbaru.
-                  </div>
-                  <div className="section-banner__actions">
-                    <button
-                      className="btn btn--primary btn--xs"
-                      type="button"
-                      disabled={busyAny}
-                      onClick={() => {
-                        void handleRestoreVersion();
-                      }}
-                    >
-                      Pulihkan versi ini
-                    </button>
-                    <button
-                      className="btn btn--outline btn--xs"
-                      type="button"
-                      disabled={busyAny}
-                      onClick={() => {
-                        setViewVersion(null);
-                        setEditingId(null);
-                        setRegenOpenId(null);
-                      }}
-                    >
-                      Lihat versi terbaru
-                    </button>
-                  </div>
                 </div>
-              ) : null}
 
-              {prd.sample ? (
-                <div className="notice">
-                  <span className="notice__mark" aria-hidden="true" />
-                  <div>
-                    <strong>Ini contoh PRD.</strong> Kamu bisa mencoba edit, regenerate, memulihkan
-                    versi, dan ekspor di sini. Perubahan pada contoh hanya bertahan selama tab ini
-                    terbuka dan tidak masuk Riwayat.
-                  </div>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="prd-sections">
-              {displaySections.map((section, index) => {
-                const num = String(index + 1).padStart(2, '0');
-                const isBusy = busySectionId === section.id;
-                const isEditing = editingId === section.id && !archived && !isBusy;
-                const isRegenOpen =
-                  regenOpenId === section.id && !archived && !isEditing && !isBusy;
-                const isEdited = isSectionEdited(section.id, section.content);
-                const isCopied = copiedSectionId === section.id;
-
-                return (
-                  <section
-                    key={section.id}
-                    className={`prd-section${isBusy ? ' is-busy' : ''}`}
-                    data-section={section.id}
-                    aria-labelledby={`sec-${section.id}`}
+                <div className="prd-qa-card__foot">
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={() => setActiveTab('prd')}
                   >
-                    <span className="line-draw prd-section__line" aria-hidden="true" />
-                    <div className="prd-section__head">
-                      <div className="prd-section__heading">
-                        <span className="mono prd-section__num">{num}</span>
-                        <AnimatedHeading
-                          className="prd-section__title"
-                          id={`sec-${section.id}`}
-                          tabIndex={-1}
-                          text={section.title || `Bagian ${index + 1}`}
-                          staggerMs={16}
-                          durationMs={560}
-                        />
-                        {isEdited ? (
-                          <span className="mono prd-section__edited">· DISUNTING</span>
-                        ) : null}
-                      </div>
+                    Buka Dokumen PRD ({displaySections.length} bagian)
+                    <ArrowRight size={14} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--outline btn--sm"
+                    onClick={() => setActiveTab('tasks')}
+                  >
+                    Lihat Task Prompt
+                  </button>
+                </div>
+              </article>
+            </div>
+          </section>
+        ) : null}
 
-                      {!archived ? (
-                        isBusy ? (
-                          <span className="inline-loading" role="status">
-                            <span className="loading-dots" aria-hidden="true">
-                              <span />
-                              <span />
-                              <span />
-                            </span>
-                            <span className="mono">Menyusun ulang</span>
-                          </span>
-                        ) : (
-                          <div className="prd-section__actions">
-                            <button
-                              className={`btn btn--ghost btn--xs${isCopied ? ' is-copied' : ''}`}
-                              type="button"
-                              disabled={busyAny}
-                              onClick={() => handleCopySection(section)}
-                            >
-                              {isCopied ? 'Tersalin' : 'Salin'}
-                            </button>
-                            <button
-                              className="btn btn--outline btn--xs"
-                              type="button"
-                              aria-expanded={isEditing ? 'true' : 'false'}
-                              aria-controls={`edit-${section.id}`}
-                              disabled={busyAny}
-                              onClick={() => handleToggleEdit(section)}
-                            >
-                              {isEditing ? 'Tutup editor' : 'Edit'}
-                            </button>
-                            <button
-                              className="btn btn--ghost btn--xs"
-                              type="button"
-                              aria-expanded={isRegenOpen ? 'true' : 'false'}
-                              aria-controls={`regen-${section.id}`}
-                              disabled={busyAny}
-                              onClick={() => handleToggleRegen(section.id)}
-                            >
-                              Regenerate
-                            </button>
-                          </div>
-                        )
-                      ) : null}
-                    </div>
+        {/* TAB 2: DOKUMEN PRD */}
+        {activeTab === 'prd' ? (
+          <section
+            key="panel-prd"
+            id="prd-panel-prd"
+            role="tabpanel"
+            aria-labelledby="prd-tab-prd"
+            className="prd-doc-tab tab-panel-enter"
+          >
+            <div className="editor-layout">
+              <aside
+                className={`editor-side${sideOpen ? ' is-open' : ''}`}
+                aria-label="Riwayat versi PRD"
+              >
+                <button
+                  className="editor-side__toggle"
+                  type="button"
+                  id="version-toggle"
+                  aria-expanded={sideOpen ? 'true' : 'false'}
+                  aria-controls="version-body"
+                  onClick={() => setSideOpen((prev) => !prev)}
+                >
+                  <span className="editor-side__toggle-label">
+                    Versi &amp; Daftar Isi <span className="mono">{prd.versions.length}</span>
+                  </span>
+                  <span className="editor-side__chevron" aria-hidden="true" />
+                </button>
 
-                    {isEditing ? (
-                      <form
-                        className="edit-form"
-                        id={`edit-${section.id}`}
-                        onSubmit={(event) => {
-                          void handleSaveEdit(event, section);
-                        }}
-                        noValidate
-                      >
-                        <label className="field__label" htmlFor={`edit-text-${section.id}`}>
-                          Edit isi bagian (Markdown sederhana)
-                        </label>
-                        <textarea
-                          className="textarea"
-                          id={`edit-text-${section.id}`}
-                          value={editDraft}
-                          aria-invalid={editError ? 'true' : undefined}
-                          aria-describedby={`edit-hint-${section.id} edit-error-${section.id}`}
-                          onChange={(event) => {
-                            setEditDraft(event.target.value);
-                            if (editError) setEditError('');
+                <div className="editor-side__body" id="version-body">
+                  <span className="mono editor-side__eyebrow">VERSI TERSIMPAN</span>
+                  <h2 className="editor-side__title">Riwayat versi</h2>
+                  <p className="editor-side__hint">
+                    Pilih versi untuk melihat isinya. Memulihkan versi lama selalu membuat versi
+                    baru.
+                  </p>
+
+                  <div className="version-list">
+                    {sortedVersions.map((v) => {
+                      const isCurrent = Number(v.n) === currentVersionNum;
+                      const isViewed = Number(v.n) === displayVersion;
+                      return (
+                        <button
+                          key={v.n}
+                          className="version-item"
+                          type="button"
+                          aria-current={isViewed ? 'true' : 'false'}
+                          disabled={busyAny}
+                          onClick={() => {
+                            setViewVersion(isCurrent ? null : Number(v.n));
+                            setEditingId(null);
+                            setRegenOpenId(null);
                           }}
-                        />
-                        <p className="edit-form__hint" id={`edit-hint-${section.id}`}>
-                          Gunakan ### untuk subjudul, tanda minus untuk daftar, angka dan titik untuk
-                          daftar bernomor, serta **teks** untuk tebal. Menyimpan perubahan akan
-                          membuat Versi {nextVersionNumber}. Bagian lain tidak ikut berubah.
-                        </p>
-                        <p
-                          className="field__error"
-                          id={`edit-error-${section.id}`}
-                          role="alert"
-                          hidden={!editError}
                         >
-                          {editError}
-                        </p>
-                        <div className="edit-form__actions">
-                          <button
-                            className="btn btn--primary btn--xs"
-                            type="submit"
-                            disabled={savingEdit}
-                          >
-                            {savingEdit ? 'Menyimpan...' : 'Simpan perubahan'}
-                          </button>
-                          <button
-                            className="btn btn--ghost btn--xs"
-                            type="button"
-                            disabled={savingEdit}
-                            onClick={() => {
-                              setEditingId(null);
-                              setEditError('');
-                            }}
-                          >
-                            Batal
-                          </button>
+                          <span className="version-item__top">
+                            <span className="version-item__label">
+                              {v.label || `Versi ${v.n}`}
+                            </span>
+                            {isCurrent ? (
+                              <span className="version-item__badge">Terbaru</span>
+                            ) : isViewed ? (
+                              <span className="version-item__badge">Dilihat</span>
+                            ) : null}
+                          </span>
+                          <span className="version-item__note">
+                            {v.note || 'Perubahan tersimpan'}
+                          </span>
+                          <span className="version-item__time">{formatRelative(v.createdAt)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <nav className="section-jump" aria-label="Lompat ke bagian PRD">
+                    <span className="mono editor-side__eyebrow">LOMPAT KE BAGIAN</span>
+                    <ul className="section-jump__list">
+                      {displaySections.map((section, index) => {
+                        const edited = isSectionEdited(section.id, section.content);
+                        const isActive = activeJumpId === section.id;
+                        const num = String(index + 1).padStart(2, '0');
+                        return (
+                          <li key={section.id}>
+                            <a
+                              className={`section-jump__link${edited ? ' is-edited' : ''}${
+                                isActive ? ' is-active' : ''
+                              }`}
+                              href={`#sec-${section.id}`}
+                              onClick={(event) => {
+                                event.preventDefault();
+                                setActiveJumpId(section.id);
+                                setSideOpen(false);
+                                const target = rootRef.current?.querySelector<HTMLElement>(
+                                  `#sec-${section.id}`
+                                );
+                                if (target) {
+                                  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                  target.focus({ preventScroll: true });
+                                }
+                              }}
+                            >
+                              <span className="mono">{num}</span>
+                              <span className="section-jump__title">{section.title}</span>
+                            </a>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </nav>
+
+                  <div className="editor-side__links">
+                    <Link className="text-link" to="/riwayat">
+                      Riwayat PRD{' '}
+                      <span className="text-link__arrow" aria-hidden="true">
+                        →
+                      </span>
+                    </Link>
+                    <Link className="text-link" to="/buat">
+                      Buat PRD baru{' '}
+                      <span className="text-link__arrow" aria-hidden="true">
+                        →
+                      </span>
+                    </Link>
+                  </div>
+                </div>
+              </aside>
+
+              <div className="editor-main">
+                <div className="doc-bar">
+                  <div className="doc-bar__info">
+                    <h2 className="doc-title">
+                      Sepuluh bagian <em>siap eksekusi.</em>
+                    </h2>
+                  </div>
+
+                  <div className="export-group">
+                    <button
+                      className="btn btn--primary btn--sm"
+                      type="button"
+                      onClick={() => {
+                        setExportTab('prd');
+                        setExportOpen(true);
+                      }}
+                    >
+                      Ekspor PRD <span aria-hidden="true">↓</span>
+                    </button>
+                    <button
+                      className="btn btn--outline btn--sm"
+                      type="button"
+                      id="open-design-export"
+                      onClick={() => {
+                        setExportTab('design');
+                        setExportOpen(true);
+                      }}
+                    >
+                      DESIGN.md
+                    </button>
+                    <button
+                      className="btn btn--ghost btn--sm"
+                      type="button"
+                      onClick={() => setActiveTab('tasks')}
+                    >
+                      Task Prompt <span aria-hidden="true">→</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="editor-notices">
+                  {archived ? (
+                    <div className="section-banner" role="status">
+                      <div>
+                        <strong>Kamu sedang melihat arsip Versi {displayVersion}.</strong> Versi
+                        terbaru adalah Versi {currentVersionNum}. Pulihkan untuk melanjutkan edit,
+                        atau kembali ke versi terbaru.
+                      </div>
+                      <div className="section-banner__actions">
+                        <button
+                          className="btn btn--primary btn--xs"
+                          type="button"
+                          disabled={busyAny}
+                          onClick={() => {
+                            void handleRestoreVersion();
+                          }}
+                        >
+                          Pulihkan versi ini
+                        </button>
+                        <button
+                          className="btn btn--outline btn--xs"
+                          type="button"
+                          disabled={busyAny}
+                          onClick={() => {
+                            setViewVersion(null);
+                            setEditingId(null);
+                            setRegenOpenId(null);
+                          }}
+                        >
+                          Lihat versi terbaru
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="prd-sections">
+                  {displaySections.map((section, index) => {
+                    const num = String(index + 1).padStart(2, '0');
+                    const isBusy = busySectionId === section.id;
+                    const isEditing = editingId === section.id && !archived && !isBusy;
+                    const isRegenOpen =
+                      regenOpenId === section.id && !archived && !isEditing && !isBusy;
+                    const isEdited = isSectionEdited(section.id, section.content);
+                    const isCopied = copiedSectionId === section.id;
+
+                    return (
+                      <section
+                        key={section.id}
+                        className={`prd-section${isBusy ? ' is-busy' : ''}`}
+                        data-section={section.id}
+                        aria-labelledby={`sec-${section.id}`}
+                      >
+                        <span className="line-draw prd-section__line" aria-hidden="true" />
+                        <div className="prd-section__head">
+                          <div className="prd-section__heading">
+                            <span className="mono prd-section__num">{num}</span>
+                            <AnimatedHeading
+                              className="prd-section__title"
+                              id={`sec-${section.id}`}
+                              tabIndex={-1}
+                              text={section.title || `Bagian ${index + 1}`}
+                              staggerMs={16}
+                              durationMs={560}
+                            />
+                            {isEdited ? (
+                              <span className="mono prd-section__edited">· DISUNTING</span>
+                            ) : null}
+                          </div>
+
+                          {!archived ? (
+                            isBusy ? (
+                              <span className="inline-loading" role="status">
+                                <span className="loading-dots" aria-hidden="true">
+                                  <span />
+                                  <span />
+                                  <span />
+                                </span>
+                                <span className="mono">Menyusun ulang</span>
+                              </span>
+                            ) : (
+                              <div className="prd-section__actions">
+                                <button
+                                  className={`btn btn--ghost btn--xs${isCopied ? ' is-copied' : ''}`}
+                                  type="button"
+                                  disabled={busyAny}
+                                  onClick={() => handleCopySection(section)}
+                                >
+                                  {isCopied ? 'Tersalin' : 'Salin'}
+                                </button>
+                                <button
+                                  className="btn btn--outline btn--xs"
+                                  type="button"
+                                  aria-expanded={isEditing ? 'true' : 'false'}
+                                  aria-controls={`edit-${section.id}`}
+                                  disabled={busyAny}
+                                  onClick={() => handleToggleEdit(section)}
+                                >
+                                  {isEditing ? 'Tutup editor' : 'Edit'}
+                                </button>
+                                <button
+                                  className="btn btn--ghost btn--xs"
+                                  type="button"
+                                  aria-expanded={isRegenOpen ? 'true' : 'false'}
+                                  aria-controls={`regen-${section.id}`}
+                                  disabled={busyAny}
+                                  onClick={() => handleToggleRegen(section.id)}
+                                >
+                                  Regenerate
+                                </button>
+                              </div>
+                            )
+                          ) : null}
                         </div>
-                      </form>
-                    ) : (
-                      <>
-                        <MarkdownView content={section.content} />
-                        <div
-                          className="regen-panel"
-                          id={`regen-${section.id}`}
-                          hidden={!isRegenOpen}
-                        >
+
+                        {isEditing ? (
                           <form
-                            className="regen-form"
+                            key={`edit-${section.id}`}
+                            className="edit-form tab-panel-enter"
+                            id={`edit-${section.id}`}
                             onSubmit={(event) => {
-                              void handleRegenerate(event, section);
+                              void handleSaveEdit(event, section);
                             }}
                             noValidate
                           >
-                            <label className="field__label" htmlFor={`regen-input-${section.id}`}>
-                              Arahan regenerate (opsional)
+                            <label className="field__label" htmlFor={`edit-text-${section.id}`}>
+                              Edit isi bagian (Markdown sederhana)
                             </label>
-                            <input
-                              className="input"
-                              id={`regen-input-${section.id}`}
-                              type="text"
-                              maxLength={240}
-                              autoComplete="off"
-                              value={regenInstructions[section.id] ?? ''}
-                              placeholder="Contoh: buat daftar fitur lebih ringkas dan tambahkan kriteria keberhasilan."
+                            <textarea
+                              className="textarea"
+                              id={`edit-text-${section.id}`}
+                              value={editDraft}
+                              aria-invalid={editError ? 'true' : undefined}
+                              aria-describedby={`edit-hint-${section.id} edit-error-${section.id}`}
                               onChange={(event) => {
-                                const val = event.target.value;
-                                setRegenInstructions((prev) => ({
-                                  ...prev,
-                                  [section.id]: val
-                                }));
+                                setEditDraft(event.target.value);
+                                if (editError) setEditError('');
                               }}
                             />
-                            <p className="field__hint">
-                              Regenerate menyusun ulang bagian ini memakai provider AI. Bagian lain
-                              tidak ikut berubah. Ketik arahan atau kosongkan untuk variasi kalimat
-                              dan urutan penekanan.
+                            <p className="edit-form__hint" id={`edit-hint-${section.id}`}>
+                              Format Markdown · Perubahan tersimpan sebagai Versi {nextVersionNumber}.
                             </p>
-                            <div className="regen-form__actions">
-                              <button className="btn btn--primary btn--xs" type="submit">
-                                Buat ulang bagian
+                            <p
+                              className="field__error"
+                              id={`edit-error-${section.id}`}
+                              role="alert"
+                              hidden={!editError}
+                            >
+                              {editError}
+                            </p>
+                            <div className="edit-form__actions">
+                              <button
+                                className="btn btn--primary btn--xs"
+                                type="submit"
+                                disabled={savingEdit}
+                              >
+                                {savingEdit ? 'Menyimpan...' : 'Simpan perubahan'}
                               </button>
                               <button
                                 className="btn btn--ghost btn--xs"
                                 type="button"
-                                onClick={() => setRegenOpenId(null)}
+                                disabled={savingEdit}
+                                onClick={() => {
+                                  setEditingId(null);
+                                  setEditError('');
+                                }}
                               >
                                 Batal
                               </button>
                             </div>
                           </form>
-                        </div>
-                      </>
-                    )}
-                  </section>
-                );
-              })}
+                        ) : (
+                          <div key={`view-${section.id}`} className="tab-panel-enter">
+                            <MarkdownView content={section.content} />
+                            {isRegenOpen ? (
+                              <div className="regen-panel tab-panel-enter" id={`regen-${section.id}`}>
+                                <form
+                                  className="regen-form"
+                                  onSubmit={(event) => {
+                                    void handleRegenerate(event, section);
+                                  }}
+                                  noValidate
+                                >
+                                  <label
+                                    className="field__label"
+                                    htmlFor={`regen-input-${section.id}`}
+                                  >
+                                    Arahan regenerate (opsional)
+                                  </label>
+                                  <input
+                                    className="input"
+                                    id={`regen-input-${section.id}`}
+                                    type="text"
+                                    maxLength={240}
+                                    autoComplete="off"
+                                    value={regenInstructions[section.id] ?? ''}
+                                    placeholder="Contoh: buat daftar fitur lebih ringkas dan tambahkan kriteria keberhasilan."
+                                    onChange={(event) => {
+                                      const val = event.target.value;
+                                      setRegenInstructions((prev) => ({
+                                        ...prev,
+                                        [section.id]: val
+                                      }));
+                                    }}
+                                  />
+                                  <p className="field__hint">
+                                    Hanya menyusun ulang bagian ini tanpa mengubah bagian lain.
+                                  </p>
+                                  <div className="regen-form__actions">
+                                    <button className="btn btn--primary btn--xs" type="submit">
+                                      Buat ulang bagian
+                                    </button>
+                                    <button
+                                      className="btn btn--ghost btn--xs"
+                                      type="button"
+                                      onClick={() => setRegenOpenId(null)}
+                                    >
+                                      Batal
+                                    </button>
+                                  </div>
+                                </form>
+                              </div>
+                            ) : null}
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          </section>
+        ) : null}
+
+        {/* TAB 3: TASK PROMPT */}
+        {activeTab === 'tasks' ? (
+          <section
+            key="panel-tasks"
+            id="prd-panel-tasks"
+            role="tabpanel"
+            aria-labelledby="prd-tab-tasks"
+            className="prd-tasks-tab tab-panel-enter"
+          >
+            {!tasks ? (
+              taskErrMsg ? (
+                <StatePanel
+                  eyebrow="TASK PROMPT"
+                  title={
+                    <>
+                      Task prompt belum berhasil <em>disusun.</em>
+                    </>
+                  }
+                  copy={taskErrMsg}
+                  actions={
+                    <>
+                      <button
+                        className="btn btn--primary"
+                        type="button"
+                        onClick={() => {
+                          void loadTasksForCurrentPrd();
+                        }}
+                      >
+                        <RotateCcw size={14} aria-hidden="true" />
+                        Coba lagi
+                      </button>
+                      <button
+                        className="btn btn--outline"
+                        type="button"
+                        onClick={() => setActiveTab('prd')}
+                      >
+                        Lihat Dokumen PRD
+                      </button>
+                    </>
+                  }
+                />
+              ) : (
+                <ProcessingCard
+                  statusLabel="MEMECAH PRD"
+                  rightMeta={type.label}
+                  title={
+                    <>
+                      Menyusun urutan <em>task prompt.</em>
+                    </>
+                  }
+                  copy={`Memecah "${prd.title}" menjadi langkah kerja kecil yang siap disalin satu per satu ke AI coding tool.`}
+                />
+              )
+            ) : (
+              <>
+                <div className="task-toolbar">
+                  <div className="task-source">
+                    <strong>{tasks.length} langkah berurutan</strong>
+                    <span>· Salin satu per satu ke AI coding tool</span>
+                  </div>
+                  <div className="task-toolbar__actions">
+                    <button
+                      className={`btn btn--primary btn--sm${
+                        taskCopiedKey === 'all' ? ' is-copied' : ''
+                      }`}
+                      type="button"
+                      id="copy-all-tasks"
+                      onClick={handleCopyAllTasks}
+                    >
+                      {taskCopiedKey === 'all' ? 'Semua tersalin' : 'Salin semua'}
+                    </button>
+                    <button
+                      className="btn btn--outline btn--sm"
+                      type="button"
+                      onClick={() => {
+                        setExportTab('design');
+                        setExportOpen(true);
+                      }}
+                    >
+                      DESIGN.md
+                    </button>
+                  </div>
+                </div>
+
+                <div className="task-progress-row">
+                  <div
+                    className="task-progress"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={tasks.length}
+                    aria-valuenow={doneCount}
+                    aria-label="Kemajuan task"
+                  >
+                    <span className="task-progress__label">
+                      <span className="mono">KEMAJUAN</span>{' '}
+                      <strong className="tabular-nums">
+                        {doneCount} dari {tasks.length}
+                      </strong>{' '}
+                      task selesai
+                    </span>
+                    <div className="task-progress__bar">
+                      <span
+                        className="task-progress__fill"
+                        style={{ width: `${Math.round((doneCount / tasks.length) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="task-filter-bar">
+                    <div
+                      className="analytics-segmented"
+                      role="tablist"
+                      aria-label="Filter status task"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={taskFilter === 'all'}
+                        className={`analytics-seg-btn${taskFilter === 'all' ? ' is-active' : ''}`}
+                        onClick={() => setTaskFilter('all')}
+                      >
+                        Semua ({tasks.length})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={taskFilter === 'todo'}
+                        className={`analytics-seg-btn${taskFilter === 'todo' ? ' is-active' : ''}`}
+                        onClick={() => setTaskFilter('todo')}
+                      >
+                        Belum ({todoCount})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={taskFilter === 'done'}
+                        className={`analytics-seg-btn${taskFilter === 'done' ? ' is-active' : ''}`}
+                        onClick={() => setTaskFilter('done')}
+                      >
+                        Selesai ({doneCount})
+                      </button>
+                    </div>
+                    {doneCount > 0 ? (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--xs"
+                        onClick={handleResetChecklist}
+                      >
+                        Reset progres
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                {visibleTasks.length === 0 ? (
+                  <div key={`empty-${taskFilter}`} className="task-empty-filter tab-panel-enter">
+                    <p>
+                      {taskFilter === 'todo'
+                        ? 'Semua task sudah ditandai selesai.'
+                        : 'Belum ada task yang ditandai selesai.'}
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn--outline btn--xs"
+                      onClick={() => setTaskFilter('all')}
+                    >
+                      Tampilkan semua task
+                    </button>
+                  </div>
+                ) : (
+                  <ol key={`list-${taskFilter}`} className="task-list tab-panel-enter">
+                    {visibleTasks.map((task) => {
+                      const done = Boolean(checklist[task.n]);
+                      const isNext = Boolean(nextTask && nextTask.n === task.n);
+                      const isCopied = taskCopiedKey === `task-${task.n}`;
+                      return (
+                        <li
+                          key={task.n}
+                          className={`task-card${done ? ' is-done' : ''}${
+                            isNext ? ' is-next' : ''
+                          }`}
+                          data-task={task.n}
+                        >
+                          <span className="task-card__num" aria-hidden="true">
+                            {task.num}
+                          </span>
+                          <div className="task-card__body">
+                            <div className="task-card__meta">
+                              <span className="mono">
+                                URUTAN {task.n} DARI {tasks.length}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="mono task-card__tag">{task.tag}</span>
+                              {isNext ? (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="mono task-card__next-label">
+                                    PRIORITAS BERIKUTNYA
+                                  </span>
+                                </>
+                              ) : null}
+                            </div>
+                            <h2 className="task-card__title">{task.title}</h2>
+                            <p className="task-card__text">{task.text}</p>
+                          </div>
+                          <div className="task-card__actions">
+                            <button
+                              className={`btn btn--outline btn--xs task-card__copy${
+                                isCopied ? ' is-copied' : ''
+                              }`}
+                              type="button"
+                              onClick={() => handleCopySingleTask(task)}
+                            >
+                              {isCopied ? 'Tersalin' : 'Salin'}
+                            </button>
+                            <Link
+                              className="btn btn--ghost btn--xs"
+                              to="/chat"
+                              state={{
+                                initialPrdId: chatContextId,
+                                initialRoleId: 'reasoning',
+                                initialMessage: `Bantu jelaskan rincian file, validasi, dan kasus tepi untuk mengerjakan Task ${task.num} (${task.title}):\n\n${task.text}`
+                              }}
+                            >
+                              Tanya AI
+                            </Link>
+                            <label className="task-checkbox" title="Tandai selesai">
+                              <input
+                                type="checkbox"
+                                className="sr-only"
+                                checked={done}
+                                aria-label={`Tandai Task ${task.num} sebagai selesai`}
+                                onChange={(event) =>
+                                  handleToggleTaskDone(task.n, event.target.checked)
+                                }
+                              />
+                              <span className="task-checkbox__box" aria-hidden="true" />
+                              <span className="task-checkbox__label">Selesai</span>
+                            </label>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+              </>
+            )}
+          </section>
+        ) : null}
 
         <ExportDialog
           open={exportOpen}
@@ -880,6 +1565,35 @@ export function EditorPRD() {
         />
 
         <AppFooter />
+      </div>
+
+      {/* Sticky Bottom Input Bar (Light Organic Intelligence Theme) */}
+      <div className="prd-sticky-dock">
+        <form className="prd-sticky-bar" onSubmit={handleSendFollowUp} noValidate>
+          <label className="sr-only" htmlFor="prd-sticky-chat-input">
+            Ceritakan idemu lebih jauh atau tanya sesuatu tentang PRD ini
+          </label>
+          <input
+            ref={chatInputRef}
+            id="prd-sticky-chat-input"
+            className="prd-sticky-bar__input"
+            type="text"
+            maxLength={1000}
+            autoComplete="off"
+            value={chatFollowUp}
+            onChange={(event) => setChatFollowUp(event.target.value)}
+            placeholder="Ceritakan idemu lebih jauh atau tanya sesuatu tentang PRD ini..."
+          />
+          <button
+            type="submit"
+            id="prd-sticky-chat-send"
+            className="prd-sticky-bar__send"
+            aria-label="Kirim ke diskusi AI dengan konteks PRD ini"
+            title="Diskusikan dengan AI"
+          >
+            <ArrowUp size={18} strokeWidth={2.25} aria-hidden="true" />
+          </button>
+        </form>
       </div>
     </div>
   );

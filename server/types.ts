@@ -108,6 +108,8 @@ export interface ServerStoreData {
   quotasByIp: Record<string, QuotaEntry>;
 }
 
+export type StorageMode = 'firestore' | 'tmp' | 'local';
+
 export interface AuthUser {
   uid: string;
   email: string | null;

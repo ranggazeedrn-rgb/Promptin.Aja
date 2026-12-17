@@ -16,10 +16,9 @@ export function FAQ() {
         <AppTopline label="TANYA JAWAB" meta="6 PERTANYAAN" />
         <div className="split">
           <div className="split__intro" data-reveal>
-            <span className="mono eyebrow">TANYA JAWAB</span>
-            <h2 className="h-display split__title">
+            <h1 className="h-display split__title">
               Pertanyaan yang <em>sering</em> muncul.
-            </h2>
+            </h1>
             <p className="lede">Enam pertanyaan yang paling sering masuk, dijawab apa adanya.</p>
             <Link className="text-link" to="/editor?sample=1">
               Lihat contoh PRD{' '}

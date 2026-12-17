@@ -16,15 +16,7 @@ export function Landing() {
           <span className="mesh--c" />
         </div>
         <div className="hero__inner container">
-          <div className="hero__meta" data-reveal>
-            <span className="mono">PROMPTIN.AJA · PROVIDER AI AKTIF</span>
-          </div>
-          <h1
-            className="hero__title"
-            id="hero-title"
-            data-reveal
-            style={{ '--reveal-delay': '80ms' } as React.CSSProperties}
-          >
+          <h1 className="hero__title" id="hero-title" data-reveal>
             <span className="hero__line">Tulis ide,</span>
             <span className="hero__line">
               jadi <em>PRD.</em>
@@ -33,10 +25,9 @@ export function Landing() {
           <p
             className="hero__lede"
             data-reveal
-            style={{ '--reveal-delay': '160ms' } as React.CSSProperties}
+            style={{ '--reveal-delay': '100ms' } as React.CSSProperties}
           >
-            Ubah ide mentah menjadi PRD terstruktur dan urutan task prompt untuk vibe coding.{' '}
-            <em>Promptin aja.</em>
+            Ubah ide mentah menjadi PRD terstruktur dan urutan task prompt untuk vibe coding.
           </p>
         </div>
         <div className="hero__wave" aria-hidden="true">

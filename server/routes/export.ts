@@ -59,7 +59,6 @@ exportRouter.post('/export/agents', requireAuth, async (req: AuthenticatedReques
       filename,
       content: result.data,
       meta: {
-        provider: result.providerName,
         latencyMs: result.latencyMs
       }
     });
@@ -116,7 +115,6 @@ exportRouter.post('/export/design', requireAuth, async (req: AuthenticatedReques
       stylePreset,
       content: result.data,
       meta: {
-        provider: result.providerName,
         latencyMs: result.latencyMs
       }
     });
