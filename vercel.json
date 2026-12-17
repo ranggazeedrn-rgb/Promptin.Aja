@@ -3,6 +3,10 @@
     {
       "source": "/__/auth/:path*",
       "destination": "https://promptin-aja.firebaseapp.com/__/auth/:path*"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "/api/index"
     }
   ]
 }
