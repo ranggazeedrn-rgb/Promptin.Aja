@@ -1,5 +1,6 @@
-import { Check, Copy, RotateCcw, Send, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Copy, RotateCcw, Send, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
 import { MarkdownView } from '../components/MarkdownView';
@@ -7,7 +8,7 @@ import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
 import { copyText } from '../lib/clipboard';
 import { getSamplePrd } from '../lib/export-builders';
-import { formatRelative } from '../lib/formatters';
+import { formatRelative, truncate } from '../lib/formatters';
 import { requestGeminiChat } from '../services/api';
 import type { ChatMessageItem, ChatRoleId, PrdDocument } from '../types';
 
@@ -27,7 +28,7 @@ const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
     label: 'Konsultan PRD & Produk',
     modelLabel: 'gemini-3.5-flash-lite · low',
     tag: 'UMUM',
-    description: 'Membantu menyusun konsep produk, prioritas MVP (MoSCoW), dan ruang lingkup.',
+    description: 'Membantu konsep produk, prioritas MVP (MoSCoW), dan ruang lingkup.',
     defaultInstruction:
       'Konsultan Produk & PRD senior Promptin.Aja: memberi masukan terstruktur untuk mematangkan ide, persona, dan batas MVP.',
     starters: [
@@ -40,7 +41,7 @@ const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
     label: 'Asisten Kilat',
     modelLabel: 'gemini-3.5-flash-lite · minimal',
     tag: 'CEPAT',
-    description: 'Jawaban ringkas dan langsung ke inti untuk tanya istilah, cek daftar, atau ide cepat.',
+    description: 'Jawaban ringkas langsung ke inti untuk tanya istilah atau cek daftar.',
     defaultInstruction:
       'Asisten Kilat Promptin.Aja: menjawab sangat singkat, padat, dan praktis tanpa basa-basi panjang.',
     starters: [
@@ -53,8 +54,7 @@ const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
     label: 'Arsitek Sistem & Penalaran',
     modelLabel: 'gemini-3.5-flash-lite · high',
     tag: 'MENDALAM',
-    description:
-      'Analisis arsitektur, struktur data, keamanan, dan kasus tepi dengan tingkat penalaran tinggi.',
+    description: 'Analisis arsitektur, struktur data, keamanan, dan kasus tepi.',
     defaultInstruction:
       'Arsitek Sistem & Penalaran Mendalam: membedah skema data, aturan akses server, risiko teknis, dan kasus tepi secara sistematis.',
     starters: [
@@ -67,8 +67,7 @@ const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
     label: 'Desainer Alur Interaktif',
     modelLabel: 'gemini-3.5-flash-lite · medium',
     tag: 'INTERAKTIF',
-    description:
-      'Merancang user flow, state antarmuka (loading, kosong, error), dan microcopy interaktif.',
+    description: 'Merancang user flow, state antarmuka, dan microcopy ramah pengguna.',
     defaultInstruction:
       'Desainer Alur Interaktif & UX: menyusun alur layar langkah demi langkah, state UI, aksesibilitas, dan microcopy bahasa Indonesia.',
     starters: [
@@ -81,7 +80,7 @@ const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
     label: 'Peran Kustom',
     modelLabel: 'gemini-3.5-flash-lite · low',
     tag: 'KUSTOM',
-    description: 'Tulis sendiri instruksi peran (system instruction) sesuai kebutuhan spesifikmu.',
+    description: 'Tulis sendiri instruksi peran sesuai kebutuhan spesifikmu.',
     defaultInstruction:
       'Kamu adalah reviewer kode dan spesifikasi teknis yang teliti, kritis, dan selalu memberi langkah uji yang konkret.',
     starters: [
@@ -156,7 +155,15 @@ function summarizePrdForChat(prd: PrdDocument): {
   };
 }
 
+interface ChatRouteState {
+  initialMessage?: string;
+  initialRoleId?: ChatRoleId;
+  initialPrdId?: string;
+}
+
 export function ChatAI() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const { prds } = usePrdStore();
   const { showToast } = useToast();
 
@@ -165,12 +172,22 @@ export function ChatAI() {
     initialRef.current = loadStoredChat();
   }
 
+  const routeState = (location.state as ChatRouteState | null) ?? null;
+  const initialRoleFromRoute =
+    routeState?.initialRoleId && ROLE_OPTIONS.some((r) => r.id === routeState.initialRoleId)
+      ? routeState.initialRoleId
+      : initialRef.current.roleId;
+  const initialPrdFromRoute =
+    typeof routeState?.initialPrdId === 'string'
+      ? routeState.initialPrdId
+      : initialRef.current.selectedPrdId;
+
   const [sessionId, setSessionId] = useState(initialRef.current.sessionId);
-  const [roleId, setRoleId] = useState<ChatRoleId>(initialRef.current.roleId);
+  const [roleId, setRoleId] = useState<ChatRoleId>(initialRoleFromRoute);
   const [customInstruction, setCustomInstruction] = useState(
     initialRef.current.customInstruction
   );
-  const [selectedPrdId, setSelectedPrdId] = useState(initialRef.current.selectedPrdId);
+  const [selectedPrdId, setSelectedPrdId] = useState(initialPrdFromRoute);
   const [messages, setMessages] = useState<ChatMessageItem[]>(initialRef.current.messages);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -178,6 +195,7 @@ export function ChatAI() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const threadRef = useRef<HTMLDivElement | null>(null);
+  const launchedFromRouteRef = useRef(false);
 
   const activeRole = ROLE_OPTIONS.find((r) => r.id === roleId) ?? ROLE_OPTIONS[0];
   const samplePrd = getSamplePrd();
@@ -208,9 +226,15 @@ export function ChatAI() {
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [messages.length, sending]);
 
-  const sendMessage = async (rawText: string) => {
+  const sendMessage = async (rawText: string, overridePrdId?: string) => {
     const text = rawText.trim();
     if (!text || sending) return;
+
+    const effectivePrdId = overridePrdId ?? selectedPrdId;
+    const contextPrd: PrdDocument | null =
+      effectivePrdId === 'sample'
+        ? samplePrd
+        : prds.find((item) => item.id === effectivePrdId) ?? null;
 
     const userMsg: ChatMessageItem = {
       id: `u_${Date.now().toString(36)}`,
@@ -236,7 +260,7 @@ export function ChatAI() {
         message: text,
         history: priorHistory,
         customSystemInstruction: roleId === 'custom' ? customInstruction : undefined,
-        prdContext: selectedPrd ? summarizePrdForChat(selectedPrd) : null
+        prdContext: contextPrd ? summarizePrdForChat(contextPrd) : null
       });
 
       const assistantMsg: ChatMessageItem = {
@@ -261,6 +285,24 @@ export function ChatAI() {
       setSending(false);
     }
   };
+
+  useEffect(() => {
+    if (!routeState || launchedFromRouteRef.current) return;
+    const incomingMsg = routeState.initialMessage?.trim();
+    const incomingPrd = routeState.initialPrdId;
+    if (!incomingMsg && !incomingPrd) return;
+
+    launchedFromRouteRef.current = true;
+    if (typeof incomingPrd === 'string') {
+      setSelectedPrdId(incomingPrd);
+    }
+    navigate(location.pathname, { replace: true, state: null });
+    if (incomingMsg) {
+      void sendMessage(incomingMsg, incomingPrd);
+    }
+    // Only trigger once on route handoff arrival
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeState, location.pathname, navigate]);
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -295,6 +337,15 @@ export function ChatAI() {
       });
   };
 
+  const handleSendToPrd = (sourceText: string) => {
+    const cleaned = truncate(sourceText.replace(/[#*`]+/g, ' ').replace(/\s+/g, ' ').trim(), 900);
+    navigate('/buat', {
+      state: {
+        initialIdea: cleaned
+      }
+    });
+  };
+
   return (
     <div className="app-main">
       <div className="app-wrap">
@@ -309,72 +360,20 @@ export function ChatAI() {
             Diskusi ide dan PRD secara <em>bertahap.</em>
           </h1>
           <p className="page-lede">
-            Ajukan pertanyaan lanjutan dalam satu utas percakapan. Pilih peran asisten sesuai
-            kebutuhan—dari jawaban kilat hingga analisis arsitektur—dan sertakan konteks PRD bila
-            perlu.
+            Ajukan pertanyaan lanjutan dalam satu utas percakapan. Lampirkan PRD bila ingin
+            membedah dokumen tertentu, atau ubah hasil diskusi menjadi rencana PRD.
           </p>
         </header>
 
         <section className="chat-shell" aria-label="Chatbot multi-turn Gemini">
           <aside className="chat-controls" aria-label="Pengaturan peran dan konteks asisten">
             <div className="chat-control-block">
-              <span className="mono chat-control__eyebrow">PERAN ASISTEN (SYSTEM INSTRUCTION)</span>
-              <div className="chat-roles" role="radiogroup" aria-label="Pilih peran asisten">
-                {ROLE_OPTIONS.map((role) => {
-                  const active = role.id === roleId;
-                  return (
-                    <button
-                      key={role.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active ? 'true' : 'false'}
-                      className={`chat-role-card${active ? ' is-active' : ''}`}
-                      disabled={sending}
-                      onClick={() => setRoleId(role.id)}
-                    >
-                      <div className="chat-role-card__top">
-                        <span className="chat-role-card__title">{role.label}</span>
-                        <span className="tag tag--indigo">{role.tag}</span>
-                      </div>
-                      <p className="chat-role-card__desc">{role.description}</p>
-                      <span className="mono chat-role-card__model">{role.modelLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="chat-control-block">
-              {roleId === 'custom' ? (
-                <div className="field">
-                  <label className="field__label" htmlFor="chat-custom-system">
-                    Instruksi peran kustom
-                  </label>
-                  <textarea
-                    id="chat-custom-system"
-                    className="textarea chat-custom-textarea"
-                    rows={4}
-                    maxLength={1500}
-                    value={customInstruction}
-                    onChange={(event) => setCustomInstruction(event.target.value)}
-                    placeholder="Contoh: Kamu adalah QA engineer yang mencari celah validasi dan edge case..."
-                  />
-                </div>
-              ) : (
-                <div className="chat-system-preview">
-                  <span className="mono chat-control__eyebrow">INSTRUKSI PERAN AKTIF</span>
-                  <p>{activeRole.defaultInstruction}</p>
-                </div>
-              )}
-            </div>
-
-            <div className="chat-control-block">
               <label className="field__label" htmlFor="chat-prd-context">
-                Sertakan konteks PRD (opsional)
+                Konteks PRD yang dibahas
               </label>
               <select
                 id="chat-prd-context"
-                className="select"
+                className="select chat-context-select"
                 value={selectedPrdId}
                 disabled={sending}
                 onChange={(event) => setSelectedPrdId(event.target.value)}
@@ -387,11 +386,63 @@ export function ChatAI() {
                   </option>
                 ))}
               </select>
-              <p className="field__hint">
-                Semua peran memakai model gratis <code>gemini-3.5-flash-lite</code> dengan kedalaman
-                penalaran yang disesuaikan per peran.
-              </p>
+              {selectedPrd ? (
+                <p className="chat-context-active">
+                  Terpasang: <strong>{selectedPrd.title}</strong>
+                </p>
+              ) : null}
             </div>
+
+            <div className="chat-control-block">
+              <span className="mono chat-control__eyebrow">PERAN ASISTEN</span>
+              <div className="chat-roles" role="radiogroup" aria-label="Pilih peran asisten">
+                {ROLE_OPTIONS.map((role) => {
+                  const active = role.id === roleId;
+                  return (
+                    <button
+                      key={role.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active ? 'true' : 'false'}
+                      className={`chat-role-card chat-role-card--compact${
+                        active ? ' is-active' : ''
+                      }`}
+                      disabled={sending}
+                      onClick={() => setRoleId(role.id)}
+                    >
+                      <div className="chat-role-card__top">
+                        <span className="chat-role-card__title">{role.label}</span>
+                        <span className="mono chat-role-card__tag">{role.tag}</span>
+                      </div>
+                      <p className="chat-role-card__desc">{role.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {roleId === 'custom' ? (
+              <div className="chat-control-block">
+                <div className="field">
+                  <label className="field__label" htmlFor="chat-custom-system">
+                    Instruksi peran kustom
+                  </label>
+                  <textarea
+                    id="chat-custom-system"
+                    className="textarea chat-custom-textarea"
+                    rows={3}
+                    maxLength={1500}
+                    value={customInstruction}
+                    onChange={(event) => setCustomInstruction(event.target.value)}
+                    placeholder="Contoh: Kamu adalah QA engineer yang mencari celah validasi dan edge case..."
+                  />
+                </div>
+              </div>
+            ) : (
+              <p className="field__hint chat-model-note">
+                Model: <code>gemini-3.5-flash-lite</code> · {activeRole.modelLabel.split('·')[1]?.trim()}
+              </p>
+            )}
           </aside>
 
           <div className="chat-panel">
@@ -432,11 +483,18 @@ export function ChatAI() {
                     Mulai diskusi dengan <em>{activeRole.label}.</em>
                   </h2>
                   <p className="chat-empty__copy">
-                    Riwayat percakapan dipertahankan di tiap giliran sehingga kamu bisa meminta
-                    penjelasan lanjutan, revisi, atau rincian teknis tanpa mengulang konteks awal.
+                    {selectedPrd
+                      ? `Asisten sudah membawa konteks "${selectedPrd.title}". Tanyakan perbaikan fitur, risiko teknis, atau langkah eksekusi.`
+                      : 'Riwayat percakapan dipertahankan di tiap giliran sehingga kamu bisa meminta penjelasan lanjutan, revisi, atau rincian teknis tanpa mengulang konteks awal.'}
                   </p>
                   <div className="chat-starters">
-                    {activeRole.starters.map((starter) => (
+                    {(selectedPrd
+                      ? [
+                          `Review kekurangan dan risiko tersembunyi dari PRD "${selectedPrd.title}".`,
+                          `Pecah fitur Must pada PRD "${selectedPrd.title}" menjadi target rilis minggu pertama.`
+                        ]
+                      : activeRole.starters
+                    ).map((starter) => (
                       <button
                         key={starter}
                         type="button"
@@ -460,26 +518,39 @@ export function ChatAI() {
                   >
                     <div className="chat-msg__head">
                       <span className="mono chat-msg__author">
-                        {item.role === 'user' ? 'KAMU' : `ASISTEN · ${item.model || activeRole.modelLabel}`}
+                        {item.role === 'user'
+                          ? 'KAMU'
+                          : `ASISTEN · ${item.model || activeRole.modelLabel}`}
                       </span>
                       <div className="chat-msg__tools">
-                        <span className="mono chat-msg__time">
+                        <span className="mono chat-msg__time tabular-nums">
                           {formatRelative(item.createdAt)}
                           {item.latencyMs ? ` · ${item.latencyMs} ms` : ''}
                         </span>
                         {item.role === 'model' ? (
-                          <button
-                            type="button"
-                            className="chat-msg__copy"
-                            aria-label="Salin balasan asisten"
-                            onClick={() => handleCopyReply(item)}
-                          >
-                            {copiedId === item.id ? (
-                              <Check size={14} aria-hidden="true" />
-                            ) : (
-                              <Copy size={14} aria-hidden="true" />
-                            )}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="chat-msg__action"
+                              title="Jadikan balasan ini sebagai bahan ide PRD"
+                              onClick={() => handleSendToPrd(item.text)}
+                            >
+                              <span>Jadikan PRD</span>
+                              <ArrowRight size={12} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              className="chat-msg__copy"
+                              aria-label="Salin balasan asisten"
+                              onClick={() => handleCopyReply(item)}
+                            >
+                              {copiedId === item.id ? (
+                                <Check size={14} aria-hidden="true" />
+                              ) : (
+                                <Copy size={14} aria-hidden="true" />
+                              )}
+                            </button>
+                          </>
                         ) : null}
                       </div>
                     </div>

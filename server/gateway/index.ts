@@ -164,6 +164,8 @@ export async function runGatewayWithFallback<T>(
     throw new GatewayUnavailableError();
   }
 
+  let lastErrorReason: string | undefined;
+
   for (const candidate of candidates) {
     const result = await callOpenAICompatible({
       baseUrl: candidate.baseUrl,
@@ -200,6 +202,7 @@ export async function runGatewayWithFallback<T>(
       }
 
       // Provider returned HTTP 200 but malformed/invalid JSON schema
+      lastErrorReason = 'server_error';
       appendUsageLog({
         providerId: candidate.id,
         providerName: candidate.name,
@@ -214,6 +217,7 @@ export async function runGatewayWithFallback<T>(
       continue;
     }
 
+    lastErrorReason = result.errorReason;
     appendUsageLog({
       providerId: candidate.id,
       providerName: candidate.name,
@@ -226,6 +230,12 @@ export async function runGatewayWithFallback<T>(
     if (!candidate.isEnvDefault && shouldCooldown(result.statusCode, result.timedOut)) {
       markProviderCooldown(candidate.id);
     }
+  }
+
+  if (lastErrorReason === 'api_key_invalid') {
+    throw new GatewayUnavailableError(
+      'Kunci API Gemini ditolak oleh server Google. Periksa GEMINI_API_KEY di Settings > Secrets atau tambahkan provider aktif di halaman Admin.'
+    );
   }
 
   throw new GatewayUnavailableError();

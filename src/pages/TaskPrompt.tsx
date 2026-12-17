@@ -14,6 +14,8 @@ import { requestTaskPrompts } from '../services/api';
 import { loadPrdByIdFromFirestore } from '../services/firestore';
 import type { TaskPromptItem } from '../types';
 
+type TaskFilter = 'all' | 'todo' | 'done';
+
 function loadChecklist(prdId: string): Record<number, boolean> {
   try {
     const raw = window.localStorage.getItem(`task-checklist-${prdId || 'sample'}`);
@@ -49,6 +51,7 @@ export function TaskPrompt() {
   const [loadingPrd, setLoadingPrd] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [checklist, setChecklist] = useState<Record<number, boolean>>({});
+  const [filter, setFilter] = useState<TaskFilter>('all');
   const [exportOpen, setExportOpen] = useState(false);
 
   const prd = isSample ? getSamplePrd() : queryId ? findPrd(queryId) : null;
@@ -56,6 +59,7 @@ export function TaskPrompt() {
 
   useEffect(() => {
     setChecklist(loadChecklist(prdStorageKey));
+    setFilter('all');
   }, [prdStorageKey]);
 
   useEffect(() => {
@@ -198,6 +202,7 @@ export function TaskPrompt() {
   const editorHref = prd.sample
     ? '/editor?sample=1'
     : `/editor?id=${encodeURIComponent(prd.id)}`;
+  const chatContextId = prd.sample ? 'sample' : prd.id;
 
   const tasks = prd.sample ? buildSampleTaskPrompts(prd) : tasksByKey[cacheKey];
   const errMsg = !prd.sample ? errorByKey[cacheKey] : undefined;
@@ -261,6 +266,14 @@ export function TaskPrompt() {
   }
 
   const doneCount = tasks.filter((t) => Boolean(checklist[t.n])).length;
+  const todoCount = tasks.length - doneCount;
+  const nextTask = tasks.find((t) => !checklist[t.n]) ?? null;
+  const visibleTasks = tasks.filter((t) => {
+    const isDone = Boolean(checklist[t.n]);
+    if (filter === 'todo') return !isDone;
+    if (filter === 'done') return isDone;
+    return true;
+  });
 
   const markCopied = (key: string) => {
     setCopiedKey(key);
@@ -305,6 +318,13 @@ export function TaskPrompt() {
     }
   };
 
+  const handleResetChecklist = () => {
+    setChecklist({});
+    saveChecklist(prdStorageKey, {});
+    setFilter('all');
+    showToast('Progres checklist direset.');
+  };
+
   return (
     <div className="app-main">
       <div className="app-wrap">
@@ -339,7 +359,7 @@ export function TaskPrompt() {
             <span className="mono">SUMBER</span>
             <strong>{prd.title}</strong>
             <span>· Versi {prd.currentVersion}</span>
-            {prd.sample ? <span className="tag tag--indigo">Contoh</span> : null}
+            {prd.sample ? <span>· Contoh interaktif</span> : null}
           </div>
           <div className="task-toolbar__actions">
             <button
@@ -364,83 +384,164 @@ export function TaskPrompt() {
           </div>
         </div>
 
-        <div
-          className="task-progress"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={tasks.length}
-          aria-valuenow={doneCount}
-          aria-label="Kemajuan task"
-        >
-          <span className="task-progress__label">
-            <span className="mono">KEMAJUAN</span>{' '}
-            <strong>
-              {doneCount} dari {tasks.length}
-            </strong>{' '}
-            task selesai
-          </span>
-          <div className="task-progress__bar">
-            <span
-              className="task-progress__fill"
-              style={{ width: `${Math.round((doneCount / tasks.length) * 100)}%` }}
-            />
+        <div className="task-progress-row">
+          <div
+            className="task-progress"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={tasks.length}
+            aria-valuenow={doneCount}
+            aria-label="Kemajuan task"
+          >
+            <span className="task-progress__label">
+              <span className="mono">KEMAJUAN</span>{' '}
+              <strong className="tabular-nums">
+                {doneCount} dari {tasks.length}
+              </strong>{' '}
+              task selesai
+            </span>
+            <div className="task-progress__bar">
+              <span
+                className="task-progress__fill"
+                style={{ width: `${Math.round((doneCount / tasks.length) * 100)}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="task-filter-bar">
+            <div className="analytics-segmented" role="tablist" aria-label="Filter status task">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'all'}
+                className={`analytics-seg-btn${filter === 'all' ? ' is-active' : ''}`}
+                onClick={() => setFilter('all')}
+              >
+                Semua ({tasks.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'todo'}
+                className={`analytics-seg-btn${filter === 'todo' ? ' is-active' : ''}`}
+                onClick={() => setFilter('todo')}
+              >
+                Belum ({todoCount})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'done'}
+                className={`analytics-seg-btn${filter === 'done' ? ' is-active' : ''}`}
+                onClick={() => setFilter('done')}
+              >
+                Selesai ({doneCount})
+              </button>
+            </div>
+            {doneCount > 0 ? (
+              <button
+                type="button"
+                className="btn btn--ghost btn--xs"
+                onClick={handleResetChecklist}
+              >
+                Reset progres
+              </button>
+            ) : null}
           </div>
         </div>
 
-        <ol className="task-list">
-          {tasks.map((task) => {
-            const done = Boolean(checklist[task.n]);
-            const isCopied = copiedKey === `task-${task.n}`;
-            return (
-              <li
-                key={task.n}
-                className={`task-card${done ? ' is-done' : ''}`}
-                data-task={task.n}
-              >
-                <span className="task-card__num" aria-hidden="true">
-                  {task.num}
-                </span>
-                <div className="task-card__body">
-                  <div className="task-card__meta">
-                    <span className="mono">
-                      URUTAN {task.n} DARI {tasks.length}
-                    </span>
-                    <span className="mono task-card__tag">{task.tag}</span>
+        {visibleTasks.length === 0 ? (
+          <div className="task-empty-filter">
+            <p>
+              {filter === 'todo'
+                ? 'Semua task sudah ditandai selesai.'
+                : 'Belum ada task yang ditandai selesai.'}
+            </p>
+            <button
+              type="button"
+              className="btn btn--outline btn--xs"
+              onClick={() => setFilter('all')}
+            >
+              Tampilkan semua task
+            </button>
+          </div>
+        ) : (
+          <ol className="task-list">
+            {visibleTasks.map((task) => {
+              const done = Boolean(checklist[task.n]);
+              const isNext = Boolean(nextTask && nextTask.n === task.n);
+              const isCopied = copiedKey === `task-${task.n}`;
+              return (
+                <li
+                  key={task.n}
+                  className={`task-card${done ? ' is-done' : ''}${isNext ? ' is-next' : ''}`}
+                  data-task={task.n}
+                >
+                  <span className="task-card__num" aria-hidden="true">
+                    {task.num}
+                  </span>
+                  <div className="task-card__body">
+                    <div className="task-card__meta">
+                      <span className="mono">
+                        URUTAN {task.n} DARI {tasks.length}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="mono task-card__tag">{task.tag}</span>
+                      {isNext ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="mono task-card__next-label">
+                            PRIORITAS BERIKUTNYA
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
+                    <h2 className="task-card__title">{task.title}</h2>
+                    <p className="task-card__text">{task.text}</p>
                   </div>
-                  <h2 className="task-card__title">{task.title}</h2>
-                  <p className="task-card__text">{task.text}</p>
-                </div>
-                <div className="task-card__actions">
-                  <button
-                    className={`btn btn--outline btn--xs task-card__copy${
-                      isCopied ? ' is-copied' : ''
-                    }`}
-                    type="button"
-                    aria-label={
-                      isCopied
-                        ? 'Tersalin ke papan klip'
-                        : `Salin Task ${task.num}: ${task.title}`
-                    }
-                    onClick={() => handleCopySingle(task)}
-                  >
-                    {isCopied ? 'Tersalin' : 'Salin'}
-                  </button>
-                  <label className="task-checkbox" title="Tandai selesai">
-                    <input
-                      type="checkbox"
-                      className="sr-only"
-                      checked={done}
-                      aria-label={`Tandai Task ${task.num} sebagai selesai`}
-                      onChange={(event) => handleToggleDone(task.n, event.target.checked)}
-                    />
-                    <span className="task-checkbox__box" aria-hidden="true" />
-                    <span className="task-checkbox__label">Selesai</span>
-                  </label>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
+                  <div className="task-card__actions">
+                    <button
+                      className={`btn btn--outline btn--xs task-card__copy${
+                        isCopied ? ' is-copied' : ''
+                      }`}
+                      type="button"
+                      aria-label={
+                        isCopied
+                          ? 'Tersalin ke papan klip'
+                          : `Salin Task ${task.num}: ${task.title}`
+                      }
+                      onClick={() => handleCopySingle(task)}
+                    >
+                      {isCopied ? 'Tersalin' : 'Salin'}
+                    </button>
+                    <Link
+                      className="btn btn--ghost btn--xs"
+                      to="/chat"
+                      state={{
+                        initialPrdId: chatContextId,
+                        initialRoleId: 'reasoning',
+                        initialMessage: `Bantu jelaskan rincian file, validasi, dan kasus tepi untuk mengerjakan Task ${task.num} (${task.title}):\n\n${task.text}`
+                      }}
+                    >
+                      Tanya AI
+                    </Link>
+                    <label className="task-checkbox" title="Tandai selesai">
+                      <input
+                        type="checkbox"
+                        className="sr-only"
+                        checked={done}
+                        aria-label={`Tandai Task ${task.num} sebagai selesai`}
+                        onChange={(event) => handleToggleDone(task.n, event.target.checked)}
+                      />
+                      <span className="task-checkbox__box" aria-hidden="true" />
+                      <span className="task-checkbox__label">Selesai</span>
+                    </label>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
 
         <p className="task-note">
           Tip: tempel satu task per percakapan. Setelah AI coding selesai, minta ringkasan berkas

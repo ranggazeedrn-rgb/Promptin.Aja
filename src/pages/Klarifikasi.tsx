@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
@@ -7,7 +7,7 @@ import { StatePanel } from '../components/StatePanel';
 import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { cloneSections } from '../lib/export-builders';
-import { stripEmTags, uid } from '../lib/formatters';
+import { stripEmTags, truncate, uid } from '../lib/formatters';
 import { PROJECT_TYPES, QUESTIONS, QUICK_PICKS } from '../lib/project-data';
 import { ApiError, requestGeneratePrd } from '../services/api';
 import { saveNewPrdToFirestore } from '../services/firestore';
@@ -42,7 +42,9 @@ export function Klarifikasi() {
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   const busyRef = useRef(false);
 
-  const type = draft ? PROJECT_TYPES[draft.projectType] ?? PROJECT_TYPES['web-crud'] : PROJECT_TYPES['web-crud'];
+  const type = draft
+    ? PROJECT_TYPES[draft.projectType] ?? PROJECT_TYPES['web-crud']
+    : PROJECT_TYPES['web-crud'];
   const questions =
     draft && Array.isArray(draft.questions) && draft.questions.length >= 5
       ? draft.questions
@@ -257,6 +259,26 @@ export function Klarifikasi() {
     };
   };
 
+  const jumpToQuestion = (targetIdx: number) => {
+    if (targetIdx === index || targetIdx < 0 || targetIdx >= total) return;
+    const trimmed = answerText.trim();
+    const nextAnswers = { ...(draft.answers || {}) };
+    const nextSkipped = { ...(draft.skipped || {}) };
+    if (trimmed) {
+      nextAnswers[currentQuestion.id] = trimmed;
+      delete nextSkipped[currentQuestion.id];
+    }
+    setErrorMsg('');
+    setDraft({
+      ...draft,
+      answers: nextAnswers,
+      skipped: nextSkipped,
+      index: targetIdx
+    });
+    window.scrollTo(0, 0);
+    window.requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }));
+  };
+
   const advance = (allowEmpty: boolean) => {
     setErrorMsg('');
     const updated = commitAndBuildDraft(allowEmpty);
@@ -280,22 +302,15 @@ export function Klarifikasi() {
     advance(false);
   };
 
-  const handlePrev = () => {
-    const trimmed = answerText.trim();
-    const nextAnswers = { ...(draft.answers || {}) };
-    const nextSkipped = { ...(draft.skipped || {}) };
-    if (trimmed) {
-      nextAnswers[currentQuestion.id] = trimmed;
-      delete nextSkipped[currentQuestion.id];
+  const handleAnswerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      advance(false);
     }
-    setDraft({
-      ...draft,
-      answers: nextAnswers,
-      skipped: nextSkipped,
-      index: Math.max(0, index - 1)
-    });
-    window.scrollTo(0, 0);
-    window.requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }));
+  };
+
+  const handlePrev = () => {
+    jumpToQuestion(Math.max(0, index - 1));
   };
 
   const handleQuickPick = (pick: string) => {
@@ -306,6 +321,11 @@ export function Klarifikasi() {
     answerRef.current?.focus({ preventScroll: true });
   };
 
+  const answeredCount = questions.filter((q) => {
+    if (q.id === currentQuestion.id) return answerText.trim().length > 0;
+    return Boolean(draft.answers?.[q.id]?.trim());
+  }).length;
+
   return (
     <div className="app-main">
       <div className="app-wrap app-wrap--narrow">
@@ -315,40 +335,54 @@ export function Klarifikasi() {
           meta={`${type.label} · PERTANYAAN ${index + 1} DARI ${total}`}
         />
 
-        <Link className="clarify-topback" to="/buat">
-          <span aria-hidden="true">←</span> Ubah ide dan template
-        </Link>
-
         <div className="q-stage">
-          <div className="notice">
-            <span className="notice__mark" aria-hidden="true" />
-            <div>
-              Pertanyaan di bawah disusun untuk proyek {type.label}. Jawabanmu dipakai menyusun
-              PRD terstruktur. Kamu boleh melewati pertanyaan yang belum yakin.
+          <div className="q-context-bar">
+            <div className="q-context-bar__copy">
+              <span className="mono q-context-bar__eyebrow">
+                IDE PROYEK · {type.label.toUpperCase()}
+              </span>
+              <p className="q-context-bar__idea">{truncate(draft.idea, 140)}</p>
             </div>
+            <Link
+              className="btn btn--outline btn--xs"
+              to="/buat"
+              state={{ initialIdea: draft.idea, initialProjectType: draft.projectType }}
+            >
+              Ubah ide
+            </Link>
           </div>
 
-          <div
-            className="q-progress"
-            style={{ '--q-count': total } as React.CSSProperties}
-            role="progressbar"
-            aria-valuemin={1}
-            aria-valuemax={total}
-            aria-valuenow={index + 1}
-            aria-label="Kemajuan pertanyaan"
-          >
-            {questions.map((item, i) => (
-              <span
-                key={item.id}
-                className={i < index ? 'is-done' : i === index ? 'is-current' : ''}
-              />
-            ))}
-          </div>
+          <nav className="q-step-nav" aria-label="Navigasi pertanyaan klarifikasi">
+            {questions.map((item, i) => {
+              const hasAnswer =
+                i === index
+                  ? answerText.trim().length > 0
+                  : Boolean(draft.answers?.[item.id]?.trim());
+              const wasSkipped = Boolean(draft.skipped?.[item.id]);
+              const visited = i <= index || hasAnswer || wasSkipped;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={!visited}
+                  aria-current={i === index ? 'step' : undefined}
+                  className={`q-step-btn${
+                    i === index ? ' is-current' : hasAnswer ? ' is-done' : ''
+                  }`}
+                  onClick={() => jumpToQuestion(i)}
+                  title={`${i + 1}. ${item.tag}`}
+                >
+                  <span className="mono">0{i + 1}</span>
+                  <span className="q-step-btn__tag">{item.tag}</span>
+                </button>
+              );
+            })}
+          </nav>
 
           <article className="q-card" aria-labelledby="q-title">
             <div className="q-meta">
               <span className="mono">
-                PERTANYAAN 0{index + 1} / 0{total}
+                PERTANYAAN 0{index + 1} / 0{total} · {answeredCount} TERJAWAB
               </span>
               <span className="mono q-tag">{currentQuestion.tag}</span>
             </div>
@@ -360,9 +394,12 @@ export function Klarifikasi() {
 
             <form className="q-form" id="clarify-form" onSubmit={handleSubmit} noValidate>
               <div className="field">
-                <label className="field__label" htmlFor="q-answer">
-                  Jawabanmu
-                </label>
+                <div className="idea-head">
+                  <label className="field__label" htmlFor="q-answer">
+                    Jawabanmu
+                  </label>
+                  <span className="idea-count tabular-nums">{answerText.length} / 600</span>
+                </div>
                 <textarea
                   ref={answerRef}
                   className="textarea q-answer"
@@ -373,14 +410,16 @@ export function Klarifikasi() {
                   aria-invalid={errorMsg ? 'true' : undefined}
                   aria-describedby="q-hint q-error"
                   placeholder={currentQuestion.placeholder}
+                  onKeyDown={handleAnswerKeyDown}
                   onChange={(event) => {
                     setAnswerText(event.target.value);
                     if (errorMsg) setErrorMsg('');
                   }}
                 />
                 <p className="field__hint" id="q-hint">
-                  Jawaban tersimpan di draf saat kamu menekan Lanjut. Kosongkan saja jika belum
-                  yakin, lalu pilih Lewati pertanyaan.
+                  Ketik jawabanmu atau pilih saran cepat di bawah. Tekan{' '}
+                  <kbd className="studio-kbd">Ctrl+Enter</kbd> untuk lanjut, atau lewati jika belum
+                  yakin.
                 </p>
               </div>
 
@@ -393,7 +432,7 @@ export function Klarifikasi() {
                       type="button"
                       onClick={() => handleQuickPick(pick)}
                     >
-                      {pick}
+                      + {pick}
                     </button>
                   ))}
                 </div>
@@ -419,7 +458,8 @@ export function Klarifikasi() {
                   Lewati pertanyaan
                 </button>
                 <button className="btn btn--primary btn--sm q-next" type="submit" id="q-next">
-                  {index === total - 1 ? 'Buat PRD' : 'Lanjut'} <span aria-hidden="true">→</span>
+                  {index === total - 1 ? 'Susun PRD Sekarang' : 'Lanjut'}{' '}
+                  <span aria-hidden="true">→</span>
                 </button>
               </div>
 

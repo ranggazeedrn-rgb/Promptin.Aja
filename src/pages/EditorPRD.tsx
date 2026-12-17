@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { AnimatedHeading } from '../components/AnimatedHeading';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
 import { ExportDialog } from '../components/ExportDialog';
@@ -9,6 +10,7 @@ import { StatePanel } from '../components/StatePanel';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useReveal } from '../hooks/useReveal';
 import { useToast } from '../hooks/useToast';
+import { copyText } from '../lib/clipboard';
 import {
   cloneSections,
   getSamplePrd,
@@ -44,6 +46,8 @@ export function EditorPRD() {
   const [regenOpenId, setRegenOpenId] = useState<PrdSectionId | null>(null);
   const [regenInstructions, setRegenInstructions] = useState<Record<string, string>>({});
   const [busySectionId, setBusySectionId] = useState<PrdSectionId | null>(null);
+  const [copiedSectionId, setCopiedSectionId] = useState<PrdSectionId | null>(null);
+  const [activeJumpId, setActiveJumpId] = useState<PrdSectionId | null>(null);
 
   const [sideOpen, setSideOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -59,6 +63,7 @@ export function EditorPRD() {
     setEditingId(null);
     setRegenOpenId(null);
     setBusySectionId(null);
+    setCopiedSectionId(null);
     setSideOpen(false);
     setLoadError(null);
     if (isSample) {
@@ -97,6 +102,34 @@ export function EditorPRD() {
   }, [isSample, queryId, storePrd?.versionsLoaded, upsertPrd]);
 
   useReveal(rootRef, [prd?.id, prd?.currentVersion, viewVersion], { instant: true });
+
+  useEffect(() => {
+    if (!prd || typeof IntersectionObserver === 'undefined') return;
+    const container = rootRef.current;
+    if (!container) return;
+
+    const sectionEls = Array.from(container.querySelectorAll<HTMLElement>('.prd-section[data-section]'));
+    if (!sectionEls.length) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length > 0) {
+          const secId = visible[0].target.getAttribute('data-section') as PrdSectionId | null;
+          if (secId) setActiveJumpId(secId);
+        }
+      },
+      { rootMargin: '-20% 0px -65% 0px', threshold: 0 }
+    );
+
+    for (const el of sectionEls) {
+      observer.observe(el);
+    }
+
+    return () => observer.disconnect();
+  }, [prd?.id, prd?.currentVersion, viewVersion]);
 
   if (loadingById && !prd) {
     return (
@@ -211,6 +244,7 @@ export function EditorPRD() {
   const taskHref = prd.sample
     ? '/task-prompt?sample=1'
     : `/task-prompt?id=${encodeURIComponent(prd.id)}`;
+  const chatContextId = prd.sample ? 'sample' : prd.id;
   const timeText = archived
     ? `Diarsipkan ${formatRelative(viewedVersionObj?.createdAt || prd.updatedAt)}`
     : `Diperbarui ${formatRelative(prd.updatedAt)}`;
@@ -276,6 +310,21 @@ export function EditorPRD() {
     if (busyAny) return;
     setRegenOpenId((prev) => (prev === sectionId ? null : sectionId));
     setEditingId(null);
+  };
+
+  const handleCopySection = (section: PrdSection) => {
+    const formatted = `## ${section.title}\n\n${section.content}`;
+    copyText(formatted)
+      .then(() => {
+        setCopiedSectionId(section.id);
+        showToast(`Bagian "${section.title}" disalin.`);
+        window.setTimeout(() => {
+          setCopiedSectionId((prev) => (prev === section.id ? null : prev));
+        }, 2000);
+      })
+      .catch(() => {
+        showToast('Gagal menyalin otomatis. Pilih teks bagian lalu salin manual.');
+      });
   };
 
   const handleSaveEdit = async (event: FormEvent, section: PrdSection) => {
@@ -399,7 +448,7 @@ export function EditorPRD() {
               onClick={() => setSideOpen((prev) => !prev)}
             >
               <span className="editor-side__toggle-label">
-                Riwayat Versi <span className="mono">{prd.versions.length}</span>
+                Versi &amp; Daftar Isi <span className="mono">{prd.versions.length}</span>
               </span>
               <span className="editor-side__chevron" aria-hidden="true" />
             </button>
@@ -452,14 +501,19 @@ export function EditorPRD() {
                 <ul className="section-jump__list">
                   {displaySections.map((section, index) => {
                     const edited = isSectionEdited(section.id, section.content);
+                    const isActive = activeJumpId === section.id;
                     const num = String(index + 1).padStart(2, '0');
                     return (
                       <li key={section.id}>
                         <a
-                          className={`section-jump__link${edited ? ' is-edited' : ''}`}
+                          className={`section-jump__link${edited ? ' is-edited' : ''}${
+                            isActive ? ' is-active' : ''
+                          }`}
                           href={`#sec-${section.id}`}
                           onClick={(event) => {
                             event.preventDefault();
+                            setActiveJumpId(section.id);
+                            setSideOpen(false);
                             const target = rootRef.current?.querySelector<HTMLElement>(
                               `#sec-${section.id}`
                             );
@@ -526,7 +580,12 @@ export function EditorPRD() {
                   <span>{displaySections.length} bagian</span>
                   <span aria-hidden="true">·</span>
                   <span>{timeText}</span>
-                  {prd.sample ? <span className="tag tag--indigo">Contoh</span> : null}
+                  {prd.sample ? (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>Contoh interaktif</span>
+                    </>
+                  ) : null}
                 </p>
               </div>
 
@@ -555,6 +614,13 @@ export function EditorPRD() {
                 </button>
                 <Link className="btn btn--outline btn--sm" to={taskHref}>
                   Task Prompt <span aria-hidden="true">→</span>
+                </Link>
+                <Link
+                  className="btn btn--ghost btn--sm"
+                  to="/chat"
+                  state={{ initialPrdId: chatContextId }}
+                >
+                  Diskusi AI
                 </Link>
               </div>
             </div>
@@ -613,6 +679,8 @@ export function EditorPRD() {
                 const isEditing = editingId === section.id && !archived && !isBusy;
                 const isRegenOpen =
                   regenOpenId === section.id && !archived && !isEditing && !isBusy;
+                const isEdited = isSectionEdited(section.id, section.content);
+                const isCopied = copiedSectionId === section.id;
 
                 return (
                   <section
@@ -625,9 +693,17 @@ export function EditorPRD() {
                     <div className="prd-section__head">
                       <div className="prd-section__heading">
                         <span className="mono prd-section__num">{num}</span>
-                        <h3 className="prd-section__title" id={`sec-${section.id}`} tabIndex={-1}>
-                          {section.title || `Bagian ${index + 1}`}
-                        </h3>
+                        <AnimatedHeading
+                          className="prd-section__title"
+                          id={`sec-${section.id}`}
+                          tabIndex={-1}
+                          text={section.title || `Bagian ${index + 1}`}
+                          staggerMs={16}
+                          durationMs={560}
+                        />
+                        {isEdited ? (
+                          <span className="mono prd-section__edited">· DISUNTING</span>
+                        ) : null}
                       </div>
 
                       {!archived ? (
@@ -642,6 +718,14 @@ export function EditorPRD() {
                           </span>
                         ) : (
                           <div className="prd-section__actions">
+                            <button
+                              className={`btn btn--ghost btn--xs${isCopied ? ' is-copied' : ''}`}
+                              type="button"
+                              disabled={busyAny}
+                              onClick={() => handleCopySection(section)}
+                            >
+                              {isCopied ? 'Tersalin' : 'Salin'}
+                            </button>
                             <button
                               className="btn btn--outline btn--xs"
                               type="button"

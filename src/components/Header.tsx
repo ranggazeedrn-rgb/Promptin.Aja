@@ -10,6 +10,7 @@ interface NavItem {
 
 const APP_NAV: NavItem[] = [
   { key: 'buat', label: 'Buat PRD', to: '/buat' },
+  { key: 'template', label: 'Template', to: '/template' },
   { key: 'chat', label: 'Asisten AI', to: '/chat' },
   { key: 'riwayat', label: 'Riwayat', to: '/riwayat' },
   { key: 'admin', label: 'Admin', to: '/admin' }

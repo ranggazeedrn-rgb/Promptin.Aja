@@ -14,6 +14,13 @@ export interface OpenAICompatibleRequest {
   maxTokens?: number;
 }
 
+export type GatewayErrorReason =
+  | 'api_key_invalid'
+  | 'quota'
+  | 'model_not_found'
+  | 'bad_request'
+  | 'server_error';
+
 export interface OpenAICompatibleResult {
   ok: boolean;
   statusCode: number;
@@ -21,6 +28,7 @@ export interface OpenAICompatibleResult {
   tokens: number;
   latencyMs: number;
   timedOut: boolean;
+  errorReason?: GatewayErrorReason;
 }
 
 interface OpenAICompatibleResponseJson {
@@ -42,6 +50,29 @@ function resolveCompletionsUrl(baseUrl: string): string {
     return clean;
   }
   return `${clean}/chat/completions`;
+}
+
+function classifyUpstreamError(statusCode: number, rawText: string): GatewayErrorReason {
+  if (
+    /API_KEY_INVALID|invalid_api_key|API key not valid|Please pass a valid API key|invalid API key|API key expired|PERMISSION_DENIED|UNAUTHENTICATED/i.test(
+      rawText
+    )
+  ) {
+    return 'api_key_invalid';
+  }
+  if (statusCode === 401 || statusCode === 403) {
+    return 'api_key_invalid';
+  }
+  if (statusCode === 429 || /RESOURCE_EXHAUSTED|rate limit/i.test(rawText)) {
+    return 'quota';
+  }
+  if (statusCode === 404 || /NOT_FOUND|no longer available/i.test(rawText)) {
+    return 'model_not_found';
+  }
+  if (statusCode >= 400 && statusCode < 500) {
+    return 'bad_request';
+  }
+  return 'server_error';
 }
 
 function extractMessageContent(data: OpenAICompatibleResponseJson): string {
@@ -98,7 +129,8 @@ async function executeOnce(
         content: '',
         tokens: 0,
         latencyMs,
-        timedOut: false
+        timedOut: false,
+        errorReason: classifyUpstreamError(response.status, rawText)
       };
     }
 
