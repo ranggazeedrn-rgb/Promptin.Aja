@@ -67,6 +67,6 @@ export const config = {
   adminEmails: parseAdminEmails(process.env.ADMIN_EMAILS),
   defaultDailyLimit: parseDailyLimit(process.env.DAILY_GENERATE_LIMIT),
   allowLocalProviderUrl: process.env.ALLOW_LOCAL_PROVIDER_URL === 'true',
-  gatewayTimeoutMs: 20_000,
+  gatewayTimeoutMs: 55_000,
   cooldownMs: 60_000
 } as const;
