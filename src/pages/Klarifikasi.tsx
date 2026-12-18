@@ -114,10 +114,12 @@ export function Klarifikasi() {
 
     try {
       await ensureAnonymous();
+      const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
       const res = await requestGeneratePrd({
         idea: finalDraft.idea,
         projectType: finalDraft.projectType,
-        answers: finalDraft.answers || {}
+        answers: finalDraft.answers || {},
+        slotId: activeSlotId
       });
 
       const now = new Date().toISOString();

@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { useAuth } from '../hooks/useAuth';
+import { useToast } from '../hooks/useToast';
+import { AuthDialog } from './AuthDialog';
 
 interface NavItem {
   key: string;
@@ -7,32 +10,24 @@ interface NavItem {
   to: string;
 }
 
-const APP_NAV: NavItem[] = [
+const PRIMARY_NAV: NavItem[] = [
   { key: 'buat', label: 'Buat PRD', to: '/buat' },
   { key: 'template', label: 'Template', to: '/template' },
   { key: 'chat', label: 'Asisten AI', to: '/chat' },
   { key: 'riwayat', label: 'Riwayat', to: '/riwayat' },
   { key: 'admin', label: 'Admin', to: '/admin' }
-];
-
-const LANDING_NAV: NavItem[] = [
-  { key: 'cara-kerja', label: 'Cara Kerja', to: '/cara-kerja' },
-  { key: 'template', label: 'Template', to: '/template' },
-  { key: 'faq', label: 'Tanya Jawab', to: '/faq' },
-  { key: 'chat', label: 'Asisten AI', to: '/chat' },
-  { key: 'buat', label: 'Buat PRD', to: '/buat' }
 ];
 
 const MOBILE_NAV: NavItem[] = [
   { key: '', label: 'Beranda', to: '/' },
-  { key: 'cara-kerja', label: 'Cara Kerja', to: '/cara-kerja' },
-  { key: 'harga', label: 'Harga & Kuota', to: '/harga' },
-  { key: 'template', label: 'Template', to: '/template' },
-  { key: 'faq', label: 'Tanya Jawab', to: '/faq' },
-  { key: 'chat', label: 'Asisten AI', to: '/chat' },
   { key: 'buat', label: 'Buat PRD', to: '/buat' },
+  { key: 'template', label: 'Template', to: '/template' },
+  { key: 'chat', label: 'Asisten AI', to: '/chat' },
   { key: 'riwayat', label: 'Riwayat', to: '/riwayat' },
-  { key: 'admin', label: 'Admin', to: '/admin' }
+  { key: 'admin', label: 'Admin', to: '/admin' },
+  { key: 'cara-kerja', label: 'Cara Kerja', to: '/cara-kerja' },
+  { key: 'harga', label: 'Harga', to: '/harga' },
+  { key: 'faq', label: 'Tanya Jawab', to: '/faq' }
 ];
 
 function getActiveKey(pathname: string): string {
@@ -54,26 +49,26 @@ function getActiveKey(pathname: string): string {
   return '';
 }
 
-function isInfoRoute(pathname: string): boolean {
-  return (
-    pathname === '/' ||
-    pathname === '/cara-kerja' ||
-    pathname === '/harga' ||
-    pathname === '/template' ||
-    pathname === '/faq'
-  );
+function formatShortAccountLabel(email: string | null | undefined): string {
+  if (!email) return 'Akun Aktif';
+  const local = email.split('@')[0]?.trim() || email;
+  return local.length > 16 ? `${local.slice(0, 14)}…` : local;
 }
 
 export function Header() {
   const location = useLocation();
+  const { user, signOut } = useAuth();
+  const { showToast } = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
 
   const headerRef = useRef<HTMLElement | null>(null);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
 
   const activeKey = getActiveKey(location.pathname);
-  const desktopNav = isInfoRoute(location.pathname) ? LANDING_NAV : APP_NAV;
+  const isAnon = !user || user.isAnonymous;
+  const accountLabel = formatShortAccountLabel(user?.email);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -134,6 +129,12 @@ export function Header() {
     };
   }, [menuOpen]);
 
+  const handleSignOut = async () => {
+    await signOut();
+    setMenuOpen(false);
+    showToast('Keluar sesi berhasil.');
+  };
+
   return (
     <>
       <div className="site-header__blend">
@@ -141,7 +142,7 @@ export function Header() {
           Promptin.Aja
         </Link>
         <nav className="primary-nav" id="primary-nav" aria-label="Navigasi utama">
-          {desktopNav.map((item) => (
+          {PRIMARY_NAV.map((item) => (
             <Link
               key={item.key}
               className="nav-link"
@@ -157,6 +158,34 @@ export function Header() {
       <header className="site-header" id="site-header" ref={headerRef}>
         <div className="site-header__inner">
           <div className="site-header__actions">
+            <div className="header-auth-wrap">
+              {isAnon ? (
+                <button
+                  type="button"
+                  className="header-auth-btn"
+                  onClick={() => setAuthOpen(true)}
+                >
+                  +2 Kuota Gratis
+                </button>
+              ) : (
+                <div className="header-account-pill" aria-label={`Masuk sebagai ${user?.email || 'Akun Aktif'}`}>
+                  <span className="header-account-pill__dot" aria-hidden="true" />
+                  <span className="header-account-pill__name" title={user?.email || undefined}>
+                    {accountLabel}
+                  </span>
+                  <button
+                    type="button"
+                    className="header-account-pill__logout"
+                    onClick={() => {
+                      void handleSignOut();
+                    }}
+                  >
+                    Keluar
+                  </button>
+                </div>
+              )}
+            </div>
+
             <button
               ref={toggleRef}
               className="menu-toggle"
@@ -198,10 +227,41 @@ export function Header() {
             );
           })}
         </nav>
+
+        <div className="mobile-menu__auth">
+          {isAnon ? (
+            <button
+              type="button"
+              className="btn btn--on-dark btn--sm"
+              onClick={() => {
+                setMenuOpen(false);
+                setAuthOpen(true);
+              }}
+            >
+              +2 Kuota Gratis · Masuk
+            </button>
+          ) : (
+            <div className="mobile-menu__account">
+              <span className="mono">{user?.email || 'Akun Aktif'}</span>
+              <button
+                type="button"
+                className="btn btn--outline-dark btn--xs"
+                onClick={() => {
+                  void handleSignOut();
+                }}
+              >
+                Keluar
+              </button>
+            </div>
+          )}
+        </div>
+
         <p className="mono mobile-menu__note">
           PROMPTIN.AJA · TULIS IDE, JADI PRD
         </p>
       </div>
+
+      <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} />
     </>
   );
 }

@@ -49,36 +49,20 @@ export function Harga() {
         <AppTopline label="PAKET & KUOTA" meta="TRANSPARAN TANPA BIAYA TERSEMBUNYI" />
 
         {/* Page Header */}
-        <section className="pricing-hero" style={{ textAlign: 'center', marginBottom: 'clamp(3rem, 6vw, 4.5rem)' }}>
-          <span className="mono eyebrow" style={{ display: 'inline-block', marginBottom: '0.85rem' }}>
+        <section className="pricing-hero">
+          <span className="mono eyebrow pricing-hero__eyebrow">
             PAKET &amp; KUOTA
           </span>
-          <h1
-            className="h-display"
-            style={{
-              fontSize: 'clamp(2.5rem, 5.5vw, 4.2rem)',
-              lineHeight: 1.05,
-              marginBottom: '1.25rem',
-              letterSpacing: '-0.02em'
-            }}
-          >
+          <h1 className="h-display pricing-hero__title">
             Pilih ritme yang <em>tumbuh</em> bersamamu.
           </h1>
-          <p
-            className="lede"
-            style={{
-              marginInline: 'auto',
-              maxWidth: '42rem',
-              color: 'var(--muted-strong)',
-              fontSize: 'clamp(1rem, 1.25vw, 1.15rem)'
-            }}
-          >
+          <p className="lede pricing-hero__lede">
             Dari eksplorasi ide sesekali hingga kebutuhan pengembangan tim yang intensif, nikmati alur penyusunan spesifikasi produk yang transparan dan tanpa biaya tersembunyi.
           </p>
         </section>
 
         {/* 3-Card Grid */}
-        <div className="pricing-grid" style={{ marginBottom: 'clamp(3.5rem, 7vw, 6rem)' }}>
+        <div className="pricing-grid">
           {/* Tier 1: Tamu */}
           <div className="pricing-card pricing-card--guest">
             <div className="pricing-card__header">
@@ -269,16 +253,16 @@ export function Harga() {
         </div>
 
         {/* Quota Estimator Calculator (Clean Light Theme) */}
-        <section className="pricing-calc-section" style={{ marginBottom: 'clamp(3.5rem, 7vw, 6rem)' }}>
+        <section className="pricing-calc-section">
           <div className="pricing-calc-card">
             <div className="pricing-calc-header">
-              <span className="mono eyebrow" style={{ marginBottom: '0.5rem' }}>
+              <span className="mono eyebrow pricing-calc-header__eyebrow">
                 KALKULATOR ESTIMASI
               </span>
-              <h2 className="h-display" style={{ fontSize: 'clamp(1.8rem, 3.5vw, 2.75rem)', lineHeight: 1.1 }}>
+              <h2 className="h-display pricing-calc-header__title">
                 Hitung ritme kuota <em>idealmu.</em>
               </h2>
-              <p style={{ color: 'var(--muted-strong)', fontSize: '0.95rem', marginTop: '0.5rem', maxWidth: '36rem' }}>
+              <p className="pricing-calc-header__copy">
                 Geser perkiraan jumlah PRD yang ingin kamu rancang untuk melihat opsi paket yang paling pas bagi alur kerjamu.
               </p>
             </div>
@@ -411,23 +395,17 @@ export function Harga() {
         </section>
 
         {/* Mini FAQ Section */}
-        <section className="pricing-faq-section" style={{ marginBottom: 'clamp(2rem, 4vw, 3.5rem)' }}>
-          <div style={{ textAlign: 'center', marginBottom: '2.5rem' }}>
-            <span className="mono eyebrow" style={{ marginBottom: '0.5rem' }}>
+        <section className="pricing-faq-section">
+          <div className="pricing-faq-head">
+            <span className="mono eyebrow pricing-faq-head__eyebrow">
               PERTANYAAN UMUM
             </span>
-            <h2 className="h-display" style={{ fontSize: 'clamp(1.75rem, 3vw, 2.4rem)' }}>
+            <h2 className="h-display pricing-faq-head__title">
               Seputar kuota dan <em>akun.</em>
             </h2>
           </div>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 28rem), 1fr))',
-              gap: '1.25rem'
-            }}
-          >
+          <div className="pricing-faq-grid">
             <div className="pricing-faq-item">
               <h3 className="pricing-faq-q">Kapan kuota harian direset?</h3>
               <p className="pricing-faq-a">

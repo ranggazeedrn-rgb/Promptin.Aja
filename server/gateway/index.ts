@@ -25,23 +25,19 @@ interface CandidateProvider {
   isEnvDefault: boolean;
 }
 
-async function buildCandidates(): Promise<CandidateProvider[]> {
+async function buildCandidates(slotId?: string): Promise<CandidateProvider[]> {
   const store = await readStore();
   await syncAndPersistProviderCounters(store);
 
-  if (store.providers.length === 0) {
-    if (!config.geminiApiKey) return [];
-    return [
-      {
-        id: 'env-gemini-default',
-        name: 'Gemini (Default Env)',
-        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-        model: config.geminiModel,
-        apiKey: config.geminiApiKey,
-        isEnvDefault: true
-      }
-    ];
-  }
+  const selectedSlot = slotId ? (store.aiSlots || []).find((s) => s.id === slotId && s.enabled) : undefined;
+  const isFreeSlot = !selectedSlot || selectedSlot.tier === 'free';
+
+  // Identify providers explicitly assigned to PRO slots to protect free users
+  const proSlotProviderIds = new Set(
+    (store.aiSlots || [])
+      .filter((s) => s.tier === 'pro' && s.providerId)
+      .map((s) => s.providerId)
+  );
 
   const now = Date.now();
   const activeProviders = store.providers
@@ -51,10 +47,43 @@ async function buildCandidates(): Promise<CandidateProvider[]> {
         p.cooldownUntil <= now &&
         p.usedToday < p.dailyLimit
     )
-    .sort((a, b) => a.priority - b.priority);
+    .sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return (a.cooldownUntil || 0) - (b.cooldownUntil || 0);
+    });
 
   const candidates: CandidateProvider[] = [];
+
+  // If a slot is chosen with a specific provider mapped, attempt to prioritize that provider
+  if (selectedSlot?.providerId) {
+    const slotProvider = store.providers.find(
+      (p) => p.id === selectedSlot.providerId && p.isActive && p.cooldownUntil <= now && p.usedToday < p.dailyLimit
+    );
+    if (slotProvider) {
+      try {
+        const apiKey = decryptSecret(slotProvider.apiKeyEncrypted);
+        if (apiKey) {
+          candidates.push({
+            id: slotProvider.id,
+            name: `${slotProvider.name} (${selectedSlot.label})`,
+            baseUrl: slotProvider.baseUrl,
+            model: selectedSlot.modelId ? selectedSlot.modelId : slotProvider.model,
+            apiKey,
+            isEnvDefault: false
+          });
+        }
+      } catch {
+        // Fall back if decrypt fails
+      }
+    }
+  }
+
+  // Next, add active providers that are safe for this tier
   for (const provider of activeProviders) {
+    if (candidates.some((c) => c.id === provider.id)) continue;
+    // Guardrail: if request is for a free slot, do NOT call providers designated for Pro slots
+    if (isFreeSlot && proSlotProviderIds.has(provider.id)) continue;
+
     try {
       const apiKey = decryptSecret(provider.apiKeyEncrypted);
       if (!apiKey) continue;
@@ -67,7 +96,7 @@ async function buildCandidates(): Promise<CandidateProvider[]> {
         isEnvDefault: false
       });
     } catch {
-      // Skip providers whose encrypted key cannot be decrypted with current ENCRYPTION_KEY
+      // Skip providers whose encrypted key cannot be decrypted
     }
   }
 
@@ -76,7 +105,7 @@ async function buildCandidates(): Promise<CandidateProvider[]> {
       id: 'env-gemini-default',
       name: 'Gemini (Default Env)',
       baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-      model: config.geminiModel,
+      model: selectedSlot?.modelId && !selectedSlot.providerId ? selectedSlot.modelId : config.geminiModel,
       apiKey: config.geminiApiKey,
       isEnvDefault: true
     });
@@ -139,6 +168,7 @@ async function markProviderCooldown(providerId: string): Promise<void> {
 
 export interface GatewayCallOptions<T> {
   kind: UsageLogRecord['kind'];
+  slotId?: string;
   messages: ChatMessage[];
   jsonMode?: boolean;
   temperature?: number;
@@ -155,7 +185,7 @@ export async function runGatewayWithFallback<T>(
   tokens: number;
   latencyMs: number;
 }> {
-  const candidates = await buildCandidates();
+  const candidates = await buildCandidates(options.slotId);
   if (candidates.length === 0) {
     throw new GatewayUnavailableError();
   }

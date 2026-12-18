@@ -104,7 +104,8 @@ export function parseClarifyResponse(raw: string): ClarifyQuestion[] | null {
 export function buildGeneratePrdMessages(
   idea: string,
   projectType: ProjectTypeId,
-  answers: Record<string, string>
+  answers: Record<string, string>,
+  skillContext = ''
 ): ChatMessage[] {
   const answerLines = Object.entries(answers)
     .map(([key, value]) => `- ${key}: ${value}`)
@@ -120,7 +121,8 @@ export function buildGeneratePrdMessages(
         'Kembalikan HANYA JSON valid dengan skema: { "title": "judul singkat proyek", "sections": [ { "id": "ringkasan", "title": "Ringkasan dan tujuan", "content": "Markdown (### subjudul, - bullet, 1. bernomor, **tebal**)" } ] }. ' +
         'Wajib sertakan TEPAT 10 bagian dengan id persis berikut:\n' +
         sectionList +
-        '\nPastikan bagian "fitur" memakai prioritas MoSCoW (Must, Should, Could, Won\'t) dan bagian "outscope" tegas melarang fitur di luar MVP.'
+        '\nPastikan bagian "fitur" memakai prioritas MoSCoW (Must, Should, Could, Won\'t) dan bagian "outscope" tegas melarang fitur di luar MVP.' +
+        skillContext
     },
     {
       role: 'user',
@@ -228,8 +230,8 @@ export function buildTasksMessages(
       role: 'system',
       content:
         'Kamu memecah PRD menjadi urutan task prompt kecil berurutan untuk AI coding tools (vibe coding) dalam bahasa Indonesia. ' +
-        'Setiap task harus fokus pada satu tahap kecil, mencantumkan Lingkup, Batasan (Out of scope), dan Kriteria selesai agar AI tidak mengarang fitur tambahan. ' +
-        'Kembalikan HANYA JSON valid: { "tasks": [ { "n": 1, "title": "judul singkat", "tag": "[TAHAP]", "text": "prompt siap salin lengkap" } ] }. Buat 6 sampai 8 task.'
+        'Setiap task harus fokus pada satu tahap kecil, mencantumkan Lingkup, Batasan (Out of scope), dan Kriteria selesai agar AI tidak mengarang fitur tambahan, serta menyertakan 2 sampai 4 sub-task konkret yang bisa dicentang satu per satu. ' +
+        'Kembalikan HANYA JSON valid: { "tasks": [ { "n": 1, "title": "judul singkat", "tag": "[TAHAP]", "text": "prompt siap salin lengkap", "subtasks": [ { "id": "s1", "title": "langkah konkret kecil yang dapat diuji" } ] } ] }. Buat 6 sampai 8 task.'
     },
     {
       role: 'user',
@@ -255,12 +257,34 @@ export function parseTasksResponse(raw: string): TaskPromptItem[] | null {
     const n = out.length + 1;
     const rawTag = typeof rec.tag === 'string' ? rec.tag.trim() : `[TAHAP ${n}]`;
     const tag = rawTag.startsWith('[') ? rawTag : `[${rawTag}]`;
+
+    const subtasks: { id: string; title: string }[] = [];
+    if (Array.isArray(rec.subtasks)) {
+      for (let j = 0; j < rec.subtasks.length && subtasks.length < 6; j++) {
+        const sub = rec.subtasks[j];
+        if (typeof sub === 'string' && sub.trim()) {
+          subtasks.push({ id: `s${j + 1}`, title: sub.trim().slice(0, 140) });
+        } else if (sub && typeof sub === 'object') {
+          const subRec = sub as Record<string, unknown>;
+          const subTitle = typeof subRec.title === 'string' ? subRec.title.trim() : '';
+          if (!subTitle) continue;
+          const rawSubId =
+            typeof subRec.id === 'string' ? subRec.id.trim().replace(/[^a-zA-Z0-9_-]/g, '') : '';
+          subtasks.push({
+            id: rawSubId || `s${j + 1}`,
+            title: subTitle.slice(0, 140)
+          });
+        }
+      }
+    }
+
     out.push({
       n,
       num: String(n).padStart(2, '0'),
       title: title.slice(0, 120),
       tag: tag.slice(0, 30),
-      text
+      text,
+      ...(subtasks.length > 0 ? { subtasks } : {})
     });
   }
 
@@ -271,7 +295,8 @@ export function buildExportAgentsMessages(
   format: 'agents' | 'claude',
   title: string,
   projectType: ProjectTypeId,
-  sections: PrdSection[]
+  sections: PrdSection[],
+  skillContext = ''
 ): ChatMessage[] {
   const filename = format === 'claude' ? 'CLAUDE.md' : 'AGENTS.md';
   const prdSummary = sections
@@ -286,7 +311,8 @@ export function buildExportAgentsMessages(
         `Kamu menyusun file ${filename} berbahasa Indonesia sebagai panduan kerja AI coding tool berdasarkan PRD. ` +
         'Sertakan aturan wajib, ringkasan proyek, fitur Must, batasan Out of scope, tech stack, serta alur kerja bertahap. ' +
         'Jangan mengarang perintah CLI/skrip yang tidak ada di PRD. ' +
-        'Kembalikan HANYA JSON valid: { "content": "isi markdown lengkap" }.'
+        'Kembalikan HANYA JSON valid: { "content": "isi markdown lengkap" }.' +
+        skillContext
     },
     {
       role: 'user',
@@ -327,6 +353,7 @@ export function buildExportDesignMessages(params: {
   sections: PrdSection[];
   stylePreset: DesignStylePreset;
   direction: string;
+  skillContext?: string;
 }): ChatMessage[] {
   const prdSummary = params.sections
     .map((s) => `## ${s.title}\n${s.content}`)
@@ -346,7 +373,8 @@ export function buildExportDesignMessages(params: {
         '4. Tata Letak, Grid & Spasi (lebar kontainer maksimal, sistem grid, skala spasi, dan perilaku responsif 360px hingga desktop tanpa luapan horizontal)\n' +
         '5. Komponen Inti & State UI (aturan tombol, form/input, kartu, navigasi, serta wajib state loading, kosong, error, dan berhasil sesuai fitur PRD)\n' +
         '6. Motion, Aksesibilitas & Larangan Desain (durasi/easing transisi, fokus keyboard terlihat, target sentuh minimal 44px, dukungan prefers-reduced-motion, dan daftar larangan MUST-NOT agar AI coding tool tidak merusak konsistensi visual).\n' +
-        'Kembalikan HANYA JSON valid tanpa teks tambahan di luar JSON: { "content": "isi DESIGN.md dalam format Markdown lengkap" }.'
+        'Kembalikan HANYA JSON valid tanpa teks tambahan di luar JSON: { "content": "isi DESIGN.md dalam format Markdown lengkap" }.' +
+        (params.skillContext || '')
     },
     {
       role: 'user',
@@ -362,5 +390,88 @@ export function buildExportDesignMessages(params: {
 
 export function parseExportDesignResponse(raw: string): string | null {
   return parseExportAgentsResponse(raw);
+}
+
+export function buildDesignCanvasMessages(params: {
+  title: string;
+  projectType: ProjectTypeId;
+  sections: PrdSection[];
+  stylePreset: DesignStylePreset;
+  direction: string;
+  designMd: string;
+  revisionPrompt: string;
+  skillContext?: string;
+}): ChatMessage[] {
+  const prdSummary = params.sections
+    .slice(0, 6)
+    .map((s) => `## ${s.title}\n${s.content}`)
+    .join('\n\n')
+    .slice(0, 4800);
+
+  const designSummary = params.designMd ? params.designMd.slice(0, 5000) : '';
+
+  return [
+    {
+      role: 'system',
+      content:
+        'Kamu adalah Principal UI/UX Engineer. Tugasmu menghasilkan SATU file HTML5 lengkap (self-contained single-file prototype) sebagai Live Design Canvas interaktif berdasarkan PRD dan DESIGN.md proyek ini. ' +
+        'Aturan wajib:\n' +
+        '- Gunakan copy antarmuka bahasa Indonesia yang realistis dan relevan dengan produk (bukan Lorem Ipsum).\n' +
+        '- Semua CSS ditulis rapi di dalam tag <style> pada <head> menggunakan variabel CSS (:root tokens) sesuai palet warna, tipografi, border, dan hierarki dari DESIGN.md / preset gaya.\n' +
+        '- Jangan pakai gambar eksternal yang bisa rusak (gunakan ilustrasi geometris CSS atau SVG inline sederhana bila perlu).\n' +
+        '- Buat tampilan responsif (nyaman di 390px mobile maupun 1200px desktop) tanpa overflow horizontal.\n' +
+        '- Tambahkan interaksi ringan dengan inline <script> (misalnya ganti tab, filter status, buka form/modal mini, atau centang item) agar prototipe terasa hidup di pratinjau sandbox.\n' +
+        '- Hindari tampilan generik "AI slop" (jangan pakai gradien ungu neon murahan, kartu penuh emoji berlebihan, atau shadow berat tanpa hierarki).\n' +
+        '- Kembalikan HANYA JSON valid: { "html": "<!DOCTYPE html><html lang=\\"id\\">...</html>" }.' +
+        (params.skillContext || '')
+    },
+    {
+      role: 'user',
+      content:
+        `Judul proyek: ${params.title}\n` +
+        `Jenis proyek: ${PROJECT_TYPE_LABELS[params.projectType]}\n` +
+        `Preset gaya visual: ${DESIGN_PRESET_GUIDANCE[params.stylePreset]}\n` +
+        `Arahan gaya: ${params.direction || '-'}\n` +
+        `Instruksi revisi desain saat ini: ${params.revisionPrompt || 'Bangun halaman utama/workspace paling representatif sesuai PRD & DESIGN.md.'}\n\n` +
+        (designSummary ? `Spesifikasi DESIGN.md:\n${designSummary}\n\n` : '') +
+        `Ringkasan PRD:\n${prdSummary}`
+    }
+  ];
+}
+
+export function parseDesignCanvasHtmlResponse(raw: string): string | null {
+  const obj = extractJsonObject(raw);
+  let htmlCandidate = obj && typeof obj.html === 'string' ? obj.html.trim() : '';
+
+  if (!htmlCandidate) {
+    const htmlFence = raw.match(/```(?:html)?\s*([\s\S]*?)```/i);
+    if (htmlFence && htmlFence[1]) {
+      htmlCandidate = htmlFence[1].trim();
+    } else {
+      const trimmed = raw.trim();
+      const docIdx = trimmed.search(/<!doctype\s+html|<html[\s>]/i);
+      if (docIdx >= 0) {
+        htmlCandidate = trimmed.slice(docIdx).trim();
+      } else if (trimmed.startsWith('<') && /<\/[a-z]+>/i.test(trimmed)) {
+        htmlCandidate = trimmed;
+      }
+    }
+  }
+
+  if (!htmlCandidate || htmlCandidate.length < 120) {
+    return null;
+  }
+
+  if (!/<html[\s>]|<!doctype\s+html/i.test(htmlCandidate)) {
+    return (
+      '<!DOCTYPE html>\n<html lang="id">\n<head>\n' +
+      '<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+      '<title>Live Design Canvas</title>\n</head>\n<body>\n' +
+      htmlCandidate +
+      '\n</body>\n</html>'
+    );
+  }
+
+  return htmlCandidate;
 }
 

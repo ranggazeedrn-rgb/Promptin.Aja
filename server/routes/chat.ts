@@ -1,7 +1,7 @@
 import { Router, type Response } from 'express';
 import { GeminiChatError, sendGeminiChatTurn } from '../lib/gemini-client.js';
 import { appendUsageLog } from '../lib/store.js';
-import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { cleanInputString } from '../middleware/validate.js';
 import type { ChatRoleId, ChatTurnMessage } from '../types.js';
 
@@ -64,6 +64,13 @@ chatRouter.post('/chat', requireAuth, async (req: AuthenticatedRequest, res: Res
   const customSystemInstruction = cleanInputString(body?.customSystemInstruction, 1500);
   const history = sanitizeHistory(body?.history);
   const prdContext = sanitizePrdContext(body?.prdContext);
+  const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
+
+  const access = await assertSlotAccess(slotId, req.authUser);
+  if (access.error) {
+    res.status(403).json({ error: access.error });
+    return;
+  }
 
   if (!message) {
     res.status(400).json({ error: 'Pesan tidak boleh kosong.' });

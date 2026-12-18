@@ -5,11 +5,14 @@ import { fetchOpenAICompatibleModels } from '../gateway/openai-client.js';
 import { decryptSecret, encryptSecret, maskApiKey } from '../lib/crypto.js';
 import {
   deleteProviderById,
+  deleteSkillById,
   getStorageMode,
+  listSkills,
   readStore,
   saveAllProviders,
   saveDailyLimit,
   saveProvider,
+  saveSkill,
   syncAndPersistProviderCounters,
   todayKey,
   toPublicProvider
@@ -21,10 +24,15 @@ import {
 } from '../middleware/auth.js';
 import {
   cleanInputString,
+  isAllowedGitHubSkillHost,
+  isSkillCategory,
+  MAX_SKILL_BYTES,
+  parseAndValidateGitHubSkillUrl,
   validateModelName,
-  validateProviderBaseUrl
+  validateProviderBaseUrl,
+  validateSkillTextBuffer
 } from '../middleware/validate.js';
-import type { ProviderRecord } from '../types.js';
+import type { ProviderRecord, SkillCategory, SkillRecord } from '../types.js';
 
 export const adminRouter = Router();
 
@@ -384,3 +392,302 @@ adminRouter.patch('/admin/settings', async (req: AuthenticatedRequest, res: Resp
     storageMode: getStorageMode()
   });
 });
+
+adminRouter.get('/admin/skills', async (_req: AuthenticatedRequest, res: Response) => {
+  const skills = await listSkills({ forceRefresh: true });
+  res.json({
+    skills,
+    storageMode: getStorageMode()
+  });
+});
+
+adminRouter.post('/admin/skills', async (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as Record<string, unknown> | undefined;
+  const name = cleanInputString(body?.name, 120);
+  const categoryRaw = body?.category ?? 'general';
+  const rawContent = typeof body?.content === 'string' ? body.content : '';
+  const sourceUrl = cleanInputString(body?.sourceUrl, 500);
+  const active = body?.active === undefined ? true : Boolean(body.active);
+
+  if (name.length < 2) {
+    res.status(400).json({ error: 'Nama skill minimal 2 karakter.' });
+    return;
+  }
+  if (!isSkillCategory(categoryRaw)) {
+    res.status(400).json({ error: 'Kategori skill tidak valid.' });
+    return;
+  }
+
+  const contentCheck = validateSkillTextBuffer(Buffer.from(rawContent, 'utf8'), 'text/markdown');
+  if (!contentCheck.ok) {
+    res.status(400).json({ error: contentCheck.error });
+    return;
+  }
+
+  if (sourceUrl) {
+    try {
+      const parsed = new URL(sourceUrl);
+      if (parsed.protocol !== 'https:' || !isAllowedGitHubSkillHost(parsed.hostname)) {
+        res.status(400).json({
+          error: 'Source URL hanya boleh menggunakan https://github.com atau https://raw.githubusercontent.com.'
+        });
+        return;
+      }
+    } catch {
+      res.status(400).json({ error: 'Format sourceUrl tidak valid.' });
+      return;
+    }
+  }
+
+  const skill: SkillRecord = {
+    id: `skill-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+    name,
+    ...(sourceUrl ? { sourceUrl } : {}),
+    category: categoryRaw as SkillCategory,
+    content: contentCheck.text,
+    active,
+    updatedAt: new Date().toISOString()
+  };
+
+  await saveSkill(skill);
+
+  res.status(201).json({
+    skill,
+    storageMode: getStorageMode()
+  });
+});
+
+async function fetchGitHubSkillContent(rawUrl: string): Promise<
+  { ok: true; text: string } | { ok: false; statusCode: number; error: string }
+> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+
+  try {
+    let targetUrl = rawUrl;
+    let response = await fetch(targetUrl, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: controller.signal,
+      headers: {
+        Accept: 'text/plain, text/markdown, */*;q=0.1',
+        'User-Agent': 'PromptinAja-SkillImporter/1.0'
+      }
+    });
+
+    if (
+      response.status === 301 ||
+      response.status === 302 ||
+      response.status === 303 ||
+      response.status === 307 ||
+      response.status === 308
+    ) {
+      const location = response.headers.get('location');
+      if (!location) {
+        return { ok: false, statusCode: 400, error: 'Redirect dari GitHub tidak memiliki tujuan valid.' };
+      }
+      let nextUrl: URL;
+      try {
+        nextUrl = new URL(location, targetUrl);
+      } catch {
+        return { ok: false, statusCode: 400, error: 'URL redirect dari GitHub tidak valid.' };
+      }
+      if (nextUrl.protocol !== 'https:' || !isAllowedGitHubSkillHost(nextUrl.hostname)) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: 'Redirect ke host di luar github.com / raw.githubusercontent.com ditolak.'
+        };
+      }
+      targetUrl = nextUrl.toString();
+      response = await fetch(targetUrl, {
+        method: 'GET',
+        redirect: 'error',
+        signal: controller.signal,
+        headers: {
+          Accept: 'text/plain, text/markdown, */*;q=0.1',
+          'User-Agent': 'PromptinAja-SkillImporter/1.0'
+        }
+      });
+    }
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        statusCode: response.status === 404 ? 404 : 502,
+        error:
+          response.status === 404
+            ? 'File tidak ditemukan di GitHub (404). Pastikan repo bersifat publik dan path benar.'
+            : `Gagal mengambil file dari GitHub (HTTP ${response.status}).`
+      };
+    }
+
+    const contentLengthHeader = response.headers.get('content-length');
+    if (contentLengthHeader) {
+      const declaredLength = Number(contentLengthHeader);
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_SKILL_BYTES) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: `Ukuran file melebihi batas maksimal ${Math.round(MAX_SKILL_BYTES / 1024)} KB.`
+        };
+      }
+    }
+
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    if (response.body) {
+      const reader = response.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_SKILL_BYTES) {
+          await reader.cancel();
+          return {
+            ok: false,
+            statusCode: 400,
+            error: `Ukuran file melebihi batas maksimal ${Math.round(MAX_SKILL_BYTES / 1024)} KB.`
+          };
+        }
+        chunks.push(value);
+      }
+    } else {
+      const ab = await response.arrayBuffer();
+      if (ab.byteLength > MAX_SKILL_BYTES) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: `Ukuran file melebihi batas maksimal ${Math.round(MAX_SKILL_BYTES / 1024)} KB.`
+        };
+      }
+      chunks.push(new Uint8Array(ab));
+    }
+
+    const buffer = Buffer.concat(chunks.map((c) => Buffer.from(c)));
+    const checked = validateSkillTextBuffer(buffer, response.headers.get('content-type'));
+    if (!checked.ok) {
+      return { ok: false, statusCode: 400, error: checked.error };
+    }
+
+    return { ok: true, text: checked.text };
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return { ok: false, statusCode: 504, error: 'Permintaan ke GitHub timeout. Coba lagi.' };
+    }
+    return { ok: false, statusCode: 502, error: 'Gagal menghubungi GitHub untuk mengimpor skill.' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+adminRouter.post('/admin/skills/import-github', async (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as Record<string, unknown> | undefined;
+  const parsedUrl = parseAndValidateGitHubSkillUrl(body?.url);
+  if (!parsedUrl.ok) {
+    res.status(400).json({ error: parsedUrl.error });
+    return;
+  }
+
+  const categoryRaw = body?.category ?? 'general';
+  if (!isSkillCategory(categoryRaw)) {
+    res.status(400).json({ error: 'Kategori skill tidak valid.' });
+    return;
+  }
+
+  const customName = cleanInputString(body?.name, 120);
+  const active = body?.active === undefined ? true : Boolean(body.active);
+
+  const fetched = await fetchGitHubSkillContent(parsedUrl.value.rawUrl);
+  if (!fetched.ok) {
+    res.status(fetched.statusCode).json({ error: fetched.error });
+    return;
+  }
+
+  const skill: SkillRecord = {
+    id: `skill-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+    name: customName.length >= 2 ? customName : parsedUrl.value.suggestedName,
+    sourceUrl: parsedUrl.value.sourceUrl,
+    category: categoryRaw,
+    content: fetched.text,
+    active,
+    updatedAt: new Date().toISOString()
+  };
+
+  await saveSkill(skill);
+
+  res.status(201).json({
+    skill,
+    storageMode: getStorageMode()
+  });
+});
+
+adminRouter.patch('/admin/skills/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const id = String(req.params.id ?? '');
+  const skills = await listSkills({ forceRefresh: true });
+  const existing = skills.find((s) => s.id === id);
+  if (!existing) {
+    res.status(404).json({ error: 'Skill tidak ditemukan.' });
+    return;
+  }
+
+  const body = req.body as Record<string, unknown> | undefined;
+  const updated: SkillRecord = { ...existing };
+
+  if (body?.name !== undefined) {
+    const name = cleanInputString(body.name, 120);
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Nama skill minimal 2 karakter.' });
+      return;
+    }
+    updated.name = name;
+  }
+
+  if (body?.category !== undefined) {
+    if (!isSkillCategory(body.category)) {
+      res.status(400).json({ error: 'Kategori skill tidak valid.' });
+      return;
+    }
+    updated.category = body.category;
+  }
+
+  if (body?.content !== undefined) {
+    const rawContent = typeof body.content === 'string' ? body.content : '';
+    const checked = validateSkillTextBuffer(Buffer.from(rawContent, 'utf8'), 'text/markdown');
+    if (!checked.ok) {
+      res.status(400).json({ error: checked.error });
+      return;
+    }
+    updated.content = checked.text;
+  }
+
+  if (body?.active !== undefined) {
+    updated.active = Boolean(body.active);
+  }
+
+  updated.updatedAt = new Date().toISOString();
+  await saveSkill(updated);
+
+  res.json({
+    skill: updated,
+    storageMode: getStorageMode()
+  });
+});
+
+adminRouter.delete('/admin/skills/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const id = String(req.params.id ?? '');
+  const deleted = await deleteSkillById(id);
+  if (!deleted) {
+    res.status(404).json({ error: 'Skill tidak ditemukan.' });
+    return;
+  }
+
+  res.json({
+    deleted: true,
+    id,
+    storageMode: getStorageMode()
+  });
+});
+

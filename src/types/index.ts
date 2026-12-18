@@ -62,12 +62,18 @@ export interface DraftState {
   startedAt: string;
 }
 
+export interface TaskSubtaskItem {
+  id: string;
+  title: string;
+}
+
 export interface TaskPromptItem {
   n: number;
   num: string;
   title: string;
   tag: string;
   text: string;
+  subtasks?: TaskSubtaskItem[];
 }
 
 export interface QuotaStatus {
@@ -119,11 +125,23 @@ export interface ProviderFormInput {
   dailyLimit: number;
 }
 
+export type SkillCategory = 'ui-design' | 'copywriting' | 'architecture' | 'general';
+
+export interface SkillDto {
+  id: string;
+  name: string;
+  sourceUrl?: string;
+  category: SkillCategory;
+  content: string;
+  active: boolean;
+  updatedAt: string;
+}
+
 export interface UsageLogDto {
   id: string;
   providerId: string;
   providerName: string;
-  kind: 'clarify' | 'generate' | 'regenerate' | 'tasks' | 'export' | 'test' | 'chat';
+  kind: 'clarify' | 'generate' | 'regenerate' | 'tasks' | 'export' | 'design' | 'test' | 'chat';
   statusCode: number;
   tokens: number;
   latencyMs: number;
@@ -231,5 +249,39 @@ export interface ChatMessageItem {
   thinkingLevel?: string;
   latencyMs?: number;
   createdAt: string;
+}
+
+export interface ChatSessionRecord {
+  id: string;
+  ownerId?: string;
+  title: string;
+  roleId: ChatRoleId;
+  customInstruction?: string;
+  attachedPrdId: string;
+  messages: ChatMessageItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AiSlotTier = 'free' | 'pro';
+
+export interface PublicAiSlotDto {
+  id: string;
+  label: string;
+  description: string;
+  tier: AiSlotTier;
+  order: number;
+  locked: boolean;
+}
+
+export interface AdminAiSlotRecord {
+  id: string;
+  label: string;
+  description: string;
+  tier: AiSlotTier;
+  providerId: string;
+  modelId: string;
+  enabled: boolean;
+  order: number;
 }
 

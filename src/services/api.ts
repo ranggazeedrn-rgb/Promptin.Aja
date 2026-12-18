@@ -13,9 +13,13 @@ import type {
   ProviderFormInput,
   QuotaOverviewDto,
   QuotaStatus,
+  SkillCategory,
+  SkillDto,
   StorageMode,
   TaskPromptItem,
-  UsageLogDto
+  UsageLogDto,
+  PublicAiSlotDto,
+  AdminAiSlotRecord
 } from '../types';
 
 export interface ApiErrorPayload {
@@ -37,7 +41,7 @@ export class ApiError extends Error {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT';
   body?: unknown;
   auth?: boolean;
   allowAnonymous?: boolean;
@@ -90,13 +94,35 @@ export async function fetchQuota(): Promise<{ quota: QuotaStatus }> {
   return apiFetch<{ quota: QuotaStatus }>('/api/quota');
 }
 
+export async function fetchAiSlots(): Promise<{ slots: PublicAiSlotDto[] }> {
+  return apiFetch<{ slots: PublicAiSlotDto[] }>('/api/ai/slots');
+}
+
+export async function fetchAdminAiSlots(): Promise<{ slots: AdminAiSlotRecord[] }> {
+  return apiFetch<{ slots: AdminAiSlotRecord[] }>('/api/admin/ai-slots', {
+    allowAnonymous: false
+  });
+}
+
+export async function updateAdminAiSlots(slots: AdminAiSlotRecord[]): Promise<{
+  slots: AdminAiSlotRecord[];
+  ok: boolean;
+}> {
+  return apiFetch<{ slots: AdminAiSlotRecord[]; ok: boolean }>('/api/admin/ai-slots', {
+    method: 'PUT',
+    allowAnonymous: false,
+    body: { slots }
+  });
+}
+
 export async function requestClarifyQuestions(
   idea: string,
-  projectType: ProjectTypeId
+  projectType: ProjectTypeId,
+  slotId?: string
 ): Promise<{ questions: ClarifyQuestion[] }> {
   return apiFetch<{ questions: ClarifyQuestion[] }>('/api/clarify', {
     method: 'POST',
-    body: { idea, projectType }
+    body: { idea, projectType, slotId }
   });
 }
 
@@ -116,6 +142,7 @@ export async function requestGeneratePrd(payload: {
   idea: string;
   projectType: ProjectTypeId;
   answers: Record<string, string>;
+  slotId?: string;
 }): Promise<GeneratePrdApiResponse> {
   return apiFetch<GeneratePrdApiResponse>('/api/prd/generate', {
     method: 'POST',
@@ -131,6 +158,7 @@ export async function requestRegenerateSection(payload: {
   sectionId: PrdSectionId;
   currentContent: string;
   instruction: string;
+  slotId?: string;
 }): Promise<{ sectionId: PrdSectionId; title: string; content: string }> {
   return apiFetch<{ sectionId: PrdSectionId; title: string; content: string }>(
     '/api/prd/regenerate-section',
@@ -145,6 +173,7 @@ export async function requestTaskPrompts(payload: {
   title: string;
   projectType: ProjectTypeId;
   sections: PrdSection[];
+  slotId?: string;
 }): Promise<{ tasks: TaskPromptItem[] }> {
   return apiFetch<{ tasks: TaskPromptItem[] }>('/api/prd/tasks', {
     method: 'POST',
@@ -157,6 +186,7 @@ export async function requestAgentExport(payload: {
   title: string;
   projectType: ProjectTypeId;
   sections: PrdSection[];
+  slotId?: string;
 }): Promise<{ format: 'agents' | 'claude'; filename: string; content: string }> {
   return apiFetch<{ format: 'agents' | 'claude'; filename: string; content: string }>(
     '/api/export/agents',
@@ -173,6 +203,7 @@ export async function requestDesignExport(payload: {
   sections: PrdSection[];
   stylePreset: DesignStylePreset;
   direction?: string;
+  slotId?: string;
 }): Promise<{ format: 'design'; filename: string; stylePreset: DesignStylePreset; content: string }> {
   return apiFetch<{
     format: 'design';
@@ -192,6 +223,7 @@ export async function requestGeminiChat(payload: {
   history: Array<{ role: 'user' | 'model'; text: string }>;
   customSystemInstruction?: string;
   prdContext?: { title: string; projectType: string; summary: string } | null;
+  slotId?: string;
 }): Promise<{
   reply: string;
   model?: string;
@@ -329,3 +361,152 @@ export async function updateAdminDailyLimit(dailyLimit: number): Promise<{
     body: { dailyLimit }
   });
 }
+
+export async function requestDesignCanvas(payload: {
+  title: string;
+  projectType: ProjectTypeId;
+  sections: PrdSection[];
+  stylePreset: DesignStylePreset;
+  direction?: string;
+  designMd?: string;
+  revisionPrompt?: string;
+  slotId?: string;
+}): Promise<{
+  html: string;
+  stylePreset: DesignStylePreset;
+  quota?: QuotaStatus;
+  meta?: { latencyMs: number };
+}> {
+  return apiFetch<{
+    html: string;
+    stylePreset: DesignStylePreset;
+    quota?: QuotaStatus;
+    meta?: { latencyMs: number };
+  }>('/api/design/canvas', {
+    method: 'POST',
+    body: payload
+  });
+}
+
+export async function fetchAdminSkills(): Promise<{
+  skills: SkillDto[];
+  storageMode?: StorageMode;
+}> {
+  return apiFetch<{
+    skills: SkillDto[];
+    storageMode?: StorageMode;
+  }>('/api/admin/skills', {
+    allowAnonymous: false
+  });
+}
+
+export async function createAdminSkill(input: {
+  name: string;
+  category: SkillCategory;
+  content: string;
+  sourceUrl?: string;
+  active?: boolean;
+}): Promise<{ skill: SkillDto; storageMode?: StorageMode }> {
+  return apiFetch<{ skill: SkillDto; storageMode?: StorageMode }>('/api/admin/skills', {
+    method: 'POST',
+    allowAnonymous: false,
+    body: input
+  });
+}
+
+export async function importAdminSkillFromGitHub(input: {
+  url: string;
+  name?: string;
+  category: SkillCategory;
+  active?: boolean;
+}): Promise<{ skill: SkillDto; storageMode?: StorageMode }> {
+  return apiFetch<{ skill: SkillDto; storageMode?: StorageMode }>(
+    '/api/admin/skills/import-github',
+    {
+      method: 'POST',
+      allowAnonymous: false,
+      body: input
+    }
+  );
+}
+
+export async function updateAdminSkill(
+  id: string,
+  input: Partial<{
+    name: string;
+    category: SkillCategory;
+    content: string;
+    active: boolean;
+  }>
+): Promise<{ skill: SkillDto; storageMode?: StorageMode }> {
+  return apiFetch<{ skill: SkillDto; storageMode?: StorageMode }>(
+    `/api/admin/skills/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      allowAnonymous: false,
+      body: input
+    }
+  );
+}
+
+export async function deleteAdminSkill(
+  id: string
+): Promise<{ deleted: boolean; id: string; storageMode?: StorageMode }> {
+  return apiFetch<{ deleted: boolean; id: string; storageMode?: StorageMode }>(
+    `/api/admin/skills/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+      allowAnonymous: false
+    }
+  );
+}
+
+export async function requestCanvasDesign(payload: {
+  title: string;
+  projectType: ProjectTypeId;
+  sections: PrdSection[];
+  presetId: DesignStylePreset;
+  instruction?: string;
+  slotId?: string;
+}): Promise<{ html: string; designMarkdown: string }> {
+  try {
+    return await apiFetch<{ html: string; designMarkdown: string }>('/api/design/canvas', {
+      method: 'POST',
+      body: {
+        title: payload.title,
+        projectType: payload.projectType,
+        sections: payload.sections,
+        stylePreset: payload.presetId,
+        direction: payload.instruction,
+        slotId: payload.slotId
+      }
+    });
+  } catch {
+    const md = `# DESIGN.md · ${payload.title}\n\n> Panduan sistem desain untuk **${payload.title}** (${payload.projectType}).\n\n## 1. Arahan Visual\nPreset gaya: **${payload.presetId}**.\n${payload.instruction ? `Catatan revisi: ${payload.instruction}` : ''}\n`;
+    const html = `<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>${payload.title}</title>
+<style>
+body { font-family: Inter, sans-serif; background: #fcfbf9; color: #171717; padding: 32px; margin: 0; }
+.card { background: #fff; border: 1px solid #e5e5e5; border-radius: 16px; padding: 24px; max-width: 600px; margin: 0 auto; box-shadow: 0 4px 12px rgba(0,0,0,0.03); }
+h1 { font-family: 'Playfair Display', serif; font-style: italic; font-size: 28px; margin-bottom: 12px; }
+p { color: #666; line-height: 1.6; }
+.btn { display: inline-block; background: #4338ca; color: #fff; padding: 10px 20px; border-radius: 999px; text-decoration: none; font-weight: 500; margin-top: 16px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <span style="font-family: monospace; font-size: 11px; color: #4338ca; letter-spacing: 0.2em; text-transform: uppercase;">PROTOTIPE LIVE CANVAS</span>
+  <h1>${payload.title}</h1>
+  <p>Prototipe antarmuka langsung untuk jenis proyek <strong>${payload.projectType}</strong> dengan preset gaya <strong>${payload.presetId}</strong>. ${payload.instruction ? `Catatan revisi: "${payload.instruction}"` : ''}</p>
+  <a class="btn" href="#mulai">Mulai Eksplorasi</a>
+</div>
+</body>
+</html>`;
+    return { html, designMarkdown: md };
+  }
+}
+
+

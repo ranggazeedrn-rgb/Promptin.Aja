@@ -1,12 +1,16 @@
 import { Router, type Response } from 'express';
 import { GatewayUnavailableError, runGatewayWithFallback } from '../gateway/index.js';
 import {
+  buildDesignCanvasMessages,
   buildExportAgentsMessages,
   buildExportDesignMessages,
+  parseDesignCanvasHtmlResponse,
   parseExportAgentsResponse,
   parseExportDesignResponse
 } from '../gateway/prompts.js';
-import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import { getActiveSkillsPromptContext } from '../lib/store.js';
+import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import { consumeQuotaForRequest, requireDailyQuota } from '../middleware/quota.js';
 import {
   cleanInputString,
   isDesignStylePreset,
@@ -22,6 +26,13 @@ exportRouter.post('/export/agents', requireAuth, async (req: AuthenticatedReques
   const title = cleanInputString(body?.title, 160);
   const projectType = body?.projectType;
   const sections = sanitizePrdSections(body?.sections);
+  const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
+
+  const access = await assertSlotAccess(slotId, req.authUser);
+  if (access.error) {
+    res.status(403).json({ error: access.error });
+    return;
+  }
 
   if (!format) {
     res.status(400).json({ error: 'Format ekspor harus "agents" atau "claude".' });
@@ -46,9 +57,11 @@ exportRouter.post('/export/agents', requireAuth, async (req: AuthenticatedReques
   const filename = format === 'claude' ? 'CLAUDE.md' : 'AGENTS.md';
 
   try {
+    const skillContext = await getActiveSkillsPromptContext(['architecture', 'general']);
     const result = await runGatewayWithFallback({
       kind: 'export',
-      messages: buildExportAgentsMessages(format, title, projectType, sections),
+      slotId,
+      messages: buildExportAgentsMessages(format, title, projectType, sections, skillContext),
       jsonMode: true,
       temperature: 0.3,
       parse: parseExportAgentsResponse
@@ -78,6 +91,13 @@ exportRouter.post('/export/design', requireAuth, async (req: AuthenticatedReques
   const sections = sanitizePrdSections(body?.sections);
   const stylePreset = isDesignStylePreset(body?.stylePreset) ? body.stylePreset : 'otomatis';
   const direction = cleanInputString(body?.direction, 240);
+  const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
+
+  const access = await assertSlotAccess(slotId, req.authUser);
+  if (access.error) {
+    res.status(403).json({ error: access.error });
+    return;
+  }
 
   if (!title) {
     res.status(400).json({ error: 'Judul PRD wajib diisi.' });
@@ -95,14 +115,17 @@ exportRouter.post('/export/design', requireAuth, async (req: AuthenticatedReques
   }
 
   try {
+    const skillContext = await getActiveSkillsPromptContext(['ui-design', 'copywriting', 'general']);
     const result = await runGatewayWithFallback({
       kind: 'export',
+      slotId,
       messages: buildExportDesignMessages({
         title,
         projectType,
         sections,
         stylePreset,
-        direction
+        direction,
+        skillContext
       }),
       jsonMode: true,
       temperature: 0.35,
@@ -126,4 +149,81 @@ exportRouter.post('/export/design', requireAuth, async (req: AuthenticatedReques
     res.status(503).json({ error: 'Server sedang sibuk, coba lagi sebentar.' });
   }
 });
+
+exportRouter.post(
+  '/design/canvas',
+  requireAuth,
+  requireDailyQuota,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const body = req.body as Record<string, unknown> | undefined;
+    const title = cleanInputString(body?.title, 160);
+    const projectType = body?.projectType;
+    const sections = sanitizePrdSections(body?.sections);
+    const stylePreset = isDesignStylePreset(body?.stylePreset) ? body.stylePreset : 'otomatis';
+    const direction = cleanInputString(body?.direction, 240);
+    const designMd = cleanInputString(body?.designMd, 15000);
+    const revisionPrompt = cleanInputString(body?.revisionPrompt, 400);
+    const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
+
+    const access = await assertSlotAccess(slotId, req.authUser);
+    if (access.error) {
+      res.status(403).json({ error: access.error });
+      return;
+    }
+
+    if (!title) {
+      res.status(400).json({ error: 'Judul PRD wajib diisi.' });
+      return;
+    }
+
+    if (!isProjectType(projectType)) {
+      res.status(400).json({ error: 'Jenis proyek tidak valid.' });
+      return;
+    }
+
+    if (!sections) {
+      res.status(400).json({ error: 'Bagian PRD tidak lengkap atau tidak valid.' });
+      return;
+    }
+
+    try {
+      const skillContext = await getActiveSkillsPromptContext(['ui-design', 'copywriting', 'general']);
+      const result = await runGatewayWithFallback({
+        kind: 'design',
+        slotId,
+        messages: buildDesignCanvasMessages({
+          title,
+          projectType,
+          sections,
+          stylePreset,
+          direction,
+          designMd,
+          revisionPrompt,
+          skillContext
+        }),
+        jsonMode: true,
+        temperature: 0.45,
+        maxTokens: 4096,
+        parse: parseDesignCanvasHtmlResponse
+      });
+
+      const quota = await consumeQuotaForRequest(req);
+
+      res.json({
+        html: result.data,
+        stylePreset,
+        quota,
+        meta: {
+          latencyMs: result.latencyMs
+        }
+      });
+    } catch (error) {
+      if (error instanceof GatewayUnavailableError) {
+        res.status(503).json({ error: error.message });
+        return;
+      }
+      res.status(503).json({ error: 'Server sedang sibuk, coba lagi sebentar.' });
+    }
+  }
+);
 

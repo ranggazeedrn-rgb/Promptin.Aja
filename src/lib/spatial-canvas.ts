@@ -1,0 +1,266 @@
+import type { DesignPresetMeta } from './export-builders';
+import type { PrdDocument, PrdSection } from '../types';
+
+export type ArtboardId = 'tokens' | 'desktop' | 'mobile' | 'flow';
+
+export interface ArtboardPosition {
+  x: number;
+  y: number;
+}
+
+export type ArtboardPositions = Record<ArtboardId, ArtboardPosition>;
+
+export interface ArtboardSpec {
+  id: ArtboardId;
+  code: string;
+  title: string;
+  dimensions: string;
+  width: number;
+  height: number;
+}
+
+export interface CameraState {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface ExtractedDesignTokens {
+  bg: string;
+  surface: string;
+  ink: string;
+  muted: string;
+  border: string;
+  accent: string;
+  accentHover: string;
+  headingFont: string;
+  bodyFont: string;
+  monoFont: string;
+  radius: string;
+  sourceLabel: string;
+}
+
+export interface ExtractedUxSummary {
+  personaTitle: string;
+  personaDetail: string;
+  flowSteps: string[];
+  mustFeatures: string[];
+  uxNotes: string[];
+}
+
+export const MIN_CANVAS_ZOOM = 0.25;
+export const MAX_CANVAS_ZOOM = 2.0;
+
+export const ARTBOARD_SPECS: ReadonlyArray<ArtboardSpec> = [
+  {
+    id: 'tokens',
+    code: 'FRAME 01',
+    title: 'Design Tokens & Komponen',
+    dimensions: '420 × 760',
+    width: 420,
+    height: 760
+  },
+  {
+    id: 'desktop',
+    code: 'FRAME 02',
+    title: 'Layar Utama Desktop',
+    dimensions: '1280 × 800',
+    width: 1280,
+    height: 800
+  },
+  {
+    id: 'mobile',
+    code: 'FRAME 03',
+    title: 'Layar Utama Mobile',
+    dimensions: '390 × 844',
+    width: 390,
+    height: 844
+  },
+  {
+    id: 'flow',
+    code: 'FRAME 04',
+    title: 'Alur & Catatan UX',
+    dimensions: '420 × 760',
+    width: 420,
+    height: 760
+  }
+];
+
+export function getDefaultArtboardPositions(): ArtboardPositions {
+  return {
+    tokens: { x: 0, y: 0 },
+    desktop: { x: 490, y: 0 },
+    mobile: { x: 1840, y: 0 },
+    flow: { x: 2300, y: 0 }
+  };
+}
+
+export function clampCanvasZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  return Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, Math.round(zoom * 1000) / 1000));
+}
+
+export function computeFitCamera(
+  positions: ArtboardPositions,
+  viewportWidth: number,
+  viewportHeight: number
+): CameraState {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const spec of ARTBOARD_SPECS) {
+    const pos = positions[spec.id];
+    minX = Math.min(minX, pos.x);
+    minY = Math.min(minY, pos.y - 34); // include Figma label height above frame
+    maxX = Math.max(maxX, pos.x + spec.width);
+    maxY = Math.max(maxY, pos.y + spec.height);
+  }
+
+  const worldW = Math.max(1, maxX - minX);
+  const worldH = Math.max(1, maxY - minY);
+
+  const padX = viewportWidth < 640 ? 24 : 56;
+  const padTop = viewportWidth < 640 ? 78 : 88;
+  const padBottom = viewportWidth < 640 ? 128 : 104;
+
+  const availW = Math.max(180, viewportWidth - padX * 2);
+  const availH = Math.max(180, viewportHeight - padTop - padBottom);
+
+  const fitZoom = clampCanvasZoom(Math.min(availW / worldW, availH / worldH, 1));
+  const x = Math.round((viewportWidth - worldW * fitZoom) / 2 - minX * fitZoom);
+  const y = Math.round(padTop + (availH - worldH * fitZoom) / 2 - minY * fitZoom);
+
+  return { x, y, zoom: fitZoom };
+}
+
+function matchCssVar(cssText: string, names: string[]): string | null {
+  for (const name of names) {
+    const re = new RegExp(`--${name}\\s*:\\s*([^;\\n}]+)`, 'i');
+    const match = cssText.match(re);
+    if (match && match[1]) {
+      const val = match[1].trim();
+      if (/^#[0-9a-f]{3,8}$/i.test(val) || /^(rgb|hsl)a?\(/i.test(val)) {
+        return val;
+      }
+    }
+  }
+  return null;
+}
+
+export function extractTokensFromCanvas(
+  html: string,
+  presetMeta: DesignPresetMeta,
+  designMd = ''
+): ExtractedDesignTokens {
+  const fromAi = Boolean(html.trim());
+  const styleBlock = html.match(/<style[^>]*>([\s\S]*?)<\/style>/i)?.[1] || '';
+
+  const hexMatchesFromDesign = designMd.match(/#[0-9a-fA-F]{6}\b/g) || [];
+  const bg =
+    matchCssVar(styleBlock, ['bg', 'background', 'cream', 'canvas']) ||
+    presetMeta.palette.bg;
+  const surface =
+    matchCssVar(styleBlock, ['surface', 'card', 'paper', 'panel']) ||
+    presetMeta.palette.surface;
+  const ink =
+    matchCssVar(styleBlock, ['ink', 'text', 'fg', 'foreground', 'charcoal']) ||
+    presetMeta.palette.ink;
+  const muted =
+    matchCssVar(styleBlock, ['muted', 'text-muted', 'secondary']) ||
+    presetMeta.palette.muted;
+  const border =
+    matchCssVar(styleBlock, ['line', 'border', 'stroke', 'divider']) ||
+    presetMeta.palette.border;
+  const accent =
+    matchCssVar(styleBlock, ['accent', 'primary', 'brand', 'indigo']) ||
+    hexMatchesFromDesign.find(
+      (hex) =>
+        hex.toUpperCase() !== bg.toUpperCase() &&
+        hex.toUpperCase() !== ink.toUpperCase() &&
+        hex.toUpperCase() !== surface.toUpperCase()
+    ) ||
+    presetMeta.palette.accent;
+  const accentHover =
+    matchCssVar(styleBlock, ['accent-hover', 'primary-hover', 'accent-dark']) ||
+    presetMeta.palette.accentHover;
+
+  return {
+    bg,
+    surface,
+    ink,
+    muted,
+    border,
+    accent,
+    accentHover,
+    headingFont: presetMeta.typography.heading,
+    bodyFont: presetMeta.typography.body,
+    monoFont: presetMeta.typography.mono,
+    radius: presetMeta.radius,
+    sourceLabel: fromAi ? 'TOKEN DESAIN AI + DESIGN.MD' : `PRESET · ${presetMeta.label.toUpperCase()}`
+  };
+}
+
+function cleanBulletLines(content: string, limit: number): string[] {
+  return content
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/^[-*•]\s+/, '')
+        .replace(/^\d+[.)]\s+/, '')
+        .replace(/^#+\s+/, '')
+        .replace(/\*\*/g, '')
+        .trim()
+    )
+    .filter((line) => line.length >= 6)
+    .slice(0, limit);
+}
+
+export function extractUxSummaryFromPrd(
+  prd: PrdDocument,
+  sections: PrdSection[],
+  revisionPrompt = ''
+): ExtractedUxSummary {
+  const byId = new Map(sections.map((s) => [s.id, s]));
+
+  const alurContent = byId.get('alur')?.content || '';
+  const fiturContent = byId.get('fitur')?.content || '';
+  const personaContent = byId.get('persona')?.content || '';
+  const nonFungsionalContent = byId.get('nonfungsional')?.content || '';
+
+  const flowSteps = cleanBulletLines(alurContent, 5);
+  const mustFeatures = cleanBulletLines(fiturContent, 4);
+  const personaLines = cleanBulletLines(personaContent, 2);
+  const nfrLines = cleanBulletLines(nonFungsionalContent, 2);
+
+  const uxNotes: string[] = [];
+  if (revisionPrompt.trim()) {
+    uxNotes.push(`Revisi aktif: ${revisionPrompt.trim()}`);
+  }
+  for (const note of nfrLines) {
+    uxNotes.push(note);
+  }
+  if (uxNotes.length < 3) {
+    uxNotes.push('Sediakan state loading, kosong, dan error yang jelas tanpa teks mentah.');
+    uxNotes.push('Pastikan target sentuh mobile >= 44px dan bebas overflow horizontal.');
+  }
+
+  return {
+    personaTitle: personaLines[0] || `Pengguna utama ${prd.title}`,
+    personaDetail: personaLines[1] || prd.idea.slice(0, 140),
+    flowSteps:
+      flowSteps.length > 0
+        ? flowSteps
+        : [
+            `Buka layar utama ${prd.title} dan pahami aksi inti.`,
+            'Isi atau pilih data utama dalam satu alur ringkas.',
+            'Tinjau hasil seketika lalu simpan atau ekspor.'
+          ],
+    mustFeatures:
+      mustFeatures.length > 0
+        ? mustFeatures
+        : ['Alur inti produk MVP', 'Validasi input yang ramah pengguna', 'Ringkasan status real-time'],
+    uxNotes: uxNotes.slice(0, 4)
+  };
+}

@@ -14,6 +14,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { AdminAnalytics, type AdminTrendMode } from '../components/AdminAnalytics';
+import { AdminSkillsPanel } from '../components/AdminSkillsPanel';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
 import { ProcessingCard } from '../components/ProcessingCard';
@@ -27,22 +28,27 @@ import {
   ApiError,
   createAdminProvider,
   deleteAdminProvider,
+  fetchAdminAiSlots,
   fetchAdminLogs,
   fetchAdminProviders,
+  fetchAdminSkills,
   reorderAdminProviders,
   testAdminProvider,
+  updateAdminAiSlots,
   updateAdminDailyLimit,
   updateAdminProvider
 } from '../services/api';
 import type {
+  AdminAiSlotRecord,
   ProviderDto,
   ProviderFormInput,
   QuotaOverviewDto,
+  SkillDto,
   StorageMode,
   UsageLogDto
 } from '../types';
 
-type AdminTab = 'providers' | 'logs' | 'quota';
+type AdminTab = 'providers' | 'slots' | 'skills' | 'logs' | 'quota';
 type LogStatusFilter = 'all' | 'ok' | 'err';
 
 interface ProviderStatusBadge {
@@ -128,6 +134,7 @@ const LOG_KIND_MAP: Record<UsageLogDto['kind'], string> = {
   regenerate: 'Regenerate',
   tasks: 'Task Prompt',
   export: 'Ekspor',
+  design: 'Live Canvas',
   chat: 'Chatbot'
 };
 
@@ -140,6 +147,9 @@ export function Admin() {
 
   const [activeTab, setActiveTab] = useState<AdminTab>('providers');
   const [providers, setProviders] = useState<ProviderDto[]>([]);
+  const [skills, setSkills] = useState<SkillDto[]>([]);
+  const [aiSlots, setAiSlots] = useState<AdminAiSlotRecord[]>([]);
+  const [savingSlots, setSavingSlots] = useState(false);
   const [logs, setLogs] = useState<UsageLogDto[]>([]);
   const [quotaOverview, setQuotaOverview] = useState<QuotaOverviewDto | null>(null);
   const [storageMode, setStorageMode] = useState<StorageMode>('local');
@@ -231,18 +241,24 @@ export function Admin() {
       window.removeEventListener('resize', measure);
       observer?.disconnect();
     };
-  }, [activeTab, providers.length, logs.length]);
+  }, [activeTab, providers.length, skills.length, logs.length]);
 
   const loadAdminData = useCallback(async () => {
     setLoading(true);
     setForbidden(false);
     setLoadError(null);
     try {
-      const [provRes, logsRes] = await Promise.all([
+      const [provRes, logsRes, skillsRes, slotsRes] = await Promise.all([
         fetchAdminProviders(),
-        fetchAdminLogs()
+        fetchAdminLogs(),
+        fetchAdminSkills(),
+        fetchAdminAiSlots().catch(() => ({ slots: [] as AdminAiSlotRecord[] }))
       ]);
       setProviders(Array.isArray(provRes.providers) ? provRes.providers : []);
+      setSkills(Array.isArray(skillsRes.skills) ? skillsRes.skills : []);
+      if (slotsRes?.slots && Array.isArray(slotsRes.slots)) {
+        setAiSlots(slotsRes.slots);
+      }
       if (typeof provRes.dailyLimit === 'number') {
         setDailyLimitInput(String(provRes.dailyLimit));
         setSavedDailyLimit(provRes.dailyLimit);
@@ -273,6 +289,8 @@ export function Admin() {
       setForbidden(false);
       setLoadError(null);
       setProviders([]);
+      setSkills([]);
+      setAiSlots([]);
       setLogs([]);
       return;
     }
@@ -296,6 +314,7 @@ export function Admin() {
     setLoaded(false);
     setForbidden(false);
     setProviders([]);
+    setSkills([]);
     setLogs([]);
   };
 
@@ -622,6 +641,32 @@ export function Admin() {
     void syncHealth();
   };
 
+  const handleSlotFieldChange = (
+    slotId: string,
+    field: keyof AdminAiSlotRecord,
+    value: string | boolean | number
+  ) => {
+    setAiSlots((prev) =>
+      prev.map((slot) => (slot.id === slotId ? { ...slot, [field]: value } : slot))
+    );
+  };
+
+  const handleSaveAiSlots = async () => {
+    if (savingSlots) return;
+    setSavingSlots(true);
+    try {
+      const res = await updateAdminAiSlots(aiSlots);
+      if (res?.slots && Array.isArray(res.slots)) {
+        setAiSlots(res.slots);
+      }
+      showToast('Konfigurasi 5 slot model AI berhasil disimpan.');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Gagal menyimpan konfigurasi slot.');
+    } finally {
+      setSavingSlots(false);
+    }
+  };
+
   const handleQuotaSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (savingQuota) return;
@@ -829,6 +874,32 @@ export function Admin() {
           >
             <span>Provider AI</span>
             <span className="mono admin-tab__count tabular-nums">{providers.length}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            id="tab-btn-slots"
+            aria-selected={activeTab === 'slots'}
+            aria-controls="tab-panel-slots"
+            className={`admin-tab${activeTab === 'slots' ? ' is-active' : ''}`}
+            onClick={() => setActiveTab('slots')}
+          >
+            <span>Slot Model</span>
+            <span className="mono admin-tab__count tabular-nums">{aiSlots.length || 5}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            id="tab-btn-skills"
+            aria-selected={activeTab === 'skills'}
+            aria-controls="tab-panel-skills"
+            className={`admin-tab${activeTab === 'skills' ? ' is-active' : ''}`}
+            onClick={() => setActiveTab('skills')}
+          >
+            <span>Skill AI</span>
+            <span className="mono admin-tab__count tabular-nums">{skills.length}</span>
           </button>
 
           <button
@@ -1143,6 +1214,169 @@ export function Admin() {
               {getFallbackText(providers)}
             </p>
           </section>
+        ) : null}
+
+        {/* TAB: SLOT MODEL */}
+        {activeTab === 'slots' ? (
+          <section
+            key="tab-slots"
+            id="tab-panel-slots"
+            role="tabpanel"
+            aria-labelledby="tab-btn-slots"
+            className="admin-tab-panel tab-panel-enter"
+          >
+            <div className="admin-panel-head">
+              <div>
+                <h2 className="admin-h2">
+                  Pemetaan 5 Slot <em>Model AI.</em>
+                </h2>
+                <p className="admin-lede">
+                  Hubungkan slot publik pengguna (Gratis vs. Pro) ke provider tersimpan dan tentukan model backend. Nama mentah model (seperti gpt-4o atau gemini-2.5-pro) dirahasiakan dan tidak pernah dibocorkan ke frontend publik.
+                </p>
+              </div>
+              <div className="admin-actions">
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={savingSlots}
+                  onClick={() => {
+                    void handleSaveAiSlots();
+                  }}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={savingSlots ? 'animate-spin' : ''}
+                    aria-hidden="true"
+                  />
+                  <span>{savingSlots ? 'Menyimpan...' : 'Simpan Konfigurasi Slot'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {aiSlots
+                .slice()
+                .sort((a, b) => a.order - b.order)
+                .map((slot) => {
+                  const isPro = slot.tier === 'pro';
+                  return (
+                    <div
+                      key={slot.id}
+                      className="rounded-xl border border-[#e5e5e5] bg-white p-4 sm:p-5 shadow-xs transition hover:border-[#d4d4d4]"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#f0f0f0] pb-3 mb-4">
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-mono text-xs font-semibold text-[#888888]">
+                            0{slot.order}
+                          </span>
+                          <h3 className="text-base font-bold text-[#171717]">{slot.label}</h3>
+                          <span
+                            className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider ${
+                              isPro
+                                ? 'bg-[#eef2ff] text-[#4338ca] border border-[#c7d2fe]'
+                                : 'bg-[#f0fdf4] text-[#166534] border border-[#bbf7d0]'
+                            }`}
+                          >
+                            {isPro ? 'PRO / UPGRADE' : 'GRATIS'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#666666] italic">{slot.description}</p>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        {/* Provider Gateway Selection */}
+                        <div>
+                          <label
+                            htmlFor={`slot-provider-${slot.id}`}
+                            className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#666666] mb-1"
+                          >
+                            Provider Gateway
+                          </label>
+                          <select
+                            id={`slot-provider-${slot.id}`}
+                            value={slot.providerId || ''}
+                            onChange={(e) =>
+                              handleSlotFieldChange(slot.id, 'providerId', e.target.value)
+                            }
+                            className="w-full rounded-lg border border-[#e5e5e5] bg-white px-3 py-2 text-xs text-[#171717] focus:border-[#4338ca] focus:outline-none focus:ring-1 focus:ring-[#4338ca]"
+                          >
+                            <option value="">Default Gateway (Otomatis)</option>
+                            {providers.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} ({p.model}) {!p.isActive ? '· [Nonaktif]' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="block mt-1 text-[11px] text-[#888888]">
+                            Provider yang diprioritaskan saat slot ini dipanggil.
+                          </span>
+                        </div>
+
+                        {/* Model ID Override */}
+                        <div>
+                          <label
+                            htmlFor={`slot-model-${slot.id}`}
+                            className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#666666] mb-1"
+                          >
+                            Model Server ID (Khusus Backend)
+                          </label>
+                          <input
+                            type="text"
+                            id={`slot-model-${slot.id}`}
+                            value={slot.modelId || ''}
+                            placeholder="e.g. gpt-4o, gemini-2.5-flash"
+                            onChange={(e) =>
+                              handleSlotFieldChange(slot.id, 'modelId', e.target.value)
+                            }
+                            className="w-full rounded-lg border border-[#e5e5e5] bg-white px-3 py-2 text-xs text-[#171717] focus:border-[#4338ca] focus:outline-none focus:ring-1 focus:ring-[#4338ca]"
+                          />
+                          <span className="block mt-1 text-[11px] text-[#888888]">
+                            Kosongkan untuk memakai model bawaan provider.
+                          </span>
+                        </div>
+
+                        {/* Status Toggle */}
+                        <div className="flex flex-col justify-start">
+                          <span className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#666666] mb-1">
+                            Status Slot
+                          </span>
+                          <label className="inline-flex items-center gap-2 cursor-pointer pt-2">
+                            <input
+                              type="checkbox"
+                              checked={slot.enabled}
+                              onChange={(e) =>
+                                handleSlotFieldChange(slot.id, 'enabled', e.target.checked)
+                              }
+                              className="h-4 w-4 rounded border-[#cccccc] text-[#4338ca] focus:ring-[#4338ca]"
+                            />
+                            <span className="text-xs font-medium text-[#171717]">
+                              {slot.enabled ? 'Aktif (Tersedia untuk pengguna)' : 'Nonaktif'}
+                            </span>
+                          </label>
+                          <span className="block mt-1 text-[11px] text-[#888888]">
+                            Slot nonaktif akan disembunyikan dari pemilih model publik.
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+
+            <p className="admin-hint mt-6">
+              Rantai isolasi tier: jika provider utama slot mengalami kegagalan atau cooldown, gateway secara otomatis beralih ke kandidat aktif lain yang setara dengan tier slot (pengguna slot Gratis tidak akan pernah diarahkan ke provider model Pro).
+            </p>
+          </section>
+        ) : null}
+
+        {/* TAB: SKILL AI */}
+        {activeTab === 'skills' ? (
+          <AdminSkillsPanel
+            skills={skills}
+            onSkillsChange={setSkills}
+            onStorageMode={setStorageMode}
+            onToast={showToast}
+          />
         ) : null}
 
         {/* TAB 2: LOG PEMAKAIAN */}

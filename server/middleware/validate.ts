@@ -1,6 +1,21 @@
 import net from 'node:net';
 import { config } from '../config.js';
-import type { DesignStylePreset, PrdSection, PrdSectionId, ProjectTypeId } from '../types.js';
+import type {
+  DesignStylePreset,
+  PrdSection,
+  PrdSectionId,
+  ProjectTypeId,
+  SkillCategory
+} from '../types.js';
+
+export const MAX_SKILL_BYTES = 20 * 1024;
+
+export const SKILL_CATEGORIES: readonly SkillCategory[] = [
+  'ui-design',
+  'copywriting',
+  'architecture',
+  'general'
+] as const;
 
 export const PROJECT_TYPES: readonly ProjectTypeId[] = [
   'web-crud',
@@ -36,6 +51,10 @@ export function isProjectType(value: unknown): value is ProjectTypeId {
 
 export function isDesignStylePreset(value: unknown): value is DesignStylePreset {
   return typeof value === 'string' && (DESIGN_STYLE_PRESETS as readonly string[]).includes(value);
+}
+
+export function isSkillCategory(value: unknown): value is SkillCategory {
+  return typeof value === 'string' && (SKILL_CATEGORIES as readonly string[]).includes(value);
 }
 
 export function isSectionId(value: unknown): value is PrdSectionId {
@@ -145,3 +164,173 @@ export function validateModelName(rawModel: unknown): string | null {
   if (!/^[a-zA-Z0-9._:/-]+$/.test(trimmed)) return null;
   return trimmed;
 }
+
+export interface ParsedGitHubSkillUrl {
+  rawUrl: string;
+  sourceUrl: string;
+  suggestedName: string;
+}
+
+export function isAllowedGitHubSkillHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === 'github.com' || lower === 'raw.githubusercontent.com';
+}
+
+export function parseAndValidateGitHubSkillUrl(
+  rawInput: unknown
+): { ok: true; value: ParsedGitHubSkillUrl } | { ok: false; error: string } {
+  if (typeof rawInput !== 'string') {
+    return { ok: false, error: 'URL GitHub wajib diisi.' };
+  }
+  const trimmed = rawInput.trim();
+  if (!trimmed || trimmed.length > 500) {
+    return { ok: false, error: 'URL GitHub tidak valid atau terlalu panjang.' };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Format URL tidak valid.' };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, error: 'URL GitHub wajib menggunakan protokol https://.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'URL tidak boleh menyertakan kredensial.' };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!isAllowedGitHubSkillHost(host)) {
+    return {
+      ok: false,
+      error: 'Hanya URL dari github.com atau raw.githubusercontent.com yang diizinkan.'
+    };
+  }
+
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  if (segments.some((seg) => seg === '.' || seg === '..' || seg.includes('\0'))) {
+    return { ok: false, error: 'Path URL mengandung segmen yang tidak diizinkan.' };
+  }
+
+  const ownerRe = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/;
+  const repoRe = /^[a-zA-Z0-9._-]{1,100}$/;
+
+  let rawUrl = '';
+  let fileName = '';
+
+  if (host === 'github.com') {
+    // Expected: /<owner>/<repo>/blob/<branch>/<path...>
+    if (segments.length < 5 || segments[2] !== 'blob') {
+      return {
+        ok: false,
+        error:
+          'Gunakan URL file GitHub dengan format github.com/<owner>/<repo>/blob/<branch>/<path>.'
+      };
+    }
+    const [owner, repo, , branch, ...fileParts] = segments;
+    if (!ownerRe.test(owner) || !repoRe.test(repo) || !branch || fileParts.length === 0) {
+      return { ok: false, error: 'Struktur URL file GitHub tidak valid.' };
+    }
+    rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${fileParts.join('/')}`;
+    fileName = fileParts[fileParts.length - 1] || 'skill';
+  } else {
+    // raw.githubusercontent.com/<owner>/<repo>/<branch-or-refs>/<path...>
+    if (segments.length < 4) {
+      return {
+        ok: false,
+        error: 'Format URL raw.githubusercontent.com tidak lengkap.'
+      };
+    }
+    const [owner, repo, branch, ...fileParts] = segments;
+    if (!ownerRe.test(owner) || !repoRe.test(repo) || !branch || fileParts.length === 0) {
+      return { ok: false, error: 'Struktur URL raw.githubusercontent.com tidak valid.' };
+    }
+    rawUrl = `https://raw.githubusercontent.com/${segments.join('/')}`;
+    fileName = fileParts[fileParts.length - 1] || 'skill';
+  }
+
+  let decodedName = fileName;
+  try {
+    decodedName = decodeURIComponent(fileName);
+  } catch {
+    decodedName = fileName;
+  }
+
+  const baseName = decodedName
+    .replace(/\.(md|markdown|txt)$/i, '')
+    .replace(/[-_]+/g, ' ')
+    .trim()
+    .slice(0, 80);
+
+  return {
+    ok: true,
+    value: {
+      rawUrl,
+      sourceUrl: parsed.origin + parsed.pathname,
+      suggestedName: baseName || 'Skill GitHub'
+    }
+  };
+}
+
+export function validateSkillTextBuffer(
+  buffer: Buffer,
+  contentTypeHeader: string | null
+): { ok: true; text: string } | { ok: false; error: string } {
+  if (buffer.byteLength === 0) {
+    return { ok: false, error: 'File skill kosong.' };
+  }
+  if (buffer.byteLength > MAX_SKILL_BYTES) {
+    return {
+      ok: false,
+      error: `Ukuran file melebihi batas maksimal ${Math.round(MAX_SKILL_BYTES / 1024)} KB.`
+    };
+  }
+
+  const ct = (contentTypeHeader || '').toLowerCase();
+  if (
+    ct &&
+    (/^(image|audio|video|font)\//.test(ct) ||
+      ct.includes('application/octet-stream') ||
+      ct.includes('application/pdf') ||
+      ct.includes('application/zip') ||
+      ct.includes('application/gzip') ||
+      ct.includes('text/html'))
+  ) {
+    return { ok: false, error: 'File non-teks, biner, atau HTML ditolak.' };
+  }
+
+  for (let i = 0; i < buffer.length; i++) {
+    const byte = buffer[i];
+    if (byte === 0) {
+      return { ok: false, error: 'File terdeteksi sebagai biner dan ditolak.' };
+    }
+  }
+
+  let decoded: string;
+  try {
+    decoded = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+  } catch {
+    return { ok: false, error: 'File bukan teks UTF-8 yang valid.' };
+  }
+
+  // Reject excessive control characters (allow \t=9, \n=10, \r=13)
+  for (let i = 0; i < decoded.length; i++) {
+    const code = decoded.charCodeAt(i);
+    if (code < 32 && code !== 9 && code !== 10 && code !== 13) {
+      return { ok: false, error: 'File mengandung karakter kontrol biner yang tidak valid.' };
+    }
+  }
+
+  const trimmed = decoded.replace(/\r\n/g, '\n').trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Isi file Markdown kosong.' };
+  }
+  if (/^(?:<!doctype\s+html|<html[\s>])/i.test(trimmed)) {
+    return { ok: false, error: 'File terdeteksi sebagai dokumen HTML, bukan Markdown.' };
+  }
+
+  return { ok: true, text: trimmed };
+}
+

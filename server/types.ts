@@ -36,12 +36,30 @@ export interface ClarifyQuestion {
   quickPicks: string[];
 }
 
+export interface TaskSubtaskItem {
+  id: string;
+  title: string;
+}
+
 export interface TaskPromptItem {
   n: number;
   num: string;
   title: string;
   tag: string;
   text: string;
+  subtasks?: TaskSubtaskItem[];
+}
+
+export type SkillCategory = 'ui-design' | 'copywriting' | 'architecture' | 'general';
+
+export interface SkillRecord {
+  id: string;
+  name: string;
+  sourceUrl?: string;
+  category: SkillCategory;
+  content: string;
+  active: boolean;
+  updatedAt: string;
 }
 
 export interface ProviderRecord {
@@ -80,7 +98,7 @@ export interface UsageLogRecord {
   id: string;
   providerId: string;
   providerName: string;
-  kind: 'clarify' | 'generate' | 'regenerate' | 'tasks' | 'export' | 'test' | 'chat';
+  kind: 'clarify' | 'generate' | 'regenerate' | 'tasks' | 'export' | 'design' | 'test' | 'chat';
   statusCode: number;
   tokens: number;
   latencyMs: number;
@@ -107,6 +125,7 @@ export interface QuotaStatus {
 export interface ServerStoreData {
   dailyLimit: number;
   providers: ProviderRecord[];
+  skills: SkillRecord[];
   usageLogs: UsageLogRecord[];
   quotasByUid: Record<string, QuotaEntry>;
   quotasByIp: Record<string, QuotaEntry>;

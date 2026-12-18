@@ -8,7 +8,8 @@ import {
   parseRegenerateResponse,
   parseTasksResponse
 } from '../gateway/prompts.js';
-import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import { getActiveSkillsPromptContext } from '../lib/store.js';
+import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import {
   consumeQuotaForRequest,
   getQuotaStatusForRequest,
@@ -39,6 +40,13 @@ prdRouter.post(
     const idea = cleanInputString(body?.idea, 1200);
     const projectType = body?.projectType;
     const answers = sanitizeAnswers(body?.answers);
+    const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
+
+    const access = await assertSlotAccess(slotId, req.authUser);
+    if (access.error) {
+      res.status(403).json({ error: access.error });
+      return;
+    }
 
     if (idea.length < 20) {
       res.status(400).json({
@@ -55,9 +63,11 @@ prdRouter.post(
     }
 
     try {
+      const skillContext = await getActiveSkillsPromptContext(['architecture', 'copywriting', 'general']);
       const result = await runGatewayWithFallback({
         kind: 'generate',
-        messages: buildGeneratePrdMessages(idea, projectType, answers),
+        slotId,
+        messages: buildGeneratePrdMessages(idea, projectType, answers, skillContext),
         jsonMode: true,
         temperature: 0.35,
         parse: parseGeneratePrdResponse
@@ -102,6 +112,13 @@ prdRouter.post(
     const sectionId = body?.sectionId;
     const currentContent = cleanInputString(body?.currentContent, 12000);
     const instruction = cleanInputString(body?.instruction, 300);
+    const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
+
+    const access = await assertSlotAccess(slotId, req.authUser);
+    if (access.error) {
+      res.status(403).json({ error: access.error });
+      return;
+    }
 
     if (!title) {
       res.status(400).json({ error: 'Judul PRD wajib diisi.' });
@@ -127,6 +144,7 @@ prdRouter.post(
     try {
       const result = await runGatewayWithFallback({
         kind: 'regenerate',
+        slotId,
         messages: buildRegenerateSectionMessages({
           title,
           projectType,
@@ -167,6 +185,13 @@ prdRouter.post(
     const title = cleanInputString(body?.title, 160);
     const projectType = body?.projectType;
     const sections = sanitizePrdSections(body?.sections);
+    const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
+
+    const access = await assertSlotAccess(slotId, req.authUser);
+    if (access.error) {
+      res.status(403).json({ error: access.error });
+      return;
+    }
 
     if (!title) {
       res.status(400).json({ error: 'Judul PRD wajib diisi.' });
@@ -186,6 +211,7 @@ prdRouter.post(
     try {
       const result = await runGatewayWithFallback({
         kind: 'tasks',
+        slotId,
         messages: buildTasksMessages(title, projectType, sections),
         jsonMode: true,
         temperature: 0.35,

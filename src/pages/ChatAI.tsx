@@ -1,142 +1,145 @@
-import { ArrowRight, Check, Copy, RotateCcw, Send } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  ArrowRight,
+  Check,
+  Cloud,
+  Copy,
+  FileText,
+  LogIn,
+  LogOut,
+  Menu,
+  MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Send,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  X
+} from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent
+} from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { AuthDialog } from '../components/AuthDialog';
 import { Dialog } from '../components/Dialog';
 import { MarkdownView } from '../components/MarkdownView';
+import { ModelSelector } from '../components/ModelSelector';
+import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
+import {
+  deriveChatTitle,
+  loadActiveChatIdFromStorage,
+  loadChatSessionsFromStorage,
+  makeChatSessionId,
+  mergeChatSessions,
+  saveActiveChatIdToStorage,
+  saveChatSessionsToStorage,
+  sortChatSessions
+} from '../lib/chat-storage';
 import { copyText } from '../lib/clipboard';
 import { getSamplePrd } from '../lib/export-builders';
 import { formatRelative, truncate } from '../lib/formatters';
-import { getChatModeLabel } from '../lib/chat-modes';
 import { requestGeminiChat } from '../services/api';
-import type { ChatMessageItem, ChatRoleId, PrdDocument } from '../types';
+import {
+  deleteChatSessionFromFirestore,
+  loadChatSessionsFromFirestore,
+  saveChatSessionToFirestore
+} from '../services/firestore';
+import type { ChatMessageItem, ChatRoleId, ChatSessionRecord, PrdDocument } from '../types';
 
 interface RoleOption {
   id: ChatRoleId;
   label: string;
-  modeLabel: string;
   tag: string;
   description: string;
   defaultInstruction: string;
-  starters: string[];
 }
 
 const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
   {
     id: 'general',
     label: 'Konsultan PRD & Produk',
-    modeLabel: 'Mode Standar',
     tag: 'UMUM',
     description: 'Membantu konsep produk, prioritas MVP (MoSCoW), dan ruang lingkup.',
     defaultInstruction:
-      'Konsultan Produk & PRD senior Promptin.Aja: memberi masukan terstruktur untuk mematangkan ide, persona, dan batas MVP.',
-    starters: [
-      'Bantu pecah ide aplikasi kasir warung kopi jadi fitur Must dan Out of scope.',
-      'Bagaimana cara menguji apakah ide MVP saya sudah cukup sempit untuk versi pertama?'
-    ]
+      'Konsultan Produk & PRD senior Promptin.Aja: memberi masukan terstruktur untuk mematangkan ide, persona, dan batas MVP.'
   },
   {
     id: 'fast',
     label: 'Asisten Kilat',
-    modeLabel: 'Mode Ringkas',
     tag: 'CEPAT',
     description: 'Jawaban ringkas langsung ke inti untuk tanya istilah atau cek daftar.',
     defaultInstruction:
-      'Asisten Kilat Promptin.Aja: menjawab sangat singkat, padat, dan praktis tanpa basa-basi panjang.',
-    starters: [
-      'Sebutkan 5 contoh pertanyaan klarifikasi paling penting sebelum membuat aplikasi CRUD.',
-      'Apa bedanya AGENTS.md dan CLAUDE.md secara singkat?'
-    ]
+      'Asisten Kilat Promptin.Aja: menjawab sangat singkat, padat, dan praktis tanpa basa-basi panjang.'
   },
   {
     id: 'reasoning',
     label: 'Arsitek Sistem & Penalaran',
-    modeLabel: 'Mode Mendalam',
     tag: 'MENDALAM',
     description: 'Analisis arsitektur, struktur data, keamanan, dan kasus tepi.',
     defaultInstruction:
-      'Arsitek Sistem & Penalaran Mendalam: membedah skema data, aturan akses server, risiko teknis, dan kasus tepi secara sistematis.',
-    starters: [
-      'Review risiko keamanan dan pembatasan akses untuk aplikasi multi-pengguna berbasis Firestore.',
-      'Rancang struktur koleksi database dan aturan validasi untuk sistem booking klinik kecil.'
-    ]
+      'Arsitek Sistem & Penalaran Mendalam: membedah skema data, aturan akses server, risiko teknis, dan kasus tepi secara sistematis.'
   },
   {
     id: 'interactive',
     label: 'Desainer Alur Interaktif',
-    modeLabel: 'Mode Seimbang',
     tag: 'INTERAKTIF',
     description: 'Merancang user flow, state antarmuka, dan microcopy ramah pengguna.',
     defaultInstruction:
-      'Desainer Alur Interaktif & UX: menyusun alur layar langkah demi langkah, state UI, aksesibilitas, dan microcopy bahasa Indonesia.',
-    starters: [
-      'Susun alur layar dan state kosong/error untuk form pemesanan satu halaman di ponsel.',
-      'Bagaimana desain dialog ekspor agar nyaman dipakai di layar 360px?'
-    ]
+      'Desainer Alur Interaktif & UX: menyusun alur layar langkah demi langkah, state UI, aksesibilitas, dan microcopy bahasa Indonesia.'
   },
   {
     id: 'custom',
     label: 'Peran Kustom',
-    modeLabel: 'Mode Standar',
     tag: 'KUSTOM',
     description: 'Tulis sendiri instruksi peran sesuai kebutuhan spesifikmu.',
     defaultInstruction:
-      'Kamu adalah reviewer kode dan spesifikasi teknis yang teliti, kritis, dan selalu memberi langkah uji yang konkret.',
-    starters: [
-      'Periksa ide saya dari sudut pandang pengguna awam yang baru pertama kali memakai aplikasi.',
-      'Bantu buat daftar kriteria selesai untuk task prompt pertama.'
-    ]
+      'Kamu adalah reviewer kode dan spesifikasi teknis yang teliti, kritis, dan selalu memberi langkah uji yang konkret.'
   }
 ] as const;
 
-const STORAGE_KEY = 'promptin-gemini-chat-v2';
-
-interface StoredChatState {
-  sessionId: string;
-  roleId: ChatRoleId;
-  customInstruction: string;
-  selectedPrdId: string;
-  messages: ChatMessageItem[];
+interface SuggestionChip {
+  id: string;
+  label: string;
+  prompt: string;
+  useLatestPrd?: boolean;
 }
 
-function makeSessionId(): string {
-  return `chat_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function loadStoredChat(): StoredChatState {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StoredChatState>;
-      const validRole = ROLE_OPTIONS.some((r) => r.id === parsed.roleId)
-        ? (parsed.roleId as ChatRoleId)
-        : 'general';
-      return {
-        sessionId:
-          typeof parsed.sessionId === 'string' && parsed.sessionId.trim()
-            ? parsed.sessionId
-            : makeSessionId(),
-        roleId: validRole,
-        customInstruction:
-          typeof parsed.customInstruction === 'string'
-            ? parsed.customInstruction
-            : ROLE_OPTIONS[4].defaultInstruction,
-        selectedPrdId: typeof parsed.selectedPrdId === 'string' ? parsed.selectedPrdId : '',
-        messages: Array.isArray(parsed.messages) ? parsed.messages.slice(-50) : []
-      };
-    }
-  } catch {
-    // Ignore storage error
+const DEFAULT_SUGGESTIONS: ReadonlyArray<SuggestionChip> = [
+  {
+    id: 'idea-to-prd',
+    label: 'Ubah ide saya jadi PRD',
+    prompt:
+      'Saya ingin mengubah ide aplikasi saya menjadi PRD yang terstruktur. Tanyakan 4 hal terpenting tentang pengguna, masalah utama, alur inti, dan batas versi pertama.'
+  },
+  {
+    id: 'design-direction',
+    label: 'Susun arah DESIGN.md',
+    prompt:
+      'Bantu susun arah DESIGN.md yang modern dan rapi (palet warna, tipografi, tata letak responsif, dan prinsip antarmuka bebas visual klise).'
+  },
+  {
+    id: 'agents-rules',
+    label: 'Buat aturan AGENTS.md',
+    prompt:
+      'Susunkan contoh file AGENTS.md yang efektif agar AI coding agent disiplin mengikuti arsitektur, standar kode, dan batasan proyek.'
+  },
+  {
+    id: 'review-latest-prd',
+    label: 'Review PRD terakhir saya',
+    prompt:
+      'Tolong review PRD aktif ini: identifikasi celah logika, kasus tepi, fitur yang terlalu gemuk untuk MVP, dan saran task prompt awalnya.',
+    useLatestPrd: true
   }
-  return {
-    sessionId: makeSessionId(),
-    roleId: 'general',
-    customInstruction: ROLE_OPTIONS[4].defaultInstruction,
-    selectedPrdId: '',
-    messages: []
-  };
-}
+];
 
 function summarizePrdForChat(prd: PrdDocument): {
   title: string;
@@ -155,6 +158,20 @@ function summarizePrdForChat(prd: PrdDocument): {
   };
 }
 
+function createFreshSession(overrides: Partial<ChatSessionRecord> = {}): ChatSessionRecord {
+  const now = new Date().toISOString();
+  return {
+    id: makeChatSessionId(),
+    title: overrides.title || 'Chat Baru',
+    roleId: overrides.roleId || 'general',
+    ...(overrides.customInstruction ? { customInstruction: overrides.customInstruction } : {}),
+    attachedPrdId: overrides.attachedPrdId || '',
+    messages: overrides.messages || [],
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
 interface ChatRouteState {
   initialMessage?: string;
   initialRoleId?: ChatRoleId;
@@ -164,131 +181,304 @@ interface ChatRouteState {
 export function ChatAI() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { prds } = usePrdStore();
+  const { user, signOut } = useAuth();
+  const { prds, syncPrds } = usePrdStore();
   const { showToast } = useToast();
 
-  const initialRef = useRef<StoredChatState | null>(null);
-  if (!initialRef.current) {
-    initialRef.current = loadStoredChat();
+  const routeState = (location.state as ChatRouteState | null) ?? null;
+
+  const initialBootstrapRef = useRef<{
+    sessions: ChatSessionRecord[];
+    activeId: string;
+  } | null>(null);
+
+  if (!initialBootstrapRef.current) {
+    const storedSessions = loadChatSessionsFromStorage();
+    const storedActiveId = loadActiveChatIdFromStorage();
+    const hasRouteLaunch = Boolean(
+      routeState?.initialMessage?.trim() || typeof routeState?.initialPrdId === 'string'
+    );
+
+    if (hasRouteLaunch) {
+      const fresh = createFreshSession({
+        roleId: routeState?.initialRoleId || 'general',
+        attachedPrdId: typeof routeState?.initialPrdId === 'string' ? routeState.initialPrdId : ''
+      });
+      initialBootstrapRef.current = {
+        sessions: [fresh, ...storedSessions],
+        activeId: fresh.id
+      };
+    } else if (storedSessions.length > 0) {
+      const matched = storedSessions.find((s) => s.id === storedActiveId) ?? storedSessions[0];
+      initialBootstrapRef.current = {
+        sessions: storedSessions,
+        activeId: matched.id
+      };
+    } else {
+      const fresh = createFreshSession();
+      initialBootstrapRef.current = {
+        sessions: [fresh],
+        activeId: fresh.id
+      };
+    }
   }
 
-  const routeState = (location.state as ChatRouteState | null) ?? null;
-  const initialRoleFromRoute =
-    routeState?.initialRoleId && ROLE_OPTIONS.some((r) => r.id === routeState.initialRoleId)
-      ? routeState.initialRoleId
-      : initialRef.current.roleId;
-  const initialPrdFromRoute =
-    typeof routeState?.initialPrdId === 'string'
-      ? routeState.initialPrdId
-      : initialRef.current.selectedPrdId;
-
-  const [sessionId, setSessionId] = useState(initialRef.current.sessionId);
-  const [roleId, setRoleId] = useState<ChatRoleId>(initialRoleFromRoute);
-  const [customInstruction, setCustomInstruction] = useState(
-    initialRef.current.customInstruction
-  );
-  const [selectedPrdId, setSelectedPrdId] = useState(initialPrdFromRoute);
-  const [messages, setMessages] = useState<ChatMessageItem[]>(initialRef.current.messages);
+  const [sessions, setSessions] = useState<ChatSessionRecord[]>(initialBootstrapRef.current.sessions);
+  const [activeSessionId, setActiveSessionId] = useState<string>(initialBootstrapRef.current.activeId);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [roleModalOpen, setRoleModalOpen] = useState(false);
   const [prdModalOpen, setPrdModalOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const threadRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const launchedFromRouteRef = useRef(false);
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
 
-  const activeRole = ROLE_OPTIONS.find((r) => r.id === roleId) ?? ROLE_OPTIONS[0];
-  const samplePrd = getSamplePrd();
+  const isPermanentUser = Boolean(user && !user.isAnonymous);
+  const samplePrd = useMemo(() => getSamplePrd(), []);
 
-  const selectedPrd: PrdDocument | null =
-    selectedPrdId === 'sample'
-      ? samplePrd
-      : prds.find((item) => item.id === selectedPrdId) ?? null;
+  const sortedPrds = useMemo(
+    () =>
+      prds
+        .slice()
+        .sort(
+          (a, b) =>
+            (new Date(b.updatedAt || b.createdAt).getTime() || 0) -
+            (new Date(a.updatedAt || a.createdAt).getTime() || 0)
+        ),
+    [prds]
+  );
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0] ?? createFreshSession(),
+    [sessions, activeSessionId]
+  );
+
+  const activeRole = ROLE_OPTIONS.find((r) => r.id === activeSession.roleId) ?? ROLE_OPTIONS[0];
+  const customInstruction =
+    activeSession.customInstruction ?? ROLE_OPTIONS[4].defaultInstruction;
+
+  const findPrdById = useCallback(
+    (id: string): PrdDocument | null => {
+      if (!id) return null;
+      if (id === 'sample') return samplePrd;
+      return sortedPrds.find((item) => item.id === id) ?? null;
+    },
+    [samplePrd, sortedPrds]
+  );
+
+  const selectedPrd = findPrdById(activeSession.attachedPrdId);
+
+  // Persist sessions & active ID locally on every update
+  useEffect(() => {
+    saveChatSessionsToStorage(sessions);
+  }, [sessions]);
 
   useEffect(() => {
-    try {
-      const payload: StoredChatState = {
-        sessionId,
-        roleId,
-        customInstruction,
-        selectedPrdId,
-        messages: messages.slice(-50)
-      };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore storage error
-    }
-  }, [sessionId, roleId, customInstruction, selectedPrdId, messages]);
+    saveActiveChatIdToStorage(activeSessionId);
+  }, [activeSessionId]);
 
+  // Refresh PRD list whenever user enters ChatAI so newly created PRDs appear immediately
+  useEffect(() => {
+    void syncPrds();
+  }, [syncPrds]);
+
+  // Sync chat sessions from/to Cloud Firestore when permanent user is signed in
+  useEffect(() => {
+    if (!isPermanentUser || !user?.uid) return;
+    let active = true;
+
+    void loadChatSessionsFromFirestore()
+      .then(async (cloudSessions) => {
+        if (!active) return;
+        const localSessions = sessionsRef.current;
+        const merged = mergeChatSessions(cloudSessions, localSessions);
+        setSessions(merged);
+
+        const cloudIds = new Set(cloudSessions.map((s) => s.id));
+        const toUpload = localSessions.filter(
+          (local) => local.messages.length > 0 && !cloudIds.has(local.id)
+        );
+        for (const guestSession of toUpload) {
+          if (!active) break;
+          await saveChatSessionToFirestore(guestSession).catch(() => undefined);
+        }
+      })
+      .catch(() => {
+        // Keep local sessions intact if cloud sync is temporarily unavailable
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isPermanentUser, user?.uid]);
+
+  // Smooth auto-scroll thread when messages arrive
   useEffect(() => {
     const el = threadRef.current;
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [messages.length, sending]);
+  }, [activeSession.messages.length, sending, activeSessionId]);
 
-  const sendMessage = async (rawText: string, overridePrdId?: string) => {
-    const text = rawText.trim();
-    if (!text || sending) return;
+  // Auto-grow composer textarea
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+  }, [draft]);
 
-    const effectivePrdId = overridePrdId ?? selectedPrdId;
-    const contextPrd: PrdDocument | null =
-      effectivePrdId === 'sample'
-        ? samplePrd
-        : prds.find((item) => item.id === effectivePrdId) ?? null;
+  const persistSessionIfCloud = useCallback(
+    (session: ChatSessionRecord) => {
+      if (!isPermanentUser || session.messages.length === 0) return;
+      void saveChatSessionToFirestore(session).catch(() => undefined);
+    },
+    [isPermanentUser]
+  );
 
-    const userMsg: ChatMessageItem = {
-      id: `u_${Date.now().toString(36)}`,
-      role: 'user',
-      text,
-      createdAt: new Date().toISOString()
-    };
-
-    const priorHistory = messages.slice(-24).map((m) => ({
-      role: m.role,
-      text: m.text
-    }));
-
-    setMessages((prev) => [...prev, userMsg]);
-    setDraft('');
-    setChatError(null);
-    setSending(true);
-
-    try {
-      const res = await requestGeminiChat({
-        sessionId,
-        roleId,
-        message: text,
-        history: priorHistory,
-        customSystemInstruction: roleId === 'custom' ? customInstruction : undefined,
-        prdContext: contextPrd ? summarizePrdForChat(contextPrd) : null
+  const mutateSession = useCallback(
+    (targetId: string, updater: (prev: ChatSessionRecord) => ChatSessionRecord, syncCloud = false) => {
+      let updatedSnapshot: ChatSessionRecord | null = null;
+      setSessions((prev) => {
+        const next = prev.map((item) => {
+          if (item.id !== targetId) return item;
+          updatedSnapshot = updater(item);
+          return updatedSnapshot;
+        });
+        return sortChatSessions(next);
       });
+      if (syncCloud && updatedSnapshot) {
+        persistSessionIfCloud(updatedSnapshot);
+      }
+    },
+    [persistSessionIfCloud]
+  );
 
-      const assistantMsg: ChatMessageItem = {
-        id: `m_${Date.now().toString(36)}`,
-        role: 'model',
-        text: res.reply,
-        thinkingLevel: res.thinkingLevel,
-        latencyMs: res.latencyMs,
+  const sendMessage = useCallback(
+    async (rawText: string, overridePrdId?: string, overrideSessionId?: string) => {
+      const text = rawText.trim();
+      if (!text || sending) return;
+
+      const targetSessionId = overrideSessionId || activeSession.id;
+      const targetSession =
+        sessionsRef.current.find((s) => s.id === targetSessionId) ?? activeSession;
+
+      const effectivePrdId =
+        overridePrdId !== undefined ? overridePrdId : targetSession.attachedPrdId;
+      const contextPrd = findPrdById(effectivePrdId);
+
+      const userMsg: ChatMessageItem = {
+        id: `u_${Date.now().toString(36)}`,
+        role: 'user',
+        text,
         createdAt: new Date().toISOString()
       };
-      setMessages((prev) => [...prev, assistantMsg]);
-    } catch (error) {
-      const msg =
-        error instanceof Error && error.message
-          ? error.message
-          : 'Asisten AI sedang sibuk. Coba lagi sebentar.';
-      setMessages((prev) => prev.filter((item) => item.id !== userMsg.id));
-      setDraft(text);
-      setChatError(msg);
-    } finally {
-      setSending(false);
-    }
-  };
 
+      const priorHistory = targetSession.messages.slice(-24).map((m) => ({
+        role: m.role,
+        text: m.text
+      }));
+
+      const optimisticMessages = [...targetSession.messages, userMsg];
+      const nextTitle = deriveChatTitle(optimisticMessages, contextPrd?.title);
+
+      setSessions((prev) =>
+        sortChatSessions(
+          prev.map((s) =>
+            s.id === targetSessionId
+              ? {
+                  ...s,
+                  attachedPrdId: effectivePrdId,
+                  title: nextTitle,
+                  messages: optimisticMessages,
+                  updatedAt: userMsg.createdAt
+                }
+              : s
+          )
+        )
+      );
+      setDraft('');
+      setChatError(null);
+      setSending(true);
+
+      try {
+        const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
+        const res = await requestGeminiChat({
+          sessionId: targetSessionId,
+          roleId: targetSession.roleId,
+          message: text,
+          history: priorHistory,
+          customSystemInstruction:
+            targetSession.roleId === 'custom'
+              ? targetSession.customInstruction || ROLE_OPTIONS[4].defaultInstruction
+              : undefined,
+          prdContext: contextPrd ? summarizePrdForChat(contextPrd) : null,
+          slotId: activeSlotId
+        });
+
+        const assistantMsg: ChatMessageItem = {
+          id: `m_${Date.now().toString(36)}`,
+          role: 'model',
+          text: res.reply,
+          thinkingLevel: res.thinkingLevel,
+          createdAt: new Date().toISOString()
+        };
+
+        let finalizedSession: ChatSessionRecord | null = null;
+        setSessions((prev) =>
+          sortChatSessions(
+            prev.map((s) => {
+              if (s.id !== targetSessionId) return s;
+              const nextMessages = [...s.messages, assistantMsg].slice(-60);
+              finalizedSession = {
+                ...s,
+                attachedPrdId: effectivePrdId,
+                title: deriveChatTitle(nextMessages, contextPrd?.title),
+                messages: nextMessages,
+                updatedAt: assistantMsg.createdAt
+              };
+              return finalizedSession;
+            })
+          )
+        );
+
+        if (finalizedSession) {
+          persistSessionIfCloud(finalizedSession);
+        }
+      } catch (error) {
+        const msg =
+          error instanceof Error && error.message
+            ? error.message
+            : 'Asisten AI sedang sibuk. Coba lagi sebentar.';
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetSessionId
+              ? {
+                  ...s,
+                  messages: s.messages.filter((item) => item.id !== userMsg.id)
+                }
+              : s
+          )
+        );
+        setDraft(text);
+        setChatError(msg);
+      } finally {
+        setSending(false);
+      }
+    },
+    [activeSession, findPrdById, persistSessionIfCloud, sending]
+  );
+
+  // Route-state launch handler (e.g. from Klarifikasi / EditorPRD / Template)
   useEffect(() => {
     if (!routeState || launchedFromRouteRef.current) return;
     const incomingMsg = routeState.initialMessage?.trim();
@@ -296,15 +486,133 @@ export function ChatAI() {
     if (!incomingMsg && !incomingPrd) return;
 
     launchedFromRouteRef.current = true;
-    if (typeof incomingPrd === 'string') {
-      setSelectedPrdId(incomingPrd);
-    }
+    const targetId = activeSession.id;
     navigate(location.pathname, { replace: true, state: null });
     if (incomingMsg) {
-      void sendMessage(incomingMsg, incomingPrd);
+      void sendMessage(incomingMsg, incomingPrd, targetId);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeState, location.pathname, navigate]);
+  }, [activeSession.id, location.pathname, navigate, routeState, sendMessage]);
+
+  const handleNewChat = () => {
+    if (sending) return;
+    const existingEmpty = sessions.find((s) => s.messages.length === 0 && !s.attachedPrdId);
+    if (existingEmpty) {
+      setActiveSessionId(existingEmpty.id);
+    } else {
+      const fresh = createFreshSession({ roleId: activeSession.roleId });
+      setSessions((prev) => [fresh, ...prev]);
+      setActiveSessionId(fresh.id);
+    }
+    setChatError(null);
+    setConfirmDeleteId(null);
+    setMobileDrawerOpen(false);
+    window.setTimeout(() => textareaRef.current?.focus(), 60);
+  };
+
+  const handleSelectSession = (sessionId: string) => {
+    if (sending) return;
+    setActiveSessionId(sessionId);
+    setChatError(null);
+    setConfirmDeleteId(null);
+    setMobileDrawerOpen(false);
+  };
+
+  const handleOpenPrdInChat = (prd: PrdDocument) => {
+    if (sending) return;
+    const prdId = prd.sample ? 'sample' : prd.id;
+    const title = `Diskusi ${prd.title}`.slice(0, 64);
+
+    // Reuse active empty session if it has no messages yet, otherwise create a fresh session with the PRD attached
+    if (activeSession.messages.length === 0) {
+      mutateSession(activeSession.id, (prev) => ({
+        ...prev,
+        attachedPrdId: prdId,
+        title,
+        updatedAt: new Date().toISOString()
+      }));
+    } else {
+      const fresh = createFreshSession({
+        title,
+        roleId: activeSession.roleId,
+        attachedPrdId: prdId
+      });
+      setSessions((prev) => [fresh, ...prev]);
+      setActiveSessionId(fresh.id);
+    }
+
+    setChatError(null);
+    setConfirmDeleteId(null);
+    setMobileDrawerOpen(false);
+    showToast(`PRD "${truncate(prd.title, 32)}" dimuat sebagai konteks.`);
+    window.setTimeout(() => textareaRef.current?.focus(), 80);
+  };
+
+  const handleDeleteSession = (sessionId: string) => {
+    if (sending) return;
+    const nextList = sessions.filter((s) => s.id !== sessionId);
+    if (nextList.length === 0) {
+      const fresh = createFreshSession();
+      setSessions([fresh]);
+      setActiveSessionId(fresh.id);
+    } else {
+      setSessions(nextList);
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(nextList[0].id);
+      }
+    }
+    setConfirmDeleteId(null);
+    if (isPermanentUser) {
+      void deleteChatSessionFromFirestore(sessionId).catch(() => undefined);
+    }
+    showToast('Sesi chat dihapus dari daftar.');
+  };
+
+  const handleDetachPrd = () => {
+    mutateSession(
+      activeSession.id,
+      (prev) => ({
+        ...prev,
+        attachedPrdId: '',
+        title: prev.messages.length === 0 ? 'Chat Baru' : prev.title,
+        updatedAt: new Date().toISOString()
+      }),
+      true
+    );
+    showToast('Konteks PRD dilepas.');
+  };
+
+  const handleAttachPrd = (prdId: string, label: string) => {
+    mutateSession(
+      activeSession.id,
+      (prev) => ({
+        ...prev,
+        attachedPrdId: prdId,
+        title:
+          prev.messages.length === 0
+            ? prdId
+              ? `Diskusi ${label}`.slice(0, 64)
+              : 'Chat Baru'
+            : prev.title,
+        updatedAt: new Date().toISOString()
+      }),
+      true
+    );
+    setPrdModalOpen(false);
+    showToast(
+      prdId ? `PRD "${truncate(label, 32)}" dipilih sebagai konteks.` : 'Konteks PRD dilepas.'
+    );
+  };
+
+  const handleSuggestionClick = (chip: SuggestionChip) => {
+    if (sending) return;
+    if (chip.useLatestPrd && !activeSession.attachedPrdId) {
+      const targetPrd = sortedPrds[0] ?? samplePrd;
+      const targetPrdId = targetPrd.sample ? 'sample' : targetPrd.id;
+      void sendMessage(chip.prompt, targetPrdId, activeSession.id);
+      return;
+    }
+    void sendMessage(chip.prompt);
+  };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -316,13 +624,6 @@ export function ChatAI() {
       event.preventDefault();
       void sendMessage(draft);
     }
-  };
-
-  const handleResetChat = () => {
-    setMessages([]);
-    setSessionId(makeSessionId());
-    setChatError(null);
-    showToast('Percakapan baru dimulai.');
   };
 
   const handleCopyReply = (item: ChatMessageItem) => {
@@ -340,7 +641,10 @@ export function ChatAI() {
   };
 
   const handleSendToPrd = (sourceText: string) => {
-    const cleaned = truncate(sourceText.replace(/[#*`]+/g, ' ').replace(/\s+/g, ' ').trim(), 900);
+    const cleaned = truncate(
+      sourceText.replace(/[#*`]+/g, ' ').replace(/\s+/g, ' ').trim(),
+      900
+    );
     navigate('/buat', {
       state: {
         initialIdea: cleaned
@@ -348,205 +652,515 @@ export function ChatAI() {
     });
   };
 
+  const contextualSuggestions: ReadonlyArray<SuggestionChip> = selectedPrd
+    ? [
+        {
+          id: 'prd-review',
+          label: `Review risiko "${truncate(selectedPrd.title, 26)}"`,
+          prompt: `Review kekurangan, kasus tepi, dan risiko tersembunyi dari PRD "${selectedPrd.title}".`
+        },
+        {
+          id: 'prd-design',
+          label: 'Susun arah DESIGN.md',
+          prompt: `Berdasarkan PRD "${selectedPrd.title}", susunkan arah DESIGN.md (palet warna, tipografi, komponen kunci, dan layout responsif).`
+        },
+        {
+          id: 'prd-agents',
+          label: 'Buat aturan AGENTS.md',
+          prompt: `Buatkan draf aturan AGENTS.md yang ketat untuk membangun "${selectedPrd.title}" tanpa fitur melebar.`
+        },
+        {
+          id: 'prd-tasks',
+          label: 'Pecah jadi Task Prompt',
+          prompt: `Pecah fitur Must pada PRD "${selectedPrd.title}" menjadi urutan Task Prompt siap eksekusi dari fondasi hingga pengujian.`
+        }
+      ]
+    : DEFAULT_SUGGESTIONS;
+
+  const visibleSessions = sessions.filter(
+    (s) => s.messages.length > 0 || s.id === activeSession.id || Boolean(s.attachedPrdId)
+  );
+
   return (
     <div className="app-main chat-workspace-page">
-      <div className="chat-workspace-wrap">
-        {/* Compact Single-Row Context Top Bar */}
-        <header className="chat-topbar">
-          <div className="chat-topbar__pills">
-            <button
-              type="button"
-              className="chat-pill-btn"
-              onClick={() => setRoleModalOpen(true)}
-              aria-label="Pilih peran asisten"
-            >
-              <span className="mono chat-pill-label">PERAN</span>
-              <span className="chat-pill-val">{activeRole.label} ▾</span>
-            </button>
-
-            <button
-              type="button"
-              className="chat-pill-btn"
-              onClick={() => setPrdModalOpen(true)}
-              aria-label="Pilih konteks PRD"
-            >
-              <span className="mono chat-pill-label">PRD</span>
-              <span className="chat-pill-val">
-                {selectedPrd ? truncate(selectedPrd.title, 22) : 'Tanpa PRD'} ▾
-              </span>
-            </button>
-          </div>
-
-          <div className="chat-topbar__actions">
-            <button
-              type="button"
-              className="btn btn--outline btn--xs chat-new-btn"
-              title="Percakapan baru"
-              disabled={sending}
-              onClick={handleResetChat}
-            >
-              <RotateCcw size={14} aria-hidden="true" />
-              <span>Baru</span>
-            </button>
-          </div>
-        </header>
-
-        {/* Scrollable Message Thread */}
-        <div
-          ref={threadRef}
-          className="chat-thread"
-          role="log"
-          aria-live="polite"
-          aria-label="Riwayat percakapan asisten"
-        >
-          {messages.length === 0 ? (
-            <div className="chat-empty">
-              <span className="mono chat-empty__eyebrow">ASISTEN AI · {activeRole.tag}</span>
-              <h2 className="chat-empty__title">
-                Mulai diskusi dengan <em>{activeRole.label}.</em>
-              </h2>
-              <p className="chat-empty__copy">
-                {selectedPrd
-                  ? `Membahas PRD "${selectedPrd.title}". Tanyakan perbaikan fitur, arsitektur, atau ruang lingkup.`
-                  : activeRole.description}
-              </p>
-
-              <div className="chat-starters">
-                {(selectedPrd
-                  ? [
-                      `Review kekurangan dan risiko tersembunyi dari PRD "${selectedPrd.title}".`,
-                      `Pecah fitur Must pada PRD "${selectedPrd.title}" menjadi target rilis minggu pertama.`
-                    ]
-                  : activeRole.starters
-                ).map((starter) => (
-                  <button
-                    key={starter}
-                    type="button"
-                    className="chat-starter"
-                    disabled={sending}
-                    onClick={() => {
-                      void sendMessage(starter);
-                    }}
-                  >
-                    {starter}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            messages.map((item) => (
-              <article
-                key={item.id}
-                className={`chat-msg chat-msg--${item.role}`}
-                aria-label={item.role === 'user' ? 'Pesan pengguna' : 'Balasan asisten'}
-              >
-                <div className="chat-msg__head">
-                  <span className="mono chat-msg__author">
-                    {item.role === 'user'
-                      ? 'KAMU'
-                      : `ASISTEN · ${getChatModeLabel(item.thinkingLevel, roleId).toUpperCase()}`}
-                  </span>
-                  <div className="chat-msg__tools">
-                    <span className="mono chat-msg__time tabular-nums">
-                      {formatRelative(item.createdAt)}
-                      {item.latencyMs ? ` · ${item.latencyMs} ms` : ''}
-                    </span>
-                    {item.role === 'model' ? (
-                      <>
-                        <button
-                          type="button"
-                          className="chat-msg__action"
-                          title="Jadikan balasan ini sebagai bahan ide PRD"
-                          onClick={() => handleSendToPrd(item.text)}
-                        >
-                          <span>Jadikan PRD</span>
-                          <ArrowRight size={12} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          className={`chat-msg__copy${copiedId === item.id ? ' is-copied' : ''}`}
-                          aria-label="Salin balasan asisten"
-                          onClick={() => handleCopyReply(item)}
-                        >
-                          {copiedId === item.id ? (
-                            <>
-                              <Check size={13} aria-hidden="true" />
-                              <span>Tersalin</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy size={13} aria-hidden="true" />
-                              <span>Salin</span>
-                            </>
-                          )}
-                        </button>
-                      </>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="chat-msg__body">
-                  {item.role === 'model' ? (
-                    <MarkdownView content={item.text} />
-                  ) : (
-                    <p className="chat-msg__plain">{item.text}</p>
-                  )}
-                </div>
-              </article>
-            ))
-          )}
-
-          {sending ? (
-            <div className="chat-msg chat-msg--model chat-msg--loading" role="status">
-              <div className="chat-msg__head">
-                <span className="mono chat-msg__author">
-                  ASISTEN · {activeRole.modeLabel.toUpperCase()}
-                </span>
-              </div>
-              <div className="inline-loading">
-                <span className="loading-dots" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </span>
-                <span className="mono">Menyusun jawaban...</span>
-              </div>
-            </div>
-          ) : null}
-        </div>
-
-        {chatError ? (
-          <div className="chat-error" role="alert">
-            <span>{chatError}</span>
-          </div>
+      <div className={`chat-shell${desktopSidebarOpen ? '' : ' is-sidebar-collapsed'}`}>
+        {/* Mobile drawer backdrop */}
+        {mobileDrawerOpen ? (
+          <button
+            type="button"
+            className="chat-sidebar-backdrop"
+            aria-label="Tutup panel riwayat"
+            onClick={() => setMobileDrawerOpen(false)}
+          />
         ) : null}
 
-        {/* Streamlined Sticky Input Bar */}
-        <form className="chat-input-bar" onSubmit={handleSubmit} noValidate>
-          <label className="sr-only" htmlFor="chat-input-textarea">
-            Tulis pesan untuk asisten AI
-          </label>
-          <textarea
-            ref={textareaRef}
-            id="chat-input-textarea"
-            className="textarea chat-input-textarea"
-            rows={1}
-            maxLength={4000}
-            value={draft}
-            disabled={sending}
-            onKeyDown={handleKeyDown}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder="Tulis pertanyaan..."
-          />
-          <button
-            type="submit"
-            id="chat-send-btn"
-            className="chat-send-btn"
-            disabled={sending || !draft.trim()}
-            aria-label="Kirim pesan"
+        {/* Left History & PRD Context Sidebar */}
+        <aside
+          className={`chat-sidebar${mobileDrawerOpen ? ' is-mobile-open' : ''}`}
+          aria-label="Riwayat chat dan dokumen PRD"
+        >
+          <div className="chat-sidebar__head">
+            <button
+              type="button"
+              className="btn btn--primary btn--sm chat-new-session-btn"
+              disabled={sending}
+              onClick={handleNewChat}
+            >
+              <Plus size={16} aria-hidden="true" />
+              <span>Chat Baru</span>
+            </button>
+
+            <button
+              type="button"
+              className="chat-icon-btn chat-sidebar__mobile-close"
+              aria-label="Tutup sidebar"
+              onClick={() => setMobileDrawerOpen(false)}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="chat-sidebar__list">
+            {/* Chat Sessions Group */}
+            <div className="chat-sidebar__group">
+              <div className="chat-sidebar__section-label mono">SESI CHAT</div>
+              <div className="chat-sidebar__items">
+                {visibleSessions.map((session) => {
+                  const isActive = session.id === activeSession.id;
+                  const isConfirming = confirmDeleteId === session.id;
+                  const linkedPrd = findPrdById(session.attachedPrdId);
+
+                  return (
+                    <div
+                      key={session.id}
+                      className={`chat-session-row${isActive ? ' is-active' : ''}`}
+                    >
+                      {isConfirming ? (
+                        <div className="chat-session-confirm" role="group" aria-label="Konfirmasi hapus chat">
+                          <span className="chat-session-confirm__text">Hapus sesi ini?</span>
+                          <div className="chat-session-confirm__actions">
+                            <button
+                              type="button"
+                              className="chat-mini-btn is-danger"
+                              onClick={() => handleDeleteSession(session.id)}
+                            >
+                              Hapus
+                            </button>
+                            <button
+                              type="button"
+                              className="chat-mini-btn"
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="chat-session-btn"
+                            onClick={() => handleSelectSession(session.id)}
+                          >
+                            <MessageSquare
+                              size={15}
+                              className="chat-session-btn__icon"
+                              aria-hidden="true"
+                            />
+                            <span className="chat-session-btn__body">
+                              <span className="chat-session-btn__title">
+                                {truncate(session.title, 34)}
+                              </span>
+                              <span className="chat-session-btn__meta">
+                                {linkedPrd ? (
+                                  <span className="chat-session-btn__badge mono">PRD</span>
+                                ) : null}
+                                <span>{formatRelative(session.updatedAt)}</span>
+                              </span>
+                            </span>
+                          </button>
+
+                          {visibleSessions.length > 1 || session.messages.length > 0 ? (
+                            <button
+                              type="button"
+                              className="chat-session-del"
+                              aria-label={`Hapus sesi ${session.title}`}
+                              title="Hapus sesi chat"
+                              onClick={() => setConfirmDeleteId(session.id)}
+                            >
+                              <Trash2 size={14} aria-hidden="true" />
+                            </button>
+                          ) : null}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Saved PRDs Group */}
+            <div className="chat-sidebar__group">
+              <div className="chat-sidebar__section-label mono">
+                PRD TERSIMPAN ({sortedPrds.length})
+              </div>
+              <div className="chat-sidebar__items">
+                {sortedPrds.map((prd) => {
+                  const isAttached = activeSession.attachedPrdId === prd.id;
+                  return (
+                    <button
+                      key={prd.id}
+                      type="button"
+                      className={`chat-prd-item${isAttached ? ' is-attached' : ''}`}
+                      onClick={() => handleOpenPrdInChat(prd)}
+                    >
+                      <FileText
+                        size={15}
+                        className="chat-prd-item__icon"
+                        aria-hidden="true"
+                      />
+                      <span className="chat-prd-item__body">
+                        <span className="chat-prd-item__title">{truncate(prd.title, 34)}</span>
+                        <span className="chat-prd-item__meta">
+                          v{prd.currentVersion} · {formatRelative(prd.updatedAt)}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  className={`chat-prd-item${
+                    activeSession.attachedPrdId === 'sample' ? ' is-attached' : ''
+                  }`}
+                  onClick={() => handleOpenPrdInChat(samplePrd)}
+                >
+                  <FileText size={15} className="chat-prd-item__icon" aria-hidden="true" />
+                  <span className="chat-prd-item__body">
+                    <span className="chat-prd-item__title">
+                      Contoh · {truncate(samplePrd.title, 26)}
+                    </span>
+                    <span className="chat-prd-item__meta">Template PRD interaktif</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Account & Sync Footer */}
+          <div className="chat-sidebar__foot">
+            {isPermanentUser && user ? (
+              <div className="chat-account-card">
+                <div className="chat-account-card__info">
+                  <span className="chat-account-card__status">
+                    <Cloud size={13} aria-hidden="true" />
+                    <span>Tersinkron ke Cloud</span>
+                  </span>
+                  <strong className="chat-account-card__email">
+                    {user.email || 'Akun Cloud'}
+                  </strong>
+                </div>
+                <button
+                  type="button"
+                  className="chat-mini-btn"
+                  title="Keluar akun"
+                  onClick={() => {
+                    void signOut().then(() => {
+                      showToast('Keluar ke mode tamu lokal.');
+                    });
+                  }}
+                >
+                  <LogOut size={13} aria-hidden="true" />
+                  <span>Keluar</span>
+                </button>
+              </div>
+            ) : (
+              <div className="chat-account-card is-guest">
+                <div className="chat-account-card__info">
+                  <span className="chat-account-card__status">
+                    <span>Mode Tamu · Tersimpan lokal</span>
+                  </span>
+                  <span className="chat-account-card__hint">
+                    Riwayat tetap aman di perangkat ini
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--outline btn--xs chat-account-login-btn"
+                  onClick={() => setAuthModalOpen(true)}
+                >
+                  <LogIn size={13} aria-hidden="true" />
+                  <span>Masuk / Simpan ke Cloud</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* Main Full-Height Conversation Pane */}
+        <section className="chat-main" aria-label="Area percakapan asisten AI">
+          <header className="chat-main__topbar">
+            <div className="chat-main__left">
+              <button
+                type="button"
+                className="chat-icon-btn chat-toggle-mobile"
+                aria-label="Buka riwayat chat dan PRD"
+                onClick={() => setMobileDrawerOpen(true)}
+              >
+                <Menu size={18} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                className="chat-icon-btn chat-toggle-desktop"
+                aria-label={desktopSidebarOpen ? 'Sembunyikan sidebar' : 'Tampilkan sidebar'}
+                onClick={() => setDesktopSidebarOpen((prev) => !prev)}
+              >
+                {desktopSidebarOpen ? (
+                  <PanelLeftClose size={18} aria-hidden="true" />
+                ) : (
+                  <PanelLeftOpen size={18} aria-hidden="true" />
+                )}
+              </button>
+
+              <div className="chat-main__heading">
+                <h1 className="chat-main__title">
+                  {activeSession.messages.length > 0 || activeSession.attachedPrdId
+                    ? truncate(activeSession.title, 44)
+                    : 'Asisten Promptin.Aja'}
+                </h1>
+              </div>
+            </div>
+
+            <div className="chat-main__actions">
+              <button
+                type="button"
+                className="chat-role-trigger"
+                onClick={() => setRoleModalOpen(true)}
+                aria-label="Pilih peran asisten"
+              >
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                <span>{activeRole.label}</span>
+              </button>
+
+              <button
+                type="button"
+                className="chat-icon-btn chat-topbar-new-mobile"
+                aria-label="Mulai chat baru"
+                title="Chat Baru"
+                disabled={sending}
+                onClick={handleNewChat}
+              >
+                <Plus size={18} aria-hidden="true" />
+              </button>
+            </div>
+          </header>
+
+          {/* Scrollable Centered Message Thread */}
+          <div
+            ref={threadRef}
+            className="chat-thread"
+            role="log"
+            aria-live="polite"
+            aria-label="Riwayat percakapan asisten"
           >
-            <Send size={18} aria-hidden="true" />
-          </button>
-        </form>
+            <div className="chat-container">
+              {activeSession.messages.length === 0 ? (
+                <div className="chat-empty">
+                  <span className="mono chat-empty__eyebrow">
+                    ASISTEN PRODUK &amp; BLUEPRINT · {activeRole.tag}
+                  </span>
+                  <h2 className="chat-empty__title">
+                    {selectedPrd ? (
+                      <>
+                        Bahas blueprint <em>{truncate(selectedPrd.title, 38)}.</em>
+                      </>
+                    ) : (
+                      <>
+                        Apa yang ingin kita <em>matangkan?</em>
+                      </>
+                    )}
+                  </h2>
+                  <p className="chat-empty__copy">
+                    {selectedPrd
+                      ? `PRD "${selectedPrd.title}" sudah aktif di memori asisten. Minta review, susun DESIGN.md, AGENTS.md, atau turunkan menjadi task prompt.`
+                      : `${activeRole.description} Semua diskusi tamu tersimpan otomatis di perangkat ini.`}
+                  </p>
+
+                  <div className="chat-suggestions">
+                    {contextualSuggestions.map((chip) => (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        className="chat-suggestion-card"
+                        disabled={sending}
+                        onClick={() => handleSuggestionClick(chip)}
+                      >
+                        <Sparkles
+                          size={15}
+                          className="chat-suggestion-card__icon"
+                          aria-hidden="true"
+                        />
+                        <span className="chat-suggestion-card__label">{chip.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="chat-messages">
+                  {activeSession.messages.map((item) => (
+                    <article
+                      key={item.id}
+                      className={`chat-msg chat-msg--${item.role}`}
+                      aria-label={item.role === 'user' ? 'Pesan pengguna' : 'Balasan asisten'}
+                    >
+                      {item.role === 'user' ? (
+                        <div className="chat-msg__bubble">
+                          <p className="chat-msg__plain">{item.text}</p>
+                        </div>
+                      ) : (
+                        <div className="chat-msg__editorial">
+                          <div className="chat-msg__head">
+                            <span className="mono chat-msg__author">ASISTEN</span>
+                            <div className="chat-msg__tools">
+                              <span className="mono chat-msg__time">
+                                {formatRelative(item.createdAt)}
+                              </span>
+                              <button
+                                type="button"
+                                className="chat-msg__action"
+                                title="Jadikan balasan ini sebagai bahan ide PRD"
+                                onClick={() => handleSendToPrd(item.text)}
+                              >
+                                <span>Jadikan PRD</span>
+                                <ArrowRight size={12} aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                className={`chat-msg__copy${copiedId === item.id ? ' is-copied' : ''}`}
+                                aria-label="Salin balasan asisten"
+                                onClick={() => handleCopyReply(item)}
+                              >
+                                {copiedId === item.id ? (
+                                  <>
+                                    <Check size={13} aria-hidden="true" />
+                                    <span>Tersalin</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={13} aria-hidden="true" />
+                                    <span>Salin</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                          <div className="chat-msg__prose">
+                            <MarkdownView content={item.text} />
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  ))}
+
+                  {sending ? (
+                    <div className="chat-msg chat-msg--model chat-msg--loading" role="status">
+                      <div className="chat-msg__editorial">
+                        <div className="chat-msg__head">
+                          <span className="mono chat-msg__author">ASISTEN</span>
+                        </div>
+                        <div className="inline-loading">
+                          <span className="loading-dots" aria-hidden="true">
+                            <span />
+                            <span />
+                            <span />
+                          </span>
+                          <span className="mono">Menyusun jawaban...</span>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Sticky Bottom Composer */}
+          <div className="chat-composer-dock">
+            <div className="chat-container">
+              {chatError ? (
+                <div className="chat-error" role="alert">
+                  <span>{chatError}</span>
+                </div>
+              ) : null}
+
+              <form className="chat-composer-box" onSubmit={handleSubmit} noValidate>
+                <div className="chat-composer-box__context flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {selectedPrd ? (
+                      <div className="chat-context-pill">
+                        <FileText size={13} aria-hidden="true" />
+                        <span className="chat-context-pill__text">
+                          Konteks: <strong>{truncate(selectedPrd.title, 38)}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          className="chat-context-pill__clear"
+                          aria-label="Lepas konteks PRD"
+                          onClick={handleDetachPrd}
+                        >
+                          <X size={13} aria-hidden="true" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="chat-context-add"
+                        onClick={() => setPrdModalOpen(true)}
+                      >
+                        <FileText size={13} aria-hidden="true" />
+                        <span>Kaitkan PRD</span>
+                      </button>
+                    )}
+                  </div>
+                  <ModelSelector compact align="right" />
+                </div>
+
+                <div className="chat-composer-box__row">
+                  <label className="sr-only" htmlFor="chat-input-textarea">
+                    Tulis pesan untuk asisten AI
+                  </label>
+                  <textarea
+                    ref={textareaRef}
+                    id="chat-input-textarea"
+                    className="chat-input-textarea"
+                    rows={1}
+                    maxLength={4000}
+                    value={draft}
+                    disabled={sending}
+                    onKeyDown={handleKeyDown}
+                    onChange={(event) => setDraft(event.target.value)}
+                    placeholder={
+                      selectedPrd
+                        ? `Tanyakan apa saja tentang "${truncate(selectedPrd.title, 30)}"...`
+                        : 'Tulis ide, pertanyaan produk, atau instruksi...'
+                    }
+                  />
+                  <button
+                    type="submit"
+                    id="chat-send-btn"
+                    className="chat-send-btn"
+                    disabled={sending || !draft.trim()}
+                    aria-label="Kirim pesan"
+                  >
+                    <Send size={17} aria-hidden="true" />
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
       </div>
 
       {/* Role Selection Dialog */}
@@ -560,7 +1174,7 @@ export function ChatAI() {
         <div className="dialog__body dialog-form">
           <div className="chat-roles-list" role="radiogroup" aria-label="Pilih peran asisten">
             {ROLE_OPTIONS.map((role) => {
-              const active = role.id === roleId;
+              const active = role.id === activeSession.roleId;
               return (
                 <button
                   key={role.id}
@@ -569,7 +1183,15 @@ export function ChatAI() {
                   aria-checked={active ? 'true' : 'false'}
                   className={`chat-role-opt${active ? ' is-active' : ''}`}
                   onClick={() => {
-                    setRoleId(role.id);
+                    mutateSession(
+                      activeSession.id,
+                      (prev) => ({
+                        ...prev,
+                        roleId: role.id,
+                        updatedAt: new Date().toISOString()
+                      }),
+                      true
+                    );
                     setRoleModalOpen(false);
                     showToast(`Peran diubah ke ${role.label}.`);
                   }}
@@ -584,7 +1206,7 @@ export function ChatAI() {
             })}
           </div>
 
-          {roleId === 'custom' ? (
+          {activeSession.roleId === 'custom' ? (
             <div className="field" style={{ marginTop: '1rem' }}>
               <label className="field__label" htmlFor="chat-custom-modal-input">
                 Instruksi peran kustom
@@ -595,7 +1217,13 @@ export function ChatAI() {
                 rows={3}
                 maxLength={1500}
                 value={customInstruction}
-                onChange={(event) => setCustomInstruction(event.target.value)}
+                onChange={(event) => {
+                  const val = event.target.value;
+                  mutateSession(activeSession.id, (prev) => ({
+                    ...prev,
+                    customInstruction: val
+                  }));
+                }}
                 placeholder="Contoh: Kamu adalah QA engineer yang mencari celah validasi..."
               />
             </div>
@@ -615,12 +1243,8 @@ export function ChatAI() {
           <div className="chat-prd-list">
             <button
               type="button"
-              className={`chat-prd-opt${!selectedPrdId ? ' is-active' : ''}`}
-              onClick={() => {
-                setSelectedPrdId('');
-                setPrdModalOpen(false);
-                showToast('Konteks PRD dilepas (diskusi bebas).');
-              }}
+              className={`chat-prd-opt${!activeSession.attachedPrdId ? ' is-active' : ''}`}
+              onClick={() => handleAttachPrd('', 'Tanpa PRD')}
             >
               <div className="chat-prd-opt__main">
                 <strong>Tanpa konteks PRD</strong>
@@ -630,12 +1254,10 @@ export function ChatAI() {
 
             <button
               type="button"
-              className={`chat-prd-opt${selectedPrdId === 'sample' ? ' is-active' : ''}`}
-              onClick={() => {
-                setSelectedPrdId('sample');
-                setPrdModalOpen(false);
-                showToast('Contoh PRD dipilih sebagai konteks.');
-              }}
+              className={`chat-prd-opt${
+                activeSession.attachedPrdId === 'sample' ? ' is-active' : ''
+              }`}
+              onClick={() => handleAttachPrd('sample', samplePrd.title)}
             >
               <div className="chat-prd-opt__main">
                 <strong>Contoh PRD · {samplePrd.title}</strong>
@@ -643,18 +1265,14 @@ export function ChatAI() {
               </div>
             </button>
 
-            {prds.map((item) => {
-              const active = selectedPrdId === item.id;
+            {sortedPrds.map((item) => {
+              const active = activeSession.attachedPrdId === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
                   className={`chat-prd-opt${active ? ' is-active' : ''}`}
-                  onClick={() => {
-                    setSelectedPrdId(item.id);
-                    setPrdModalOpen(false);
-                    showToast(`PRD "${item.title}" dipilih sebagai konteks.`);
-                  }}
+                  onClick={() => handleAttachPrd(item.id, item.title)}
                 >
                   <div className="chat-prd-opt__main">
                     <strong>{item.title}</strong>
@@ -668,6 +1286,9 @@ export function ChatAI() {
           </div>
         </div>
       </Dialog>
+
+      {/* Account Sign-In / Link Dialog */}
+      <AuthDialog open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
     </div>
   );
 }

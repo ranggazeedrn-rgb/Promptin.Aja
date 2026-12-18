@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
-import { verifyFirebaseBearerToken } from '../lib/firebase-auth.js';
-import type { AuthUser } from '../types.js';
+import { getAdminFirestore, verifyFirebaseBearerToken } from '../lib/firebase-auth.js';
+import { readStore } from '../lib/store.js';
+import type { AiSlotRecord, AuthUser } from '../types.js';
 
 export interface AuthenticatedRequest extends Request {
   authUser?: AuthUser;
@@ -13,6 +14,65 @@ function extractBearerToken(req: Request): string | null {
   if (!match) return null;
   const token = match[1].trim();
   return token.length > 0 ? token : null;
+}
+
+export async function optionalAuth(
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction
+): Promise<void> {
+  const token = extractBearerToken(req);
+  if (token) {
+    try {
+      req.authUser = await verifyFirebaseBearerToken(token);
+    } catch {
+      // Ignore invalid token on optional endpoints
+    }
+  }
+  next();
+}
+
+export async function isUserPro(authUser?: AuthUser): Promise<boolean> {
+  if (!authUser) return false;
+  if (authUser.isAdmin) return true;
+  const db = getAdminFirestore();
+  if (!db) return false;
+  try {
+    const userDoc = await db.collection('users').doc(authUser.uid).get();
+    if (userDoc.exists) {
+      const data = userDoc.data();
+      if (data?.isPro === true || data?.tier === 'pro' || data?.plan === 'pro') {
+        return true;
+      }
+    }
+  } catch (err) {
+    console.warn('[isUserPro check error]', err);
+  }
+  return false;
+}
+
+export async function assertSlotAccess(
+  slotId: unknown,
+  authUser?: AuthUser
+): Promise<{ slot: AiSlotRecord | null; error?: string }> {
+  if (!slotId || typeof slotId !== 'string') {
+    return { slot: null };
+  }
+  const store = await readStore();
+  const slot = (store.aiSlots || []).find((s) => s.id === slotId);
+  if (!slot) {
+    return { slot: null };
+  }
+  if (slot.tier === 'pro') {
+    const pro = await isUserPro(authUser);
+    if (!pro) {
+      return {
+        slot,
+        error: 'Model ini khusus pengguna Pro. Silakan upgrade paket untuk menggunakannya.'
+      };
+    }
+  }
+  return { slot };
 }
 
 export async function requireAuth(

@@ -122,6 +122,7 @@ interface TaskTemplate {
   title: string;
   tag: string;
   body: string;
+  subtasks: string[];
 }
 
 const TYPE_TASKS: Record<ProjectTypeId, TaskTemplate[]> = {
@@ -129,18 +130,33 @@ const TYPE_TASKS: Record<ProjectTypeId, TaskTemplate[]> = {
     {
       title: 'Siapkan model data dan penyimpanan',
       tag: '[DATA]',
+      subtasks: [
+        'Definisikan skema users, records, dan activityLogs di lapisan data',
+        'Siapkan helper CRUD server-side dengan validasi field wajib',
+        'Uji operasi simpan, baca, ubah, dan hapus data uji lokal'
+      ],
       body:
         'Buat lapisan data untuk proyek ini.\n\nLingkup:\n- Buat model users, records, dan activityLogs sesuai bagian Struktur data di PRD.\n- Siapkan akses database hanya dari backend. Jangan menaruh kredensial database di kode frontend.\n- Buat fungsi dasar untuk membuat, membaca, mengubah, dan menghapus records serta mencatat perubahan ke activityLogs.\n- Tambahkan data uji hanya bila diperlukan untuk pengujian lokal, lalu beri cara menghapusnya.\n\nBatasan:\n- Jangan membuat antarmuka produk di task ini.\n- Validasi field wajib di lapisan data: judul, status, dan pemilik records.\n\nKriteria selesai:\n- Operasi CRUD dasar berhasil diuji dari sisi backend atau skrip uji.\n- Input yang tidak valid ditolak dengan pesan yang jelas.'
     },
     {
       title: 'Bangun autentikasi dan pembatasan akses',
       tag: '[AKSES]',
+      subtasks: [
+        'Hubungkan alur daftar, masuk, keluar, dan proteksi rute dasbor',
+        'Terapkan pemeriksaan kepemilikan data (ownerUid) di endpoint server',
+        'Tambahkan state loading dan pesan error saat autentikasi gagal'
+      ],
       body:
         'Tambahkan akun dan batas akses untuk proyek ini.\n\nLingkup:\n- Buat alur daftar, masuk, dan keluar dengan penyedia autentikasi yang dipilih di PRD.\n- Lindungi halaman dasbor dan endpoint data agar hanya bisa diakses pengguna yang sudah masuk.\n- Pastikan setiap records terikat pada pemiliknya dan pengguna tidak bisa membaca atau mengubah data milik orang lain.\n- Tampilkan keadaan memuat dan pesan error yang jelas saat proses autentikasi gagal.\n\nBatasan:\n- Jangan menyimpan kata sandi atau token di kode sumber.\n- Jangan membuka data provider atau log pemakaian untuk pengguna umum.\n\nKriteria selesai:\n- Pengguna tanpa sesi diarahkan ke halaman masuk.\n- Permintaan data tanpa izin ditolak oleh server.'
     },
     {
       title: 'Bangun alur CRUD utama',
       tag: '[ALUR]',
+      subtasks: [
+        'Buat halaman ringkasan metrik dan daftar records dengan pencarian serta filter',
+        'Buat form tambah dan edit data dengan validasi dan kunci submit ganda',
+        'Tambahkan dialog konfirmasi hapus dan sinkronkan ulang daftar otomatis'
+      ],
       body:
         'Bangun alur utama aplikasi dari awal sampai akhir.\n\nLingkup:\n- Buat beranda berisi ringkasan jumlah data dan daftar records terbaru.\n- Buat form tambah dan ubah data dengan validasi yang jelas serta tombol simpan yang mencegah kiriman ganda.\n- Buat aksi hapus dengan konfirmasi.\n- Tambahkan pencarian, filter status atau tanggal, dan pengurutan pada daftar data.\n- Setelah data berubah, perbarui daftar dan ringkasan tanpa perlu memuat ulang halaman secara manual.\n\nBatasan:\n- Fokus hanya pada fitur Must di PRD. Jangan menambah ekspor, impor, atau papan kanban di task ini.\n\nKriteria selesai:\n- Pengguna dapat menambah, mencari, mengubah, dan menghapus data melalui alur utama tanpa langkah buntu.'
     }
@@ -149,18 +165,33 @@ const TYPE_TASKS: Record<ProjectTypeId, TaskTemplate[]> = {
     {
       title: 'Siapkan penyimpanan lokal dan antrean sinkronisasi',
       tag: '[DATA]',
+      subtasks: [
+        'Buat model lokal users, items, dan reminders di penyimpanan perangkat',
+        'Implementasikan antrean perubahan lokal (synced, pending, conflict)',
+        'Pastikan data tetap terbaca saat aplikasi dibuka ulang tanpa koneksi'
+      ],
       body:
         'Buat lapisan data lokal untuk aplikasi ponsel ini.\n\nLingkup:\n- Buat model lokal users, items, dan reminders sesuai bagian Struktur data di PRD.\n- Simpan data di penyimpanan perangkat dan pastikan data yang sudah ada tetap terbaca saat offline.\n- Buat antrean perubahan lokal dengan status sinkronisasi untuk items, misalnya synced, pending, atau conflict.\n- Tambahkan data uji hanya untuk pengujian lokal dan jangan memakai data pribadi nyata.\n\nBatasan:\n- Jangan membangun backend atau layar utama di task ini.\n- Jangan mengandalkan koneksi internet untuk membaca data yang sudah tersimpan.\n\nKriteria selesai:\n- Data tetap tampil setelah aplikasi ditutup dan dibuka kembali tanpa koneksi.\n- Perubahan lokal tercatat di antrean dengan status yang benar.'
     },
     {
       title: 'Bangun autentikasi dan sinkronisasi akun',
       tag: '[AKSES]',
+      subtasks: [
+        'Buat layar masuk/daftar dan simpan token di penyimpanan aman perangkat',
+        'Hubungkan antrean lokal ke endpoint sinkronisasi saat koneksi kembali',
+        'Tangani konflik perubahan terbaru dan tampilkan status online/offline'
+      ],
       body:
         'Tambahkan akun dan sinkronisasi data untuk aplikasi ponsel ini.\n\nLingkup:\n- Buat layar daftar, masuk, dan keluar. Simpan token di penyimpanan aman perangkat, bukan di penyimpanan biasa.\n- Hubungkan antrean lokal ke endpoint sinkronisasi. Kirim perubahan saat online lalu perbarui status setiap item.\n- Tangani konflik secara sederhana: perubahan dengan waktu terbaru yang tersimpan dipakai, dan beri penanda bila item perlu ditinjau pengguna.\n- Tampilkan status online atau offline serta pesan error yang jelas.\n\nBatasan:\n- Jangan menaruh rahasia server di aplikasi.\n- Jangan menghapus data lokal yang belum tersinkron saat pengguna keluar.\n\nKriteria selesai:\n- Perubahan yang dibuat saat offline tersinkron setelah koneksi kembali.\n- Pengguna tanpa sesi diarahkan ke layar masuk sebelum mengakses data akun.'
     },
     {
       title: 'Bangun alur utama di ponsel',
       tag: '[ALUR]',
+      subtasks: [
+        'Buat layar awal satu tangan dengan tombol aksi utama minimal 48px',
+        'Selesaikan alur buat, detail, ubah status, dan hapus dalam <= 4 ketukan',
+        'Tambahkan auto-save dan pengingat lokal opsional untuk remindAt'
+      ],
       body:
         'Bangun alur utama aplikasi dari layar awal sampai tugas selesai.\n\nLingkup:\n- Buat layar awal yang menampilkan tugas utama dan tombol aksi utama berukuran besar.\n- Buat alur item dari membuat, melihat detail, mengubah status, sampai menghapus. Kasus umum harus selesai dalam maksimal empat ketukan.\n- Simpan setiap perubahan otomatis dan tampilkan penanda status sinkronisasi.\n- Tambahkan pengingat lokal opsional untuk item yang memiliki remindAt.\n- Pastikan alur nyaman dipakai satu tangan dan tetap berfungsi saat offline.\n\nBatasan:\n- Jangan mengerjakan widget, mode gelap, atau berbagi ringkasan di task ini.\n\nKriteria selesai:\n- Pengguna dapat menyelesaikan tugas utama dari layar awal sampai hasil tersimpan, baik saat online maupun offline.'
     }
@@ -169,18 +200,33 @@ const TYPE_TASKS: Record<ProjectTypeId, TaskTemplate[]> = {
     {
       title: 'Siapkan struktur konten dan data lead',
       tag: '[KONTEN]',
+      subtasks: [
+        'Susun teks hero, manfaat, bukti terverifikasi, dan FAQ dari PRD',
+        'Buat model data leads dan endpoint penerimaan form di backend',
+        'Definisikan aturan validasi field form tanpa klaim palsu'
+      ],
       body:
         'Siapkan fondasi konten dan data untuk halaman kampanye ini.\n\nLingkup:\n- Susun konten halaman dari PRD: hero berisi headline, penjelasan singkat, dan satu CTA; manfaat; bukti yang tersedia; FAQ; serta form.\n- Buat model leads berisi name, contact, message, source, dan createdAt, lalu siapkan endpoint penerimaan form.\n- Jangan mengarang testimoni, jumlah pelanggan, atau klaim tanpa sumber. Jika bukti belum tersedia, siapkan tempat kosong yang jelas untuk diisi pemilik produk.\n- Definisikan aturan validasi field form.\n\nBatasan:\n- Jangan membuat dasbor akun, blog, atau keranjang belanja.\n\nKriteria selesai:\n- Setiap bagian halaman memiliki konten yang bisa ditelusuri sumbernya.\n- Endpoint form siap menerima dan memvalidasi data lead.'
     },
     {
       title: 'Bangun form tindakan utama',
       tag: '[FORM]',
+      subtasks: [
+        'Buat form singkat dengan label nyata dan atribut autocomplete',
+        'Tambahkan validasi klien & server beserta rate limit endpoint',
+        'Tampilkan state mengirim, sukses, dan error di dekat kolom'
+      ],
       body:
         'Bangun form untuk satu tindakan utama halaman ini.\n\nLingkup:\n- Buat form singkat sesuai CTA dengan label nyata, atribut autocomplete, dan pesan bantuan yang jelas.\n- Validasi input di klien dan server. Tolak kiriman kosong atau tidak valid dengan pesan di dekat kolom.\n- Cegah kiriman ganda, lindungi endpoint dengan rate limit sederhana, dan jangan menampilkan data kontak di halaman publik.\n- Tampilkan keadaan mengirim, sukses, dan gagal. Pada keadaan sukses, jelaskan langkah berikutnya tanpa menjanjikan respons instan bila belum ada.\n\nBatasan:\n- Jangan menambah langkah pembayaran atau keranjang belanja.\n- Jangan menampilkan nomor kontak pribadi pengunjung di halaman.\n\nKriteria selesai:\n- Form berhasil mengirim data ke endpoint dan data tersimpan.\n- Pengguna melihat konfirmasi yang jelas setelah pengiriman berhasil.'
     },
     {
       title: 'Bangun hero, manfaat, bukti, dan FAQ',
       tag: '[HALAMAN]',
+      subtasks: [
+        'Implementasikan hero dengan headline utama dan satu CTA menuju form',
+        'Tampilkan 3 manfaat konkret, bagian bukti, dan accordion FAQ',
+        'Optimalkan pemuatan font/aset agar cepat di koneksi 4G dan mobile'
+      ],
       body:
         'Bangun tampilan utama halaman kampanye ini.\n\nLingkup:\n- Buat bagian hero dengan headline utama dari PRD, penjelasan singkat, dan satu tombol CTA yang mengarah ke form.\n- Tampilkan tiga manfaat utama secara konkret, lalu bagian bukti yang hanya memuat informasi terverifikasi.\n- Buat FAQ untuk keberatan utama calon pengguna dan navigasi yang tidak bersaing dengan CTA.\n- Optimalkan gambar dan font agar konten hero tampil cepat pada koneksi 4G.\n\nBatasan:\n- Jangan menambah carousel berat, pop-up otomatis, atau beberapa CTA yang bersaing.\n- Jangan menulis testimoni atau angka yang tidak punya sumber.\n\nKriteria selesai:\n- Halaman dapat dipahami dalam beberapa detik pertama.\n- CTA mudah ditemukan di ponsel dan desktop, dan tidak ada klaim tanpa sumber.'
     }
@@ -189,18 +235,33 @@ const TYPE_TASKS: Record<ProjectTypeId, TaskTemplate[]> = {
     {
       title: 'Siapkan basis pengetahuan dan log percakapan',
       tag: '[PENGETAHUAN]',
+      subtasks: [
+        'Kumpulkan FAQ terverifikasi ke sumber pengetahuan terstruktur',
+        'Buat fungsi pencarian potongan relevan + penanda tidak ditemukan',
+        'Siapkan model conversations, messages, feedback, dan quotas'
+      ],
       body:
         'Siapkan sumber pengetahuan dan lapisan data untuk chatbot ini.\n\nLingkup:\n- Kumpulkan pertanyaan umum yang sudah diverifikasi pemilik produk ke berkas Markdown atau tabel FAQ. Jangan mengisi pengetahuan dengan asumsi.\n- Buat fungsi pemotongan dan pencarian sederhana untuk menemukan potongan pengetahuan yang relevan.\n- Buat model conversations, messages, feedback, dan quotas sesuai PRD.\n- Tandai jawaban yang tidak menemukan potongan pengetahuan yang relevan sebagai belum tahu, bukan dikarang.\n\nBatasan:\n- Jangan memanggil model AI di task ini.\n- Jangan memakai data pribadi nyata di contoh log.\n\nKriteria selesai:\n- Pertanyaan uji yang ada di basis pengetahuan mengembalikan potongan yang relevan.\n- Pertanyaan di luar cakupan ditandai tidak ditemukan.'
     },
     {
       title: 'Bangun gateway AI di backend',
       tag: '[GATEWAY]',
+      subtasks: [
+        'Buat endpoint chat backend dengan API key di environment server',
+        'Terapkan batas panjang input, kuota harian, dan fallback prioritas provider',
+        'Catat status, latensi, serta token dan tangani error dengan pesan ramah'
+      ],
       body:
         'Bangun endpoint backend yang menghubungkan chatbot ke provider AI.\n\nLingkup:\n- Buat endpoint backend yang memanggil provider OpenAI-compatible. Simpan API key hanya di variabel lingkungan server.\n- Batasi panjang input, jumlah pesan per pengguna per hari, dan panjang jawaban.\n- Jika provider gagal, terkena limit, atau timeout, coba provider berikutnya sesuai urutan prioritas lalu catat status, latensi, dan token ke log.\n- Jika semua provider gagal, kembalikan pesan "Server sedang sibuk, coba lagi sebentar." tanpa membocorkan detail internal.\n\nBatasan:\n- Jangan pernah mengirim API key ke frontend.\n- Jangan mengeksekusi instruksi pengguna sebagai perintah sistem.\n\nKriteria selesai:\n- Endpoint mengembalikan jawaban hanya dari konteks yang disetujui.\n- Kuota ditegakkan di server dan kegagalan provider tertangani dengan pesan yang ramah.'
     },
     {
       title: 'Bangun antarmuka obrolan dan alur jawaban',
       tag: '[OBROLAN]',
+      subtasks: [
+        'Buat halaman obrolan dengan riwayat pesan, indikator proses, dan input mobile-friendly',
+        'Tambahkan saran pertanyaan awal, rujukan sumber, dan tombol eskalasi manusia',
+        'Tangani state kosong, memuat, error, coba lagi, serta peringatan privasi input'
+      ],
       body:
         'Bangun antarmuka obrolan untuk chatbot ini.\n\nLingkup:\n- Buat halaman obrolan dengan riwayat pesan, indikator memproses, dan kolom input yang nyaman di ponsel.\n- Tampilkan pertanyaan saran di awal percakapan dan tombol eskalasi ke kontak resmi saat bot tidak yakin atau pengguna meminta bantuan manusia.\n- Tampilkan peringatan singkat agar pengguna tidak memasukkan data rahasia sebelum mulai menulis.\n- Hubungkan antarmuka ke endpoint gateway, lalu tangani keadaan kosong, memuat, error, dan coba lagi.\n- Pastikan jawaban yang memiliki rujukan menampilkan sumbernya dengan jelas.\n\nBatasan:\n- Jangan menambah panggilan suara, pembayaran, atau integrasi tiket internal di task ini.\n\nKriteria selesai:\n- Pengguna dapat mengirim pertanyaan, membaca jawaban atau eskalasi, dan memulai percakapan baru tanpa kehilangan kendali.'
     }
@@ -835,6 +896,11 @@ export function buildSampleTaskPrompts(prd: PrdDocument): TaskPromptItem[] {
   const setup: TaskTemplate = {
     title: 'Siapkan fondasi proyek',
     tag: '[FONDASI]',
+    subtasks: [
+      'Inisialisasi proyek dan dependensi inti sesuai stack di PRD',
+      'Siapkan struktur folder, variabel lingkungan, dan skrip dev/build',
+      'Verifikasi halaman awal tampil bersih tanpa error konsol'
+    ],
     body:
       `Tugas: siapkan fondasi proyek untuk "${title}", sebuah ${type.noun} yang dibuat berdasarkan PRD.\n\n` +
       'Lingkup:\n' +
@@ -851,6 +917,11 @@ export function buildSampleTaskPrompts(prd: PrdDocument): TaskPromptItem[] {
   const polish: TaskTemplate = {
     title: 'Rapikan antarmuka dan keadaan kosong',
     tag: '[TAMPILAN]',
+    subtasks: [
+      'Uji layout responsif dari 360px hingga desktop tanpa geser horizontal',
+      'Lengkapi state kosong, memuat, error, dan sukses sesuai panduan DESIGN.md',
+      'Verifikasi akses keyboard (Tab, Enter, Escape) dan fokus terlihat'
+    ],
     body:
       `Lengkapi tampilan untuk "${title}" tanpa mengubah alur yang sudah berjalan.\n\n` +
       'Lingkup:\n' +
@@ -869,6 +940,11 @@ export function buildSampleTaskPrompts(prd: PrdDocument): TaskPromptItem[] {
   const harden: TaskTemplate = {
     title: 'Uji validasi, error, dan batas pemakaian',
     tag: '[PENGUJIAN]',
+    subtasks: [
+      'Uji penolakan input kosong, melebihi batas, atau format tidak valid',
+      'Verifikasi tombol coba lagi saat jaringan gagal tanpa menghapus input',
+      'Pastikan aturan kuota dan akses ditegakkan di sisi server'
+    ],
     body:
       `Periksa dan perbaiki penanganan kasus bermasalah untuk "${title}".\n\n` +
       'Lingkup:\n' +
@@ -887,6 +963,11 @@ export function buildSampleTaskPrompts(prd: PrdDocument): TaskPromptItem[] {
   const release: TaskTemplate = {
     title: 'Audit akhir dan siapkan rilis',
     tag: '[RILIS]',
+    subtasks: [
+      'Cocokkan seluruh fitur Must dengan implementasi dan pastikan tanpa scope creep',
+      'Audit kebersihan kode dari rahasia/API key di frontend dan log',
+      'Perbarui README cara jalan, env var, dan jalankan build verifikasi akhir'
+    ],
     body:
       `Lakukan pemeriksaan akhir terhadap PRD untuk "${title}".\n\n` +
       'Lingkup:\n' +
@@ -914,7 +995,260 @@ export function buildSampleTaskPrompts(prd: PrdDocument): TaskPromptItem[] {
       num: String(n).padStart(2, '0'),
       title: task.title,
       tag: task.tag,
-      text: preamble + task.body + closing
+      text: preamble + task.body + closing,
+      subtasks: task.subtasks.map((subTitle, subIdx) => ({
+        id: `s${subIdx + 1}`,
+        title: subTitle
+      }))
     };
   });
 }
+
+function escapeHtmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function buildSampleDesignCanvasHtml(
+  prd: PrdDocument,
+  stylePreset: DesignStylePreset = 'editorial',
+  direction = '',
+  revisionPrompt = ''
+): string {
+  const preset =
+    DESIGN_STYLE_PRESETS.find((item) => item.id === stylePreset) ?? DESIGN_STYLE_PRESETS[2];
+  const safeTitle = escapeHtmlText(prd.title || 'Produk Contoh');
+  const safeSubtitle = escapeHtmlText(
+    revisionPrompt.trim() ||
+      direction.trim() ||
+      'Pratinjau interaktif antarmuka utama yang diturunkan langsung dari DESIGN.md & PRD.'
+  );
+
+  return `<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${safeTitle} · Live Design Canvas</title>
+<style>
+  :root {
+    --bg: ${preset.palette.bg};
+    --surface: ${preset.palette.surface};
+    --ink: ${preset.palette.ink};
+    --muted: ${preset.palette.muted};
+    --line: ${preset.palette.border};
+    --accent: ${preset.palette.accent};
+    --accent-hover: ${preset.palette.accentHover};
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+    line-height: 1.5;
+  }
+  .shell {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 20px 18px 40px;
+  }
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .brand {
+    font-weight: 700;
+    font-size: 1rem;
+    letter-spacing: -0.02em;
+  }
+  .tag {
+    display: inline-block;
+    padding: 3px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .hero {
+    padding: 24px 0 20px;
+  }
+  .hero h1 {
+    margin: 0 0 8px;
+    font-size: clamp(1.5rem, 3vw, 2.1rem);
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+  }
+  .hero p {
+    margin: 0;
+    color: var(--muted);
+    max-width: 60ch;
+    font-size: 0.94rem;
+  }
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+    margin: 18px 0 22px;
+  }
+  .metric-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .metric-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--muted);
+  }
+  .metric-val {
+    display: block;
+    margin-top: 6px;
+    font-size: 1.4rem;
+    font-weight: 700;
+  }
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px;
+  }
+  .panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .tabs {
+    display: inline-flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .tab {
+    min-height: 36px;
+    padding: 6px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tab.is-active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .cta {
+    min-height: 38px;
+    padding: 8px 14px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .cta:hover { background: var(--accent-hover); }
+  .rows {
+    display: grid;
+    gap: 8px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .row small { color: var(--muted); display: block; font-size: 12px; }
+  .amount { font-weight: 700; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <span class="brand">${safeTitle}</span>
+      <span class="tag">${escapeHtmlText(preset.label)}</span>
+    </header>
+    <section class="hero">
+      <h1>Ringkasan aktivitas hari ini</h1>
+      <p>${safeSubtitle}</p>
+    </section>
+    <section class="metrics">
+      <div class="metric-card">
+        <span class="metric-label">Total Bulan Ini</span>
+        <strong class="metric-val" id="total-val">Rp 1.240.000</strong>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Batas Mingguan</span>
+        <strong class="metric-val">68% terpakai</strong>
+      </div>
+      <div class="metric-card">
+        <span class="metric-label">Catatan Tercatat</span>
+        <strong class="metric-val" id="count-val">3 item</strong>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <div class="tabs" role="tablist">
+          <button class="tab is-active" data-filter="all" type="button">Semua</button>
+          <button class="tab" data-filter="makan" type="button">Makan</button>
+          <button class="tab" data-filter="kuliah" type="button">Kuliah</button>
+        </div>
+        <button class="cta" id="add-sample" type="button">+ Catat cepat</button>
+      </div>
+      <div class="rows" id="list"></div>
+    </section>
+  </div>
+  <script>
+    var items = [
+      { title: 'Makan siang kantin', cat: 'makan', date: 'Hari ini, 12:15', amount: 22000 },
+      { title: 'Print tugas praktikum', cat: 'kuliah', date: 'Hari ini, 09:40', amount: 15000 },
+      { title: 'Kopi belajar malam', cat: 'makan', date: 'Kemarin, 20:10', amount: 18000 }
+    ];
+    var filter = 'all';
+    function render() {
+      var list = document.getElementById('list');
+      var filtered = items.filter(function(i) { return filter === 'all' || i.cat === filter; });
+      list.innerHTML = filtered.map(function(i) {
+        return '<div class="row"><div><strong>' + i.title + '</strong><small>' + i.date + ' · ' + i.cat + '</small></div><span class="amount">Rp ' + i.amount.toLocaleString('id-ID') + '</span></div>';
+      }).join('');
+      document.getElementById('count-val').textContent = items.length + ' item';
+    }
+    document.querySelectorAll('.tab').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        document.querySelectorAll('.tab').forEach(function(b) { b.classList.remove('is-active'); });
+        btn.classList.add('is-active');
+        filter = btn.getAttribute('data-filter');
+        render();
+      });
+    });
+    document.getElementById('add-sample').addEventListener('click', function() {
+      items.unshift({ title: 'Catatan cepat baru', cat: 'kuliah', date: 'Baru saja', amount: 12000 });
+      render();
+    });
+    render();
+  </script>
+</body>
+</html>`;
+}
+

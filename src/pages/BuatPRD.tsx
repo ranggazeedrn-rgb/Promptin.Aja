@@ -1,20 +1,31 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent
+} from 'react';
 import {
   ArrowRight,
   ArrowUp,
+  ChevronDown,
   FileText,
   MessageSquare,
   Paintbrush,
   Plus,
-  RotateCcw
+  RotateCcw,
+  X
 } from 'lucide-react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatedHeading } from '../components/AnimatedHeading';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
 import { AuthDialog } from '../components/AuthDialog';
+import { ModelSelector } from '../components/ModelSelector';
 import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
+import { useToast } from '../hooks/useToast';
 import { DESIGN_STYLE_PRESETS } from '../lib/export-builders';
 import { truncate } from '../lib/formatters';
 import { PROJECT_TYPE_ORDER, PROJECT_TYPES, SAMPLE_IDEA } from '../lib/project-data';
@@ -27,6 +38,10 @@ interface StudioRouteState {
   initialIdea?: string;
   initialProjectType?: ProjectTypeId;
 }
+
+const MAX_IDEA_LENGTH = 2000;
+const MAX_IDEA_WARNING =
+  'Batas maksimal 2.000 karakter tercapai. Ringkas sedikit idemu agar hasil lebih fokus.';
 
 const STUDIO_TABS: ReadonlyArray<{
   id: StudioMode;
@@ -59,11 +74,11 @@ const CHAT_STARTERS: ReadonlyArray<string> = [
   'Bagaimana struktur data paling aman untuk aplikasi manajemen inventaris tim kecil?'
 ];
 
-const CHAT_ROLE_CHOICES: ReadonlyArray<{ id: ChatRoleId; label: string }> = [
-  { id: 'general', label: 'Konsultan PRD' },
-  { id: 'fast', label: 'Asisten Kilat' },
-  { id: 'reasoning', label: 'Arsitek Sistem' },
-  { id: 'interactive', label: 'Desainer Alur' }
+const CHAT_ROLE_CHOICES: ReadonlyArray<{ id: ChatRoleId; label: string; desc: string }> = [
+  { id: 'general', label: 'Konsultan PRD', desc: 'Diskusi terstruktur dari ide ke spesifikasi.' },
+  { id: 'fast', label: 'Asisten Kilat', desc: 'Jawaban ringkas dan langsung ke inti.' },
+  { id: 'reasoning', label: 'Arsitek Sistem', desc: 'Analisis struktur data, alur, dan risiko.' },
+  { id: 'interactive', label: 'Desainer Alur', desc: 'Eksplorasi pengalaman pengguna dan layar.' }
 ];
 
 function resolveProjectType(raw: string | null | undefined): ProjectTypeId {
@@ -86,6 +101,7 @@ export function BuatPRD() {
   const navigate = useNavigate();
   const { user, ensureAnonymous } = useAuth();
   const { draft, prds, quota, createDraft, setDraft, syncQuota } = usePrdStore();
+  const { showToast } = useToast();
 
   const routeState = (location.state as StudioRouteState | null) ?? null;
   const initialType = resolveProjectType(
@@ -96,14 +112,17 @@ export function BuatPRD() {
   const [projectType, setProjectType] = useState<ProjectTypeId>(initialType);
   const [designPreset, setDesignPreset] = useState<DesignStylePreset>('otomatis');
   const [chatRoleId, setChatRoleId] = useState<ChatRoleId>('general');
-  const [idea, setIdea] = useState(() => routeState?.initialIdea?.trim() || '');
+  const [idea, setIdea] = useState(() => (routeState?.initialIdea?.trim() || '').slice(0, MAX_IDEA_LENGTH));
   const [ideaError, setIdeaError] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
 
   const ideaInputRef = useRef<HTMLTextAreaElement | null>(null);
   const formErrorRef = useRef<HTMLParagraphElement | null>(null);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const maxLimitWarnedRef = useRef(false);
 
   useEffect(() => {
     const paramType = searchParams.get('template');
@@ -114,7 +133,7 @@ export function BuatPRD() {
 
   useEffect(() => {
     if (routeState?.initialIdea) {
-      setIdea(routeState.initialIdea.trim());
+      setIdea(routeState.initialIdea.trim().slice(0, MAX_IDEA_LENGTH));
       if (routeState.initialProjectType) {
         setProjectType(resolveProjectType(routeState.initialProjectType));
       }
@@ -123,23 +142,48 @@ export function BuatPRD() {
     }
   }, [routeState?.initialIdea, routeState?.initialProjectType, location.pathname, location.search, navigate]);
 
+  // Auto-clear brief validation alert after a short delay
+  useEffect(() => {
+    if (!ideaError) return;
+    const timer = window.setTimeout(() => {
+      setIdeaError('');
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [ideaError]);
+
+  // Close custom dropdown on outside click or Escape key
+  useEffect(() => {
+    if (!dropdownOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target;
+      if (target instanceof Node && dropdownRef.current && !dropdownRef.current.contains(target)) {
+        setDropdownOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [dropdownOpen]);
+
   const selectedType = PROJECT_TYPES[projectType];
+  const selectedRole =
+    CHAT_ROLE_CHOICES.find((role) => role.id === chatRoleId) ?? CHAT_ROLE_CHOICES[0];
   const activeTab = STUDIO_TABS.find((t) => t.id === studioMode) ?? STUDIO_TABS[0];
   const activeDesignMeta =
     DESIGN_STYLE_PRESETS.find((item) => item.id === designPreset) ?? DESIGN_STYLE_PRESETS[0];
   const greetingName = getGreetingName(user?.email, Boolean(user?.isAnonymous ?? true));
-
-  const trimmedLength = idea.trim().length;
-  const minLength = studioMode === 'chat' ? 3 : 20;
-  const remainingCharsNeeded = Math.max(0, minLength - trimmedLength);
-  const readinessText =
-    remainingCharsNeeded > 0
-      ? studioMode === 'chat'
-        ? 'Min. 3 karakter'
-        : 'Min. 20 karakter'
-      : studioMode === 'chat'
-        ? 'Siap dikirim'
-        : 'Siap dilanjutkan';
 
   const latestPrd = prds
     .slice()
@@ -149,18 +193,48 @@ export function BuatPRD() {
         new Date(a.updatedAt || a.createdAt).getTime()
     )[0];
 
+  const notifyMaxLengthIfReached = (length: number) => {
+    if (length >= MAX_IDEA_LENGTH) {
+      if (!maxLimitWarnedRef.current) {
+        maxLimitWarnedRef.current = true;
+        showToast(MAX_IDEA_WARNING);
+      }
+    } else {
+      maxLimitWarnedRef.current = false;
+    }
+  };
+
+  const handleIdeaChange = (nextRaw: string) => {
+    const nextVal = nextRaw.slice(0, MAX_IDEA_LENGTH);
+    setIdea(nextVal);
+    if (ideaError) setIdeaError('');
+    if (submitError) setSubmitError('');
+    notifyMaxLengthIfReached(nextVal.length);
+  };
+
+  const handleIdeaPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = event.clipboardData.getData('text');
+    if (!pasted) return;
+    const el = event.currentTarget;
+    const selectionLen = (el.selectionEnd ?? 0) - (el.selectionStart ?? 0);
+    const projectedLength = idea.length - selectionLen + pasted.length;
+    if (projectedLength >= MAX_IDEA_LENGTH) {
+      window.setTimeout(() => {
+        notifyMaxLengthIfReached(MAX_IDEA_LENGTH);
+      }, 0);
+    }
+  };
+
   const handleFillSample = () => {
     if (studioMode === 'chat') {
-      setIdea(CHAT_STARTERS[0]);
+      handleIdeaChange(CHAT_STARTERS[0]);
     } else if (studioMode === 'design') {
-      setIdea(
+      handleIdeaChange(
         `${SAMPLE_IDEA} Nuansa visual ${activeDesignMeta.label.toLowerCase()} dengan fokus keterbacaan cepat di layar desktop dan ponsel.`
       );
     } else {
-      setIdea(SAMPLE_IDEA);
+      handleIdeaChange(SAMPLE_IDEA);
     }
-    setIdeaError('');
-    setSubmitError('');
     ideaInputRef.current?.focus();
   };
 
@@ -168,6 +242,7 @@ export function BuatPRD() {
     if (submitting) return;
     setIdeaError('');
     setSubmitError('');
+    setDropdownOpen(false);
 
     const trimmed = idea.trim();
 
@@ -186,9 +261,23 @@ export function BuatPRD() {
       return;
     }
 
+    if (studioMode === 'design') {
+      if (trimmed.length < 5) {
+        setIdeaError('Tulis arah visual atau konsep desain produk.');
+        ideaInputRef.current?.focus();
+        return;
+      }
+      if (latestPrd) {
+        navigate(`/desain/${latestPrd.id}`);
+      } else {
+        navigate('/desain');
+      }
+      return;
+    }
+
     if (trimmed.length < 20) {
       setIdeaError(
-        'Tulis ide minimal 20 karakter agar konteks PRD jelas. Contoh: aplikasi kasir sederhana untuk satu warung dengan laporan harian.'
+        'Tulis ide minimal 20 karakter agar konteks PRD jelas. Contoh: aplikasi kasir sederhana untuk satu warung.'
       );
       ideaInputRef.current?.focus();
       return;
@@ -202,7 +291,7 @@ export function BuatPRD() {
     }
 
     const finalIdea =
-      studioMode === 'design' && designPreset !== 'otomatis'
+      designPreset !== 'otomatis'
         ? `${trimmed}\n[Arah visual pilihan: ${activeDesignMeta.label} — ${activeDesignMeta.summary}]`
         : trimmed;
 
@@ -210,7 +299,8 @@ export function BuatPRD() {
     try {
       await ensureAnonymous();
       void syncQuota();
-      const res = await requestClarifyQuestions(finalIdea, projectType);
+      const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
+      const res = await requestClarifyQuestions(finalIdea, projectType, activeSlotId);
       const questions = Array.isArray(res.questions) ? res.questions : null;
       const nextDraft = createDraft(finalIdea, projectType, questions);
       setDraft(nextDraft);
@@ -238,6 +328,17 @@ export function BuatPRD() {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();
       void submitStudio();
+      return;
+    }
+    if (
+      idea.length >= MAX_IDEA_LENGTH &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      event.key.length === 1 &&
+      event.currentTarget.selectionStart === event.currentTarget.selectionEnd
+    ) {
+      showToast(MAX_IDEA_WARNING);
     }
   };
 
@@ -283,8 +384,9 @@ export function BuatPRD() {
               <div className="notice notice--warn">
                 <span className="notice__mark" aria-hidden="true" />
                 <div>
-                  <strong>Kuota generate hari ini habis.</strong> Masuk atau buat akun permanen untuk langsung membuka <strong>+2 kuota gratis ekstra</strong> hari ini!
-                  <div className="notice__actions" style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
+                  <strong>Kuota generate hari ini habis.</strong> Masuk atau buat akun permanen untuk
+                  langsung membuka <strong>+2 kuota gratis ekstra</strong> hari ini!
+                  <div className="notice__actions">
                     <button
                       type="button"
                       className="btn btn--primary btn--xs"
@@ -321,6 +423,7 @@ export function BuatPRD() {
                 className={`studio-tab${studioMode === 'plan' ? ' is-active' : ''}`}
                 onClick={() => {
                   setStudioMode('plan');
+                  setDropdownOpen(false);
                   setIdeaError('');
                   setSubmitError('');
                 }}
@@ -337,6 +440,7 @@ export function BuatPRD() {
                 className={`studio-tab${studioMode === 'design' ? ' is-active' : ''}`}
                 onClick={() => {
                   setStudioMode('design');
+                  setDropdownOpen(false);
                   setIdeaError('');
                   setSubmitError('');
                 }}
@@ -353,6 +457,7 @@ export function BuatPRD() {
                 className={`studio-tab${studioMode === 'chat' ? ' is-active' : ''}`}
                 onClick={() => {
                   setStudioMode('chat');
+                  setDropdownOpen(false);
                   setIdeaError('');
                   setSubmitError('');
                 }}
@@ -372,18 +477,15 @@ export function BuatPRD() {
                 className="studio-textarea"
                 id="idea-input"
                 name="idea"
-                maxLength={1200}
+                maxLength={MAX_IDEA_LENGTH}
                 required
                 value={idea}
                 aria-invalid={ideaError ? 'true' : undefined}
                 aria-describedby="idea-error"
                 placeholder={activeTab.placeholder}
                 onKeyDown={handleTextareaKeyDown}
-                onChange={(event) => {
-                  setIdea(event.target.value);
-                  if (ideaError) setIdeaError('');
-                  if (submitError) setSubmitError('');
-                }}
+                onPaste={handleIdeaPaste}
+                onChange={(event) => handleIdeaChange(event.target.value)}
               />
 
               {studioMode === 'design' ? (
@@ -441,6 +543,7 @@ export function BuatPRD() {
                         setIdea('');
                         setIdeaError('');
                         setSubmitError('');
+                        maxLimitWarnedRef.current = false;
                         ideaInputRef.current?.focus();
                       }}
                     >
@@ -449,57 +552,123 @@ export function BuatPRD() {
                     </button>
                   ) : null}
 
-                  {studioMode === 'chat' ? (
-                    <div className="studio-select-wrap">
-                      <label className="sr-only" htmlFor="studio-chat-role">
-                        Pilih peran asisten chat
-                      </label>
-                      <select
-                        id="studio-chat-role"
-                        className="studio-inline-select"
-                        value={chatRoleId}
-                        onChange={(event) => setChatRoleId(event.target.value as ChatRoleId)}
-                      >
-                        {CHAT_ROLE_CHOICES.map((role) => (
-                          <option key={role.id} value={role.id}>
-                            Peran: {role.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ) : (
-                    <div className="studio-select-wrap">
-                      <label className="sr-only" htmlFor="studio-project-type">
-                        Pilih jenis proyek
-                      </label>
-                      <select
-                        id="studio-project-type"
-                        className="studio-inline-select"
-                        value={projectType}
-                        onChange={(event) => {
-                          setProjectType(event.target.value as ProjectTypeId);
-                          setSubmitError('');
-                        }}
-                      >
-                        {PROJECT_TYPE_ORDER.map((id) => (
-                          <option key={id} value={id}>
-                            Template: {PROJECT_TYPES[id].label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                  {/* Custom DESIGN.md Dropdown Popup for Template or Chat Role */}
+                  <div className="studio-dropdown" ref={dropdownRef}>
+                    <button
+                      type="button"
+                      id={studioMode === 'chat' ? 'studio-chat-role' : 'studio-project-type'}
+                      className={`studio-dropdown__trigger${dropdownOpen ? ' is-open' : ''}`}
+                      aria-haspopup="listbox"
+                      aria-expanded={dropdownOpen}
+                      onClick={() => setDropdownOpen((prev) => !prev)}
+                    >
+                      <span className="studio-dropdown__trigger-text">
+                        {studioMode === 'chat'
+                          ? `Peran: ${selectedRole.label}`
+                          : `Template: ${selectedType.label}`}
+                      </span>
+                      <ChevronDown
+                        size={14}
+                        strokeWidth={2}
+                        className="studio-dropdown__chevron"
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {dropdownOpen ? (
+                      <>
+                        <div
+                          className="studio-dropdown__backdrop"
+                          aria-hidden="true"
+                          onClick={() => setDropdownOpen(false)}
+                        />
+                        <div
+                          className="studio-dropdown__menu"
+                          role="listbox"
+                          aria-label={
+                            studioMode === 'chat'
+                              ? 'Pilih peran asisten chat'
+                              : 'Pilih template proyek'
+                          }
+                        >
+                          <div className="studio-dropdown__sheet-head">
+                            <span className="studio-dropdown__sheet-title">
+                              {studioMode === 'chat'
+                                ? 'Pilih peran asisten'
+                                : 'Pilih template proyek'}
+                            </span>
+                            <button
+                              type="button"
+                              className="studio-dropdown__sheet-close"
+                              aria-label="Tutup daftar pilihan"
+                              onClick={() => setDropdownOpen(false)}
+                            >
+                              <X size={16} aria-hidden="true" />
+                            </button>
+                          </div>
+                        {studioMode === 'chat'
+                          ? CHAT_ROLE_CHOICES.map((role) => {
+                              const active = role.id === chatRoleId;
+                              return (
+                                <button
+                                  key={role.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={active}
+                                  className={`studio-dropdown__item${active ? ' is-active' : ''}`}
+                                  onClick={() => {
+                                    setChatRoleId(role.id);
+                                    setDropdownOpen(false);
+                                  }}
+                                >
+                                  <div className="studio-dropdown__item-head">
+                                    <span className="studio-dropdown__item-name">{role.label}</span>
+                                    <span className="studio-dropdown__dot" aria-hidden="true" />
+                                  </div>
+                                  <span className="studio-dropdown__item-desc">{role.desc}</span>
+                                </button>
+                              );
+                            })
+                          : PROJECT_TYPE_ORDER.map((id) => {
+                              const type = PROJECT_TYPES[id];
+                              const active = projectType === type.id;
+                              return (
+                                <button
+                                  key={type.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={active}
+                                  className={`studio-dropdown__item${active ? ' is-active' : ''}`}
+                                  onClick={() => {
+                                    setProjectType(type.id);
+                                    setSubmitError('');
+                                    setDropdownOpen(false);
+                                  }}
+                                >
+                                  <div className="studio-dropdown__item-head">
+                                    <span className="studio-dropdown__item-name">{type.label}</span>
+                                    <span className="studio-dropdown__dot" aria-hidden="true" />
+                                  </div>
+                                  <span className="studio-dropdown__item-desc">
+                                    {type.shortDesc}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
                 </div>
 
                 <div className="studio-toolbar__right">
+                  <ModelSelector compact />
+
                   <span
-                    className={`studio-readiness${remainingCharsNeeded === 0 ? ' is-ready' : ''}`}
-                    aria-live="polite"
+                    className="studio-quota-inline tabular-nums"
+                    aria-label={`Kuota ${quota.remaining} dari ${quota.limit}, reset pukul 00.00`}
                   >
-                    {readinessText}
-                  </span>
-                  <span className="idea-count tabular-nums" id="idea-count" aria-live="polite">
-                    {idea.length} / 1200
+                    Kuota {quota.remaining}/{quota.limit} · Reset 00.00
                   </span>
 
                   <button
@@ -553,7 +722,7 @@ export function BuatPRD() {
             ) : null}
           </form>
 
-          {/* Contextual quick template or starter selector below composer */}
+          {/* Contextual starter prompts only in chat mode */}
           {studioMode === 'chat' ? (
             <section
               key="quick-chat"
@@ -568,8 +737,7 @@ export function BuatPRD() {
                     type="button"
                     className="studio-starter-btn"
                     onClick={() => {
-                      setIdea(starter);
-                      setIdeaError('');
+                      handleIdeaChange(starter);
                       ideaInputRef.current?.focus();
                     }}
                   >
@@ -578,42 +746,7 @@ export function BuatPRD() {
                 ))}
               </div>
             </section>
-          ) : (
-            <fieldset key="quick-templates" className="choice-set studio-quick tab-panel-enter">
-              <legend className="mono studio-quick__label">
-                TEMPLATE PROYEK TERPILIH · {selectedType.label.toUpperCase()}
-              </legend>
-              <div className="studio-template-grid">
-                {PROJECT_TYPE_ORDER.map((id) => {
-                  const type = PROJECT_TYPES[id];
-                  const active = projectType === type.id;
-                  return (
-                    <label
-                      key={type.id}
-                      className={`studio-template-card${active ? ' is-active' : ''}`}
-                    >
-                      <input
-                        className="sr-only"
-                        type="radio"
-                        name="projectType"
-                        value={type.id}
-                        checked={active}
-                        onChange={() => {
-                          setProjectType(type.id);
-                          setSubmitError('');
-                        }}
-                      />
-                      <span className="studio-template-card__top">
-                        <span className="studio-template-card__name">{type.label}</span>
-                        <span className="studio-template-card__dot" aria-hidden="true" />
-                      </span>
-                      <span className="studio-template-card__desc">{type.shortDesc}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            </fieldset>
-          )}
+          ) : null}
 
           {/* Direct discovery strip for trying outputs or resuming recent work */}
           <section className="studio-shortcuts" aria-label="Jalan pintas fitur lain">

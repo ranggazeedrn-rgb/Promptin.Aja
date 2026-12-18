@@ -9,6 +9,7 @@ import { Admin } from './pages/Admin';
 import { BuatPRD } from './pages/BuatPRD';
 import { CaraKerja } from './pages/CaraKerja';
 import { ChatAI } from './pages/ChatAI';
+import { DesignWorkspace } from './pages/DesignWorkspace';
 import { EditorPRD } from './pages/EditorPRD';
 import { FAQ } from './pages/FAQ';
 import { Harga } from './pages/Harga';
@@ -44,11 +45,19 @@ function getPageTitle(pathname: string, search: string): string {
       return 'Riwayat';
     case '/chat':
       return 'Asisten AI';
+    case '/desain':
+    case routeMatchDesain(pathname):
+      return 'Live Design Canvas';
     case '/admin':
       return 'Admin Provider AI';
     default:
       return 'Halaman tidak ditemukan';
   }
+}
+
+function routeMatchDesain(pathname: string): string {
+  if (pathname.startsWith('/desain/')) return '/desain';
+  return pathname;
 }
 
 function AppShell() {
@@ -95,6 +104,8 @@ function AppShell() {
             <Route path="/task-prompt" element={<TaskPrompt />} />
             <Route path="/riwayat" element={<Riwayat />} />
             <Route path="/chat" element={<ChatAI />} />
+            <Route path="/desain" element={<DesignWorkspace />} />
+            <Route path="/desain/:prdId" element={<DesignWorkspace />} />
             <Route path="/admin" element={<Admin />} />
             <Route path="*" element={<NotFound />} />
           </Routes>

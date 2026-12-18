@@ -1,0 +1,114 @@
+{
+  "entities": {
+    "PrdDocument": {
+      "title": "PRD Document",
+      "description": "Primary product requirements document created by a user or guest session.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerAnonId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "projectType": {
+          "type": "string",
+          "enum": ["web-crud", "mobile-app", "landing-page", "chatbot"]
+        },
+        "idea": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "answers": { "type": "object" },
+        "skipped": { "type": "object" },
+        "sections": { "type": "array" },
+        "currentVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerAnonId",
+        "title",
+        "projectType",
+        "idea",
+        "sections",
+        "currentVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrdVersion": {
+      "title": "PRD Version",
+      "description": "Version snapshot belonging to a PRD document.",
+      "type": "object",
+      "properties": {
+        "prdId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerAnonId": { "type": "string", "maxLength": 128 },
+        "versionNumber": { "type": "integer" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "note": { "type": "string", "maxLength": 300 },
+        "sections": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["prdId", "ownerAnonId", "versionNumber", "label", "sections", "createdAt"]
+    },
+    "ChatSession": {
+      "title": "Chat Session",
+      "description": "AI Assistant conversation thread with optional attached PRD context.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "roleId": {
+          "type": "string",
+          "enum": ["general", "fast", "reasoning", "interactive", "custom"]
+        },
+        "customInstruction": { "type": "string", "maxLength": 1500 },
+        "attachedPrdId": { "type": "string", "maxLength": 128 },
+        "messages": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "roleId",
+        "attachedPrdId",
+        "messages",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AiSlot": {
+      "title": "AI Model Slot",
+      "description": "Configurable AI model slot tier mapping managed in admin dashboard.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "label": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 200 },
+        "tier": { "type": "string", "enum": ["free", "pro"] },
+        "providerId": { "type": "string", "maxLength": 128 },
+        "modelId": { "type": "string", "maxLength": 128 },
+        "enabled": { "type": "boolean" },
+        "order": { "type": "integer" }
+      },
+      "required": ["id", "label", "tier", "enabled", "order"]
+    }
+  },
+  "firestore": {
+    "/prds/{prdId}": {
+      "schema": { "$ref": "#/entities/PrdDocument" },
+      "description": "User and guest PRD documents scoped by ownerAnonId."
+    },
+    "/prdVersions/{versionId}": {
+      "schema": { "$ref": "#/entities/PrdVersion" },
+      "description": "Immutable PRD version snapshots scoped by ownerAnonId."
+    },
+    "/chatSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ChatSession" },
+      "description": "User AI assistant chat sessions synced for authenticated accounts."
+    },
+    "/aiSlots/{slotId}": {
+      "schema": { "$ref": "#/entities/AiSlot" },
+      "description": "Server-side configurable AI model slot tiers."
+    }
+  }
+}

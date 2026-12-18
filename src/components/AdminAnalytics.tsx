@@ -58,6 +58,7 @@ const KIND_LABELS: Record<UsageLogDto['kind'], string> = {
   regenerate: 'Regenerate Bagian',
   tasks: 'Task Prompt',
   export: 'Ekspor',
+  design: 'Live Canvas',
   chat: 'Chatbot Gemini',
   test: 'Uji Koneksi'
 };

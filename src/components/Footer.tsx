@@ -64,11 +64,9 @@ export function Footer() {
         <div className="footer-bottom">
           <span className="mono">© {year} PROMPTIN.AJA</span>
           <div className="footer-bottom__links">
-            <Link to="/harga">Harga &amp; Kuota</Link>
-            <Link to="/buat">Buat PRD</Link>
-            <Link to="/chat">Asisten AI</Link>
-            <Link to="/riwayat">Riwayat</Link>
-            <Link to="/admin">Admin</Link>
+            <Link to="/cara-kerja">Cara Kerja</Link>
+            <Link to="/harga">Harga</Link>
+            <Link to="/faq">Tanya Jawab</Link>
             <a
               href="#beranda"
               onClick={(event) => {

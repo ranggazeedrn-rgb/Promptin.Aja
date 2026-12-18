@@ -1,9 +1,24 @@
+import {
+  Eye,
+  FileCode,
+  FileText,
+  RotateCcw,
+  Sparkles
+} from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { FileCode, FileText, RotateCcw, Sparkles } from 'lucide-react';
+import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
 import { copyText, downloadMarkdownFile } from '../lib/clipboard';
-import { buildExportDoc, DESIGN_STYLE_PRESETS } from '../lib/export-builders';
-import { requestAgentExport, requestDesignExport } from '../services/api';
+import {
+  buildExportDoc,
+  buildSampleDesignCanvasHtml,
+  DESIGN_STYLE_PRESETS
+} from '../lib/export-builders';
+import {
+  requestAgentExport,
+  requestDesignCanvas,
+  requestDesignExport
+} from '../services/api';
 import type {
   DesignStylePreset,
   ExportDocument,
@@ -12,6 +27,7 @@ import type {
   PrdSection
 } from '../types';
 import { Dialog } from './Dialog';
+import { SpatialDesignCanvas } from './SpatialDesignCanvas';
 
 interface ExportDialogProps {
   open: boolean;
@@ -22,6 +38,8 @@ interface ExportDialogProps {
   initialTab?: ExportKind;
 }
 
+type DesignViewMode = 'doc' | 'canvas';
+
 const TABS: ReadonlyArray<{ kind: ExportKind; label: string; desc: string }> = [
   {
     kind: 'prd',
@@ -31,7 +49,7 @@ const TABS: ReadonlyArray<{ kind: ExportKind; label: string; desc: string }> = [
   {
     kind: 'design',
     label: 'DESIGN.md',
-    desc: 'Sistem desain, tipografi, warna, dan aturan layout visual untuk UI/UX.'
+    desc: 'Sistem desain, tipografi, warna, aturan layout visual, serta Live Design Canvas.'
   },
   {
     kind: 'agents',
@@ -53,6 +71,7 @@ export function ExportDialog({
   versionNumber,
   initialTab = 'prd'
 }: ExportDialogProps) {
+  const { setQuotaFromServer } = usePrdStore();
   const { showToast } = useToast();
   const [active, setActive] = useState<ExportKind>(initialTab);
   const [designPreset, setDesignPreset] = useState<DesignStylePreset | null>(null);
@@ -60,11 +79,21 @@ export function ExportDialog({
   const [loadingKind, setLoadingKind] = useState<ExportKind | null>(null);
   const [generatedDocs, setGeneratedDocs] = useState<Partial<Record<ExportKind, ExportDocument>>>({});
 
-  // Reset generated docs when switching to a different PRD or version
+  // Live Design Canvas state (never auto-generated on tab open)
+  const [designViewMode, setDesignViewMode] = useState<DesignViewMode>('doc');
+  const [canvasHtml, setCanvasHtml] = useState('');
+  const [canvasRevision, setCanvasRevision] = useState('');
+  const [canvasLoading, setCanvasLoading] = useState(false);
+  const [canvasError, setCanvasError] = useState<string | null>(null);
+
+  // Reset generated docs & canvas when switching to a different PRD or version
   useEffect(() => {
     setGeneratedDocs({});
     setDesignPreset(null);
     setDesignDirection('');
+    setCanvasHtml('');
+    setCanvasRevision('');
+    setCanvasError(null);
   }, [prd.id, versionNumber]);
 
   // Sync initial tab when dialog opens without triggering any AI calls
@@ -72,6 +101,8 @@ export function ExportDialog({
     if (!open) return;
     setActive(initialTab);
     setLoadingKind(null);
+    setDesignViewMode('doc');
+    setCanvasError(null);
   }, [open, initialTab]);
 
   const activeTabMeta = TABS.find((t) => t.kind === active) || TABS[0];
@@ -82,6 +113,16 @@ export function ExportDialog({
   const hasDoc = active === 'prd' ? true : Boolean(activeGeneratedDoc);
   const doc: ExportDocument | null = active === 'prd' ? prdDoc : activeGeneratedDoc || null;
   const isLoading = loadingKind === active;
+  const isCanvasMode = active === 'design' && designViewMode === 'canvas';
+
+  const effectivePresetId: DesignStylePreset = designPreset || 'editorial';
+
+  const designSummaryDoc =
+    generatedDocs.design ||
+    buildExportDoc('design', prd, sections, versionNumber, {
+      stylePreset: effectivePresetId,
+      direction: designDirection
+    });
 
   const canGenerateDesign =
     Boolean(designPreset || designDirection.trim()) && loadingKind !== 'design';
@@ -113,12 +154,14 @@ export function ExportDialog({
         return;
       }
 
+      const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
       const res = await requestDesignExport({
         title: prd.title,
         projectType: prd.projectType,
         sections,
         stylePreset: presetToApply,
-        direction: directionToApply
+        direction: directionToApply,
+        slotId: activeSlotId
       });
 
       const base = buildExportDoc('design', prd, sections, versionNumber, {
@@ -148,6 +191,61 @@ export function ExportDialog({
     }
   };
 
+  const handleGenerateCanvas = async (event?: FormEvent) => {
+    if (event) event.preventDefault();
+    if (canvasLoading) return;
+
+    const presetToApply = designPreset || 'editorial';
+    const directionToApply = designDirection.trim();
+    const revisionToApply = canvasRevision.trim();
+
+    setCanvasError(null);
+    setCanvasLoading(true);
+
+    try {
+      if (prd.sample) {
+        const sampleHtml = buildSampleDesignCanvasHtml(
+          prd,
+          presetToApply,
+          directionToApply,
+          revisionToApply
+        );
+        setCanvasHtml(sampleHtml);
+        showToast('Pratinjau Live Design Canvas contoh siap.');
+        return;
+      }
+
+      const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
+      const res = await requestDesignCanvas({
+        title: prd.title,
+        projectType: prd.projectType,
+        sections,
+        stylePreset: presetToApply,
+        direction: directionToApply,
+        designMd: designSummaryDoc.content,
+        revisionPrompt: revisionToApply,
+        slotId: activeSlotId
+      });
+
+      if (res.quota) {
+        setQuotaFromServer(res.quota);
+      }
+      setCanvasHtml(res.html);
+      showToast(
+        canvasHtml ? 'Live Design Canvas diperbarui.' : 'Live Design Canvas berhasil dibuat.'
+      );
+    } catch (error) {
+      const msg =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Gagal merender Live Design Canvas. Silakan coba lagi.';
+      setCanvasError(msg);
+      showToast(msg);
+    } finally {
+      setCanvasLoading(false);
+    }
+  };
+
   const handleGenerateAgentDoc = async (kind: 'agents' | 'claude') => {
     const tabInfo = TABS.find((t) => t.kind === kind);
     const label = tabInfo?.label || kind.toUpperCase();
@@ -161,11 +259,13 @@ export function ExportDialog({
         return;
       }
 
+      const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
       const res = await requestAgentExport({
         format: kind,
         title: prd.title,
         projectType: prd.projectType,
-        sections
+        sections,
+        slotId: activeSlotId
       });
 
       const base = buildExportDoc(kind, prd, sections, versionNumber);
@@ -189,6 +289,18 @@ export function ExportDialog({
   };
 
   const handleCopy = () => {
+    if (isCanvasMode) {
+      if (!canvasHtml) return;
+      copyText(canvasHtml)
+        .then(() => {
+          showToast('Kode HTML Live Design Canvas disalin ke papan klip.');
+        })
+        .catch(() => {
+          showToast('Gagal menyalin HTML otomatis.');
+        });
+      return;
+    }
+
     if (!doc) return;
     copyText(doc.content)
       .then(() => {
@@ -205,191 +317,301 @@ export function ExportDialog({
     showToast(`${doc.filename} diunduh.`);
   };
 
+  const handleCopyDesignDoc = () => {
+    copyText(designSummaryDoc.content)
+      .then(() => {
+        showToast('DESIGN.md disalin ke papan klip.');
+      })
+      .catch(() => {
+        showToast('Gagal menyalin DESIGN.md otomatis.');
+      });
+  };
+
+  const handleDownloadDesignDoc = () => {
+    downloadMarkdownFile(designSummaryDoc.filename, designSummaryDoc.content);
+    showToast(`${designSummaryDoc.filename} diunduh.`);
+  };
+
+  const handleCopyCanvasHtml = () => {
+    if (!canvasHtml) return;
+    copyText(canvasHtml)
+      .then(() => {
+        showToast('HTML Live Design Canvas disalin ke papan klip.');
+      })
+      .catch(() => {
+        showToast('Gagal menyalin HTML otomatis.');
+      });
+  };
+
+  const handleDownloadCanvasHtml = () => {
+    if (!canvasHtml) return;
+    const safeSlug =
+      prd.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'promptin-aja';
+    const filename = `${safeSlug}-canvas.html`;
+    const blob = new Blob([canvasHtml], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 1000);
+    showToast(`${filename} diunduh.`);
+  };
+
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      eyebrow={`EKSPOR · VERSI ${versionNumber}${prd.sample ? ' · CONTOH' : ''}`}
-      title="Ekspor dokumen PRD & Desain"
-      footer={
-        <div className="export-dialog__foot">
-          <button className="btn btn--ghost btn--sm" type="button" onClick={onClose}>
-            Tutup
-          </button>
-          <button
-            className="btn btn--outline btn--sm"
-            type="button"
-            disabled={!hasDoc || isLoading}
-            onClick={handleCopy}
-            title={!hasDoc ? 'Dokumen belum dibuat' : undefined}
-          >
-            Salin
-          </button>
-          <button
-            className="btn btn--primary btn--sm"
-            type="button"
-            disabled={!hasDoc || isLoading}
-            onClick={handleDownload}
-            title={!hasDoc ? 'Dokumen belum dibuat' : undefined}
-          >
-            {hasDoc && doc ? `Unduh ${doc.filename}` : `Unduh ${activeTabMeta.label}`}
-          </button>
-        </div>
-      }
-    >
-      <div className="dialog__body">
-        <div className="export-tabs" role="group" aria-label="Pilih dokumen ekspor">
-          {TABS.map((tab) => (
-            <button
-              key={tab.kind}
-              className="export-tab"
-              type="button"
-              aria-pressed={tab.kind === active ? 'true' : 'false'}
-              onClick={() => handleTabSelect(tab.kind)}
-            >
-              {tab.label}
+    <>
+      <Dialog
+        open={open && !isCanvasMode}
+        onClose={onClose}
+        eyebrow={`EKSPOR · VERSI ${versionNumber}${prd.sample ? ' · CONTOH' : ''}`}
+        title="Ekspor dokumen PRD & Desain"
+        footer={
+          <div className="export-dialog__foot">
+            <button className="btn btn--ghost btn--sm" type="button" onClick={onClose}>
+              Tutup
             </button>
-          ))}
-        </div>
-
-        {/* Tab DESIGN.md Controls */}
-        {active === 'design' && (
-          <form
-            key="design-gen-panel"
-            className="design-gen tab-panel-enter"
-            onSubmit={handleGenerateDesign}
-            noValidate
-          >
-            <div className="design-gen__head">
-              <span className="mono design-gen__label">PRESET GAYA VISUAL</span>
-              <span className="design-gen__hint">
-                Pilih minimal 1 preset atau isi arahan manual untuk mengaktifkan tombol.
-              </span>
-            </div>
-            <div className="design-gen__presets" role="group" aria-label="Pilih preset gaya DESIGN.md">
-              {DESIGN_STYLE_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className="design-gen__preset"
-                  aria-pressed={designPreset === preset.id ? 'true' : 'false'}
-                  disabled={isLoading}
-                  onClick={() => handlePresetClick(preset.id)}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-            <div className="design-gen__row">
-              <input
-                className="input"
-                type="text"
-                maxLength={240}
-                value={designDirection}
-                onChange={(event) => setDesignDirection(event.target.value)}
-                placeholder="Arahan manual: misal nuansa hijau sage, kartu tabel rapat, ramah mobile..."
-                aria-label="Arahan gaya visual tambahan"
-              />
-              <button
-                className="btn btn--outline btn--sm"
-                type="submit"
-                disabled={!canGenerateDesign}
-              >
-                {isLoading ? (
-                  'Menyusun...'
-                ) : hasDoc ? (
-                  <>
-                    <RotateCcw size={14} style={{ marginRight: '0.35rem' }} />
-                    Buat Ulang DESIGN.md
-                  </>
-                ) : (
-                  <>
-                    <Sparkles size={14} style={{ marginRight: '0.35rem' }} />
-                    Buat DESIGN.md
-                  </>
-                )}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* Loading state indicator */}
-        {isLoading && (
-          <div className="export-loading-state tab-panel-enter">
-            <div className="spinner" aria-hidden="true" />
-            <p className="export-loading-state__text">
-              Menyusun {activeTabMeta.label} melalui AI...
-            </p>
+            <button
+              className="btn btn--outline btn--sm"
+              type="button"
+              disabled={!hasDoc || isLoading}
+              onClick={handleCopy}
+              title={!hasDoc ? 'Dokumen belum dibuat' : undefined}
+            >
+              Salin
+            </button>
+            <button
+              className="btn btn--primary btn--sm"
+              type="button"
+              disabled={!hasDoc || isLoading}
+              onClick={handleDownload}
+              title={!hasDoc ? 'Dokumen belum dibuat' : undefined}
+            >
+              {hasDoc && doc ? `Unduh ${doc.filename}` : `Unduh ${activeTabMeta.label}`}
+            </button>
           </div>
-        )}
-
-        {/* Empty state when document is not yet generated */}
-        {!hasDoc && !isLoading && (
-          <div className="export-empty-state tab-panel-enter">
-            {active === 'design' ? (
-              <FileCode size={36} className="export-empty-state__icon" />
-            ) : (
-              <FileText size={36} className="export-empty-state__icon" />
-            )}
-            <h4 className="export-empty-state__title">Belum dibuat</h4>
-            <p className="export-empty-state__desc">
-              {active === 'design'
-                ? 'Pilih salah satu preset gaya di atas atau ketik arahan visual manual, lalu klik tombol "Buat DESIGN.md" untuk menyusun dokumen ini.'
-                : `Dokumen ${activeTabMeta.label} belum dibuat untuk PRD versi ini. Klik tombol di bawah untuk menyusun dokumen ini.`}
-            </p>
-            {active !== 'design' && (
+        }
+      >
+        <div className="dialog__body">
+          <div className="export-tabs" role="group" aria-label="Pilih dokumen ekspor">
+            {TABS.map((tab) => (
               <button
+                key={tab.kind}
+                className="export-tab"
                 type="button"
-                className="btn btn--primary btn--sm"
-                onClick={() => void handleGenerateAgentDoc(active as 'agents' | 'claude')}
+                aria-pressed={tab.kind === active ? 'true' : 'false'}
+                onClick={() => handleTabSelect(tab.kind)}
               >
-                <Sparkles size={14} style={{ marginRight: '0.35rem' }} />
-                Buat {activeTabMeta.label}
+                {tab.label}
               </button>
-            )}
+            ))}
           </div>
-        )}
 
-        {/* Generated Document Content Preview */}
-        {hasDoc && !isLoading && doc && (
-          <div key={`panel-${active}`} id="export-panel" className="tab-panel-enter">
-            {active !== 'design' && active !== 'prd' && (
-              <div className="export-doc-header">
-                <p className="export-note" id="export-desc">
-                  {doc.description}
-                </p>
+          {/* Mode toggle inside DESIGN.md tab */}
+          {active === 'design' && (
+            <div className="design-mode-bar">
+              <div
+                className="analytics-segmented"
+                role="tablist"
+                aria-label="Mode perancangan DESIGN.md"
+              >
                 <button
                   type="button"
-                  className="btn btn--outline btn--sm"
-                  disabled={isLoading}
-                  onClick={() => void handleGenerateAgentDoc(active as 'agents' | 'claude')}
+                  role="tab"
+                  aria-selected={designViewMode === 'doc'}
+                  className={`analytics-seg-btn${designViewMode === 'doc' ? ' is-active' : ''}`}
+                  onClick={() => setDesignViewMode('doc')}
                 >
-                  <RotateCcw size={14} style={{ marginRight: '0.35rem' }} />
-                  Buat Ulang {activeTabMeta.label}
+                  <FileText size={13} aria-hidden="true" />
+                  Dokumen DESIGN.md
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={designViewMode === 'canvas'}
+                  className={`analytics-seg-btn${designViewMode === 'canvas' ? ' is-active' : ''}`}
+                  onClick={() => setDesignViewMode('canvas')}
+                >
+                  <Eye size={13} aria-hidden="true" />
+                  Live Design Canvas
                 </button>
               </div>
-            )}
-            {(active === 'design' || active === 'prd') && (
-              <p className="export-note" id="export-desc">
-                {doc.description}
-              </p>
-            )}
-            <pre
-              className="export-preview"
-              tabIndex={0}
-              aria-label={`Pratinjau ${doc.filename}`}
-            >
-              {doc.content}
-            </pre>
-            <div className="export-meta">
-              <span>{doc.filename}</span>
-              <span>
-                {doc.content.length.toLocaleString('id-ID')} karakter · versi {versionNumber}
+              <span className="design-mode-bar__hint">
+                Buka ruang kerja spatial canvas penuh layar tanpa auto-generate.
               </span>
             </div>
-          </div>
-        )}
-      </div>
-    </Dialog>
+          )}
+
+          {/* Tab DESIGN.md Document Controls */}
+            {active === 'design' && (
+              <form
+                key="design-gen-panel"
+                className="design-gen tab-panel-enter"
+                onSubmit={handleGenerateDesign}
+                noValidate
+              >
+                <div className="design-gen__head">
+                  <span className="mono design-gen__label">PRESET GAYA VISUAL</span>
+                  <span className="design-gen__hint">
+                    Pilih minimal 1 preset atau isi arahan manual untuk mengaktifkan tombol.
+                  </span>
+                </div>
+                <div
+                  className="design-gen__presets"
+                  role="group"
+                  aria-label="Pilih preset gaya DESIGN.md"
+                >
+                  {DESIGN_STYLE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="design-gen__preset"
+                      aria-pressed={designPreset === preset.id ? 'true' : 'false'}
+                      disabled={isLoading}
+                      onClick={() => handlePresetClick(preset.id)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="design-gen__row">
+                  <input
+                    className="input"
+                    type="text"
+                    maxLength={240}
+                    value={designDirection}
+                    onChange={(event) => setDesignDirection(event.target.value)}
+                    placeholder="Arahan manual: misal nuansa hijau sage, kartu tabel rapat, ramah mobile..."
+                    aria-label="Arahan gaya visual tambahan"
+                  />
+                  <button
+                    className="btn btn--outline btn--sm"
+                    type="submit"
+                    disabled={!canGenerateDesign}
+                  >
+                    {isLoading ? (
+                      'Menyusun...'
+                    ) : hasDoc ? (
+                      <>
+                        <RotateCcw size={14} style={{ marginRight: '0.35rem' }} />
+                        Buat Ulang DESIGN.md
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles size={14} style={{ marginRight: '0.35rem' }} />
+                        Buat DESIGN.md
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Loading state indicator */}
+            {isLoading && (
+              <div className="export-loading-state tab-panel-enter">
+                <div className="spinner" aria-hidden="true" />
+                <p className="export-loading-state__text">
+                  Menyusun {activeTabMeta.label} melalui AI...
+                </p>
+              </div>
+            )}
+
+            {/* Empty state when document is not yet generated */}
+            {!hasDoc && !isLoading && (
+              <div className="export-empty-state tab-panel-enter">
+                {active === 'design' ? (
+                  <FileCode size={36} className="export-empty-state__icon" />
+                ) : (
+                  <FileText size={36} className="export-empty-state__icon" />
+                )}
+                <h4 className="export-empty-state__title">Belum dibuat</h4>
+                <p className="export-empty-state__desc">
+                  {active === 'design'
+                    ? 'Pilih salah satu preset gaya di atas atau ketik arahan visual manual, lalu klik tombol "Buat DESIGN.md" untuk menyusun dokumen ini.'
+                    : `Dokumen ${activeTabMeta.label} belum dibuat untuk PRD versi ini. Klik tombol di bawah untuk menyusun dokumen ini.`}
+                </p>
+                {active !== 'design' && (
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={() => void handleGenerateAgentDoc(active as 'agents' | 'claude')}
+                  >
+                    <Sparkles size={14} style={{ marginRight: '0.35rem' }} />
+                    Buat {activeTabMeta.label}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Generated Document Content Preview */}
+            {hasDoc && !isLoading && doc && (
+              <div key={`panel-${active}`} id="export-panel" className="tab-panel-enter">
+                {active !== 'design' && active !== 'prd' && (
+                  <div className="export-doc-header">
+                    <p className="export-note" id="export-desc">
+                      {doc.description}
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn--outline btn--sm"
+                      disabled={isLoading}
+                      onClick={() => void handleGenerateAgentDoc(active as 'agents' | 'claude')}
+                    >
+                      <RotateCcw size={14} style={{ marginRight: '0.35rem' }} />
+                      Buat Ulang {activeTabMeta.label}
+                    </button>
+                  </div>
+                )}
+                {(active === 'design' || active === 'prd') && (
+                  <p className="export-note" id="export-desc">
+                    {doc.description}
+                  </p>
+                )}
+                <pre
+                  className="export-preview"
+                  tabIndex={0}
+                  aria-label={`Pratinjau ${doc.filename}`}
+                >
+                  {doc.content}
+                </pre>
+                <div className="export-meta">
+                  <span>{doc.filename}</span>
+                  <span>
+                    {doc.content.length.toLocaleString('id-ID')} karakter · versi {versionNumber}
+                  </span>
+                </div>
+              </div>
+            )}
+        </div>
+      </Dialog>
+
+      <SpatialDesignCanvas
+        open={open && isCanvasMode}
+        onClose={() => setDesignViewMode('doc')}
+        prd={prd}
+        sections={sections}
+        presetId={effectivePresetId}
+        onSelectPreset={(nextPreset) => setDesignPreset(nextPreset)}
+        direction={designDirection}
+        designMd={designSummaryDoc.content}
+        canvasHtml={canvasHtml}
+        canvasRevision={canvasRevision}
+        onChangeRevision={setCanvasRevision}
+        canvasLoading={canvasLoading}
+        canvasError={canvasError}
+        onGenerate={handleGenerateCanvas}
+        onCopyDesignMd={handleCopyDesignDoc}
+        onDownloadDesignMd={handleDownloadDesignDoc}
+        onCopyHtml={handleCopyCanvasHtml}
+        onDownloadHtml={handleDownloadCanvasHtml}
+      />
+    </>
   );
 }

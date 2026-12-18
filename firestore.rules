@@ -144,6 +144,75 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(versionId) && existing().ownerAnonId == request.auth.uid;
     }
 
+    function isValidChatSession(data) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'roleId',
+          'attachedPrdId',
+          'messages',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'roleId',
+          'customInstruction',
+          'attachedPrdId',
+          'messages',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.roleId in ['general', 'fast', 'reasoning', 'interactive', 'custom']
+        && (!('customInstruction' in data) || (data.customInstruction is string && data.customInstruction.size() <= 1500))
+        && data.attachedPrdId is string
+        && data.attachedPrdId.size() <= 128
+        && data.messages is list
+        && data.messages.size() <= 60
+        && (data.messages.size() == 0 || data.messages[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /chatSessions/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(sessionId)
+        && isValidChatSession(incoming())
+        && incoming().id == sessionId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(sessionId)
+        && isValidChatSession(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'roleId',
+          'customInstruction',
+          'attachedPrdId',
+          'messages',
+          'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+    }
+
     match /templates/{templateId} {
       allow get: if isValidId(templateId);
       allow list: if true;
@@ -163,6 +232,14 @@ service cloud.firestore {
     }
 
     match /settings/{settingId} {
+      allow read, write: if false;
+    }
+
+    match /skills/{skillId} {
+      allow read, write: if false;
+    }
+
+    match /aiSlots/{slotId} {
       allow read, write: if false;
     }
   }

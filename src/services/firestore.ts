@@ -1,11 +1,13 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
   limit,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
   writeBatch,
@@ -20,7 +22,10 @@ import {
   testFirestoreConnectionOnce,
   waitForAuthReady
 } from '../lib/firebase';
+import { sanitizeRoleId, sortChatSessions } from '../lib/chat-storage';
 import type {
+  ChatMessageItem,
+  ChatSessionRecord,
   PrdDocument,
   PrdSection,
   PrdVersion,
@@ -329,3 +334,117 @@ export async function loadTemplatesFromFirestore(): Promise<TemplateCatalogItem[
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
+
+function sanitizeMessagesForFirestore(messages: ChatMessageItem[]): Array<Record<string, unknown>> {
+  return messages.slice(-60).map((m) => ({
+    id: String(m.id || '').slice(0, 80) || `m_${Date.now().toString(36)}`,
+    role: m.role === 'model' ? 'model' : 'user',
+    text: String(m.text || '').slice(0, 20000),
+    ...(typeof m.thinkingLevel === 'string' && m.thinkingLevel
+      ? { thinkingLevel: m.thinkingLevel.slice(0, 40) }
+      : {}),
+    ...(typeof m.latencyMs === 'number' && Number.isFinite(m.latencyMs)
+      ? { latencyMs: Math.max(0, Math.round(m.latencyMs)) }
+      : {}),
+    createdAt: typeof m.createdAt === 'string' && m.createdAt ? m.createdAt : new Date().toISOString()
+  }));
+}
+
+export async function loadChatSessionsFromFirestore(): Promise<ChatSessionRecord[]> {
+  await waitForAuthReady();
+  if (!db) return [];
+  const currentUser = auth?.currentUser;
+  if (!currentUser || currentUser.isAnonymous) return [];
+
+  const path = 'chatSessions';
+  try {
+    const q = query(
+      collection(db, path),
+      where('ownerId', '==', currentUser.uid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    const items: ChatSessionRecord[] = snap.docs.map((d) => {
+      const data = d.data();
+      const rawMessages = Array.isArray(data.messages) ? (data.messages as ChatMessageItem[]) : [];
+      return {
+        id: typeof data.id === 'string' ? data.id : d.id,
+        ownerId: typeof data.ownerId === 'string' ? data.ownerId : currentUser.uid,
+        title: typeof data.title === 'string' && data.title.trim() ? data.title : 'Chat Baru',
+        roleId: sanitizeRoleId(data.roleId),
+        ...(typeof data.customInstruction === 'string' && data.customInstruction
+          ? { customInstruction: data.customInstruction }
+          : {}),
+        attachedPrdId: typeof data.attachedPrdId === 'string' ? data.attachedPrdId : '',
+        messages: rawMessages,
+        createdAt: toIsoString(data.createdAt),
+        updatedAt: toIsoString(data.updatedAt)
+      };
+    });
+    return sortChatSessions(items);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveChatSessionToFirestore(session: ChatSessionRecord): Promise<void> {
+  await waitForAuthReady();
+  if (!db) return;
+  const currentUser = auth?.currentUser;
+  if (!currentUser || currentUser.isAnonymous) return;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(session.id)) return;
+
+  const ref = doc(db, 'chatSessions', session.id);
+  const title = String(session.title || 'Chat Baru').trim().slice(0, 160) || 'Chat Baru';
+  const roleId = sanitizeRoleId(session.roleId);
+  const customInstruction = String(session.customInstruction || '').slice(0, 1500);
+  const attachedPrdId = String(session.attachedPrdId || '').slice(0, 128);
+  const messages = sanitizeMessagesForFirestore(session.messages);
+
+  const mutableFields = {
+    title,
+    roleId,
+    customInstruction,
+    attachedPrdId,
+    messages,
+    updatedAt: serverTimestamp()
+  };
+
+  try {
+    await updateDoc(ref, mutableFields);
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (code.includes('not-found')) {
+      try {
+        await setDoc(ref, {
+          id: session.id,
+          ownerId: currentUser.uid,
+          ...mutableFields,
+          createdAt: serverTimestamp()
+        });
+        return;
+      } catch (createError) {
+        handleFirestoreError(createError, OperationType.CREATE, `chatSessions/${session.id}`);
+      }
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `chatSessions/${session.id}`);
+  }
+}
+
+export async function deleteChatSessionFromFirestore(sessionId: string): Promise<void> {
+  await waitForAuthReady();
+  if (!db) return;
+  const currentUser = auth?.currentUser;
+  if (!currentUser || currentUser.isAnonymous) return;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(sessionId)) return;
+
+  try {
+    await deleteDoc(doc(db, 'chatSessions', sessionId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `chatSessions/${sessionId}`);
+  }
+}
+
