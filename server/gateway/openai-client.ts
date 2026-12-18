@@ -31,6 +31,7 @@ export interface OpenAICompatibleResult {
   latencyMs: number;
   timedOut: boolean;
   errorReason?: GatewayErrorReason;
+  errorMessage?: string;
 }
 
 export interface OpenAICompatibleModelsResult {
@@ -176,6 +177,23 @@ async function executeOnce(
     const rawText = await response.text();
 
     if (!response.ok) {
+      let errSnippet = `HTTP ${response.status}`;
+      try {
+        const parsedErr = JSON.parse(rawText) as { error?: { message?: unknown }; message?: unknown };
+        const msg =
+          typeof parsedErr?.error?.message === 'string'
+            ? parsedErr.error.message
+            : typeof parsedErr?.message === 'string'
+              ? parsedErr.message
+              : rawText;
+        if (typeof msg === 'string' && msg.trim()) {
+          errSnippet = msg.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]').trim().slice(0, 320);
+        }
+      } catch {
+        if (rawText.trim()) {
+          errSnippet = rawText.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]').trim().slice(0, 320);
+        }
+      }
       return {
         ok: false,
         statusCode: response.status,
@@ -183,7 +201,8 @@ async function executeOnce(
         tokens: 0,
         latencyMs,
         timedOut: false,
-        errorReason: classifyUpstreamError(response.status, rawText)
+        errorReason: classifyUpstreamError(response.status, rawText),
+        errorMessage: errSnippet
       };
     }
 
@@ -197,7 +216,8 @@ async function executeOnce(
         content: '',
         tokens: 0,
         latencyMs,
-        timedOut: false
+        timedOut: false,
+        errorMessage: 'Respons provider bukan JSON yang valid.'
       };
     }
 
@@ -214,7 +234,8 @@ async function executeOnce(
         content: '',
         tokens: totalTokens,
         latencyMs,
-        timedOut: false
+        timedOut: false,
+        errorMessage: 'Respons provider kosong (choices[0].message.content tidak ada).'
       };
     }
 
@@ -235,7 +256,12 @@ async function executeOnce(
       content: '',
       tokens: 0,
       latencyMs,
-      timedOut: isAbort
+      timedOut: isAbort,
+      errorMessage: isAbort
+        ? `Timeout setelah ${latencyMs} ms.`
+        : error instanceof Error
+          ? error.message.slice(0, 320)
+          : 'Gagal menghubungi endpoint provider.'
     };
   } finally {
     clearTimeout(timer);

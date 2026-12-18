@@ -3,6 +3,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import type {
+  AiSlotRecord,
+  AiSlotTier,
+  OutputConfig,
+  OutputTaskConfig,
+  OutputTaskId,
   ProviderRecord,
   PublicProviderDto,
   QuotaEntry,
@@ -16,12 +21,248 @@ import { getAdminFirestore } from './firebase-auth.js';
 
 const MAX_USAGE_LOGS = 200;
 const SETTINGS_DOC_ID = 'global';
+const OUTPUT_CONFIG_DOC_ID = 'outputConfig';
 const VALID_SKILL_CATEGORIES = new Set<SkillCategory>([
   'ui-design',
   'copywriting',
   'architecture',
   'general'
 ]);
+
+export const DEFAULT_AI_SLOTS: AiSlotRecord[] = [
+  {
+    id: 'ringkas',
+    label: 'Ringkas Cepat',
+    description: 'Cocok untuk ringkasan ide kilat',
+    tier: 'free',
+    providerId: '',
+    modelId: '',
+    enabled: true,
+    order: 1
+  },
+  {
+    id: 'cepat',
+    label: 'Analisis Cepat',
+    description: 'Analisis masalah dan persona kilat',
+    tier: 'free',
+    providerId: '',
+    modelId: '',
+    enabled: true,
+    order: 2
+  },
+  {
+    id: 'standar',
+    label: 'Standar Vibe',
+    description: 'Penyusunan PRD standar lengkap',
+    tier: 'free',
+    providerId: '',
+    modelId: '',
+    enabled: true,
+    order: 3
+  },
+  {
+    id: 'arsitek',
+    label: 'Arsitek Teknis Pro',
+    description: 'Perancangan arsitektur sistem dan data mendalam',
+    tier: 'pro',
+    providerId: '',
+    modelId: '',
+    enabled: true,
+    order: 4
+  },
+  {
+    id: 'frontier',
+    label: 'Frontier Frontier Pro',
+    description: 'Deep reasoning dan task prompt tingkat lanjut',
+    tier: 'pro',
+    providerId: '',
+    modelId: '',
+    enabled: true,
+    order: 5
+  }
+];
+
+export const OUTPUT_TASK_IDS: readonly OutputTaskId[] = [
+  'clarify',
+  'prd',
+  'design',
+  'canvas',
+  'agents',
+  'claude',
+  'chat'
+];
+
+export const DEFAULT_OUTPUT_CONFIG: OutputConfig = {
+  globalStyleRules:
+    'Gunakan bahasa Indonesia yang natural, jernih, lugas, dan konkret sesuai konteks pengguna. Hindari kalimat klise promosi atau klaim berlebihan tanpa bukti. Prioritaskan struktur yang langsung dapat dieksekusi oleh developer maupun product builder.',
+  bannedPhrases: [
+    'revolusioner',
+    'tercanggih',
+    'tanpa batas',
+    'buka potensi penuh',
+    'transformasi total',
+    'solusi all-in-one terbaik',
+    'di era digital saat ini'
+  ],
+  tasks: {
+    clarify: { systemPrompt: '', temperature: 0.4, maxTokens: 2048 },
+    prd: { systemPrompt: '', temperature: 0.35, maxTokens: 4096 },
+    design: { systemPrompt: '', temperature: 0.35, maxTokens: 4096 },
+    canvas: { systemPrompt: '', temperature: 0.45, maxTokens: 4096 },
+    agents: { systemPrompt: '', temperature: 0.3, maxTokens: 4096 },
+    claude: { systemPrompt: '', temperature: 0.3, maxTokens: 4096 },
+    chat: { systemPrompt: '', temperature: 0.5, maxTokens: 2048 }
+  }
+};
+
+export function cloneDefaultOutputConfig(): OutputConfig {
+  return {
+    globalStyleRules: DEFAULT_OUTPUT_CONFIG.globalStyleRules,
+    bannedPhrases: DEFAULT_OUTPUT_CONFIG.bannedPhrases.slice(),
+    tasks: {
+      clarify: { ...DEFAULT_OUTPUT_CONFIG.tasks.clarify },
+      prd: { ...DEFAULT_OUTPUT_CONFIG.tasks.prd },
+      design: { ...DEFAULT_OUTPUT_CONFIG.tasks.design },
+      canvas: { ...DEFAULT_OUTPUT_CONFIG.tasks.canvas },
+      agents: { ...DEFAULT_OUTPUT_CONFIG.tasks.agents },
+      claude: { ...DEFAULT_OUTPUT_CONFIG.tasks.claude },
+      chat: { ...DEFAULT_OUTPUT_CONFIG.tasks.chat }
+    }
+  };
+}
+
+function clampTemperature(value: unknown, fallback: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.round(Math.min(1.2, Math.max(0, num)) * 100) / 100;
+}
+
+function clampMaxTokens(value: unknown, fallback: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(8192, Math.max(256, Math.round(num)));
+}
+
+export function sanitizeOutputConfig(raw: unknown): OutputConfig {
+  const base = cloneDefaultOutputConfig();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
+  const obj = raw as Record<string, unknown>;
+
+  if (typeof obj.globalStyleRules === 'string') {
+    base.globalStyleRules = obj.globalStyleRules.trim().slice(0, 2000);
+  }
+
+  if (Array.isArray(obj.bannedPhrases)) {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const item of obj.bannedPhrases) {
+      if (typeof item !== 'string') continue;
+      const clean = item.replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(clean);
+      if (list.length >= 50) break;
+    }
+    base.bannedPhrases = list;
+  }
+
+  if (obj.tasks && typeof obj.tasks === 'object' && !Array.isArray(obj.tasks)) {
+    const rawTasks = obj.tasks as Record<string, unknown>;
+    for (const taskId of OUTPUT_TASK_IDS) {
+      const candidate = rawTasks[taskId];
+      if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue;
+      const rec = candidate as Record<string, unknown>;
+      const def = base.tasks[taskId];
+      base.tasks[taskId] = {
+        systemPrompt:
+          typeof rec.systemPrompt === 'string' ? rec.systemPrompt.trim().slice(0, 2000) : def.systemPrompt,
+        temperature: clampTemperature(rec.temperature, def.temperature),
+        maxTokens: clampMaxTokens(rec.maxTokens, def.maxTokens)
+      };
+    }
+  }
+
+  if (typeof obj.updatedAt === 'string' && obj.updatedAt.trim()) {
+    base.updatedAt = obj.updatedAt.trim();
+  }
+
+  return base;
+}
+
+export function validateOutputConfigInput(raw: unknown):
+  | { ok: true; value: OutputConfig }
+  | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'Payload konfigurasi Output AI harus berupa objek JSON.' };
+  }
+  const obj = raw as Record<string, unknown>;
+
+  if (typeof obj.globalStyleRules !== 'string') {
+    return { ok: false, error: 'globalStyleRules wajib berupa teks.' };
+  }
+  const globalStyleRules = obj.globalStyleRules.trim().slice(0, 2000);
+
+  if (!Array.isArray(obj.bannedPhrases)) {
+    return { ok: false, error: 'bannedPhrases wajib berupa array teks.' };
+  }
+  const seen = new Set<string>();
+  const bannedPhrases: string[] = [];
+  for (const item of obj.bannedPhrases) {
+    if (typeof item !== 'string') {
+      return { ok: false, error: 'Setiap item pada bannedPhrases harus berupa teks.' };
+    }
+    const clean = item.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      bannedPhrases.push(clean);
+    }
+    if (bannedPhrases.length >= 50) break;
+  }
+
+  if (!obj.tasks || typeof obj.tasks !== 'object' || Array.isArray(obj.tasks)) {
+    return { ok: false, error: 'Konfigurasi tasks wajib berupa objek.' };
+  }
+  const rawTasks = obj.tasks as Record<string, unknown>;
+  const tasks = {} as Record<OutputTaskId, OutputTaskConfig>;
+
+  for (const taskId of OUTPUT_TASK_IDS) {
+    const rawTask = rawTasks[taskId];
+    if (!rawTask || typeof rawTask !== 'object' || Array.isArray(rawTask)) {
+      return { ok: false, error: `Konfigurasi untuk tugas "${taskId}" tidak valid.` };
+    }
+    const rec = rawTask as Record<string, unknown>;
+    if (typeof rec.systemPrompt !== 'string') {
+      return { ok: false, error: `systemPrompt untuk "${taskId}" harus berupa teks.` };
+    }
+    const temp = Number(rec.temperature);
+    if (!Number.isFinite(temp) || temp < 0 || temp > 1.2) {
+      return { ok: false, error: `Temperature untuk "${taskId}" harus antara 0 dan 1.2.` };
+    }
+    const maxTokens = Number(rec.maxTokens);
+    if (!Number.isFinite(maxTokens) || maxTokens < 256 || maxTokens > 8192) {
+      return { ok: false, error: `Max tokens untuk "${taskId}" harus antara 256 dan 8192.` };
+    }
+    tasks[taskId] = {
+      systemPrompt: rec.systemPrompt.trim().slice(0, 2000),
+      temperature: Math.round(temp * 100) / 100,
+      maxTokens: Math.round(maxTokens)
+    };
+  }
+
+  return {
+    ok: true,
+    value: {
+      globalStyleRules,
+      bannedPhrases,
+      tasks,
+      updatedAt: new Date().toISOString()
+    }
+  };
+}
 
 export function todayKey(): string {
   try {
@@ -47,6 +288,8 @@ function defaultStore(): ServerStoreData {
     dailyLimit: clampDailyLimit(config.defaultDailyLimit, 5),
     providers: [],
     skills: [],
+    aiSlots: DEFAULT_AI_SLOTS.map((s) => ({ ...s })),
+    outputConfig: cloneDefaultOutputConfig(),
     usageLogs: [],
     quotasByUid: {},
     quotasByIp: {}
@@ -105,6 +348,16 @@ export function sanitizeStore(raw: unknown): ServerStoreData {
             typeof (item as ProviderRecord).model === 'string'
         );
       })
+      .map((item) => ({
+        ...item,
+        ...(Array.isArray(item.availableModels)
+          ? {
+              availableModels: item.availableModels
+                .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+                .slice(0, 200)
+            }
+          : {})
+      }))
       .sort((a, b) => a.priority - b.priority);
   }
 
@@ -145,6 +398,29 @@ export function sanitizeStore(raw: unknown): ServerStoreData {
       })
       .slice(0, MAX_USAGE_LOGS);
   }
+
+  if (Array.isArray(obj.aiSlots)) {
+    const parsedSlots = obj.aiSlots
+      .filter((item): item is AiSlotRecord => {
+        return Boolean(item && typeof item === 'object' && typeof (item as AiSlotRecord).id === 'string');
+      })
+      .map((item, idx) => ({
+        id: item.id,
+        label: typeof item.label === 'string' ? item.label : '',
+        description: typeof item.description === 'string' ? item.description : '',
+        tier: (item.tier === 'pro' ? 'pro' : 'free') as AiSlotTier,
+        providerId: typeof item.providerId === 'string' ? item.providerId : '',
+        modelId: typeof item.modelId === 'string' ? item.modelId : '',
+        enabled: item.enabled !== false,
+        order: Number.isInteger(Number(item.order)) ? Number(item.order) : idx + 1
+      }))
+      .sort((a, b) => a.order - b.order);
+    base.aiSlots = parsedSlots.length > 0 ? parsedSlots : DEFAULT_AI_SLOTS.map((s) => ({ ...s }));
+  } else {
+    base.aiSlots = DEFAULT_AI_SLOTS.map((s) => ({ ...s }));
+  }
+
+  base.outputConfig = sanitizeOutputConfig(obj.outputConfig);
 
   if (obj.quotasByUid && typeof obj.quotasByUid === 'object') {
     base.quotasByUid = obj.quotasByUid as ServerStoreData['quotasByUid'];
@@ -196,10 +472,12 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
 
   try {
     const today = todayKey();
-    const [settingsSnap, providersSnap, skillsSnap, logsSnap, quotasSnap] = await Promise.all([
+    const [settingsSnap, outputConfigSnap, providersSnap, skillsSnap, aiSlotsSnap, logsSnap, quotasSnap] = await Promise.all([
       db.collection('settings').doc(SETTINGS_DOC_ID).get(),
+      db.collection('settings').doc(OUTPUT_CONFIG_DOC_ID).get(),
       db.collection('providers').get(),
       db.collection('skills').get(),
+      db.collection('aiSlots').get(),
       db
         .collection('usageLogs')
         .orderBy('createdAt', 'desc')
@@ -211,6 +489,9 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
     const dailyLimit = settingsSnap.exists
       ? clampDailyLimit(settingsSnap.data()?.dailyLimit, config.defaultDailyLimit)
       : clampDailyLimit(config.defaultDailyLimit, 5);
+    const outputConfig = outputConfigSnap.exists
+      ? sanitizeOutputConfig(outputConfigSnap.data())
+      : cloneDefaultOutputConfig();
 
     const providers: ProviderRecord[] = [];
     for (const docSnap of providersSnap.docs) {
@@ -229,6 +510,13 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
           apiKeyEncrypted: data.apiKeyEncrypted,
           keyMask: typeof data.keyMask === 'string' ? data.keyMask : '...',
           model: data.model,
+          ...(Array.isArray(data.availableModels)
+            ? {
+                availableModels: data.availableModels
+                  .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+                  .slice(0, 200)
+              }
+            : {}),
           priority: Number.isFinite(Number(data.priority)) ? Number(data.priority) : 1,
           isActive: data.isActive !== false,
           dailyLimit: Number.isFinite(Number(data.dailyLimit)) ? Number(data.dailyLimit) : 100,
@@ -266,6 +554,27 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
     }
     skills.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 
+    const aiSlots: AiSlotRecord[] = [];
+    for (const docSnap of aiSlotsSnap.docs) {
+      const data = docSnap.data() as Partial<AiSlotRecord>;
+      if (typeof data.id === 'string') {
+        aiSlots.push({
+          id: data.id,
+          label: typeof data.label === 'string' ? data.label : '',
+          description: typeof data.description === 'string' ? data.description : '',
+          tier: data.tier === 'pro' ? 'pro' : 'free',
+          providerId: typeof data.providerId === 'string' ? data.providerId : '',
+          modelId: typeof data.modelId === 'string' ? data.modelId : '',
+          enabled: data.enabled !== false,
+          order: Number.isInteger(Number(data.order)) ? Number(data.order) : aiSlots.length + 1
+        });
+      }
+    }
+    if (aiSlots.length === 0) {
+      aiSlots.push(...DEFAULT_AI_SLOTS.map((s) => ({ ...s })));
+    }
+    aiSlots.sort((a, b) => a.order - b.order);
+
     const usageLogs: UsageLogRecord[] = [];
     const overflowLogRefs = logsSnap.docs.slice(MAX_USAGE_LOGS).map((d) => d.ref);
     for (const docSnap of logsSnap.docs.slice(0, MAX_USAGE_LOGS)) {
@@ -279,7 +588,12 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
           statusCode: Number(data.statusCode) || 200,
           tokens: Number(data.tokens) || 0,
           latencyMs: Number(data.latencyMs) || 0,
-          createdAt: data.createdAt
+          createdAt: data.createdAt,
+          ...(typeof data.slotId === 'string' && data.slotId ? { slotId: data.slotId } : {}),
+          ...(typeof data.modelId === 'string' && data.modelId ? { modelId: data.modelId } : {}),
+          ...(typeof data.errorMessage === 'string' && data.errorMessage
+            ? { errorMessage: data.errorMessage }
+            : {})
         });
       }
     }
@@ -309,6 +623,8 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
       dailyLimit,
       providers,
       skills,
+      aiSlots,
+      outputConfig,
       usageLogs,
       quotasByUid,
       quotasByIp
@@ -597,6 +913,7 @@ export function toPublicProvider(provider: ProviderRecord): PublicProviderDto {
     baseUrl: provider.baseUrl,
     keyMask: provider.keyMask,
     model: provider.model,
+    ...(Array.isArray(provider.availableModels) ? { availableModels: provider.availableModels } : {}),
     priority: provider.priority,
     isActive: provider.isActive,
     dailyLimit: provider.dailyLimit,
@@ -619,7 +936,10 @@ export async function appendUsageLog(
     kind: entry.kind,
     statusCode: entry.statusCode,
     tokens: entry.tokens,
-    latencyMs: entry.latencyMs
+    latencyMs: entry.latencyMs,
+    ...(entry.slotId ? { slotId: entry.slotId } : {}),
+    ...(entry.modelId ? { modelId: entry.modelId } : {}),
+    ...(entry.errorMessage ? { errorMessage: entry.errorMessage } : {})
   };
   store.usageLogs.unshift(record);
   if (store.usageLogs.length > MAX_USAGE_LOGS) {
@@ -704,6 +1024,28 @@ export async function deleteSkillById(id: string): Promise<boolean> {
   return true;
 }
 
+export async function saveAiSlots(slots: AiSlotRecord[]): Promise<void> {
+  const store = await readStore();
+  store.aiSlots = slots.slice().sort((a, b) => a.order - b.order);
+  memoryStore = store;
+
+  const db = getAdminFirestore();
+  if (db && !firestoreDisabledReason) {
+    try {
+      const batch = db.batch();
+      for (const slot of store.aiSlots) {
+        batch.set(db.collection('aiSlots').doc(slot.id), slot);
+      }
+      await batch.commit();
+      lastLoadedFromFirestoreAt = Date.now();
+      return;
+    } catch (error) {
+      handleFirestoreFallback('saveAiSlots', error);
+    }
+  }
+  writeFileStore(store);
+}
+
 export async function getActiveSkillsPromptContext(
   categories: SkillCategory[],
   maxTotalChars = 4200
@@ -744,5 +1086,77 @@ export async function getActiveSkillsPromptContext(
     chunks.join('\n\n') +
     '\n--- AKHIR PANDUAN SKILL ---'
   );
+}
+
+export async function getOutputConfig(options: { forceRefresh?: boolean } = {}): Promise<OutputConfig> {
+  const store = await readStore(options);
+  return sanitizeOutputConfig(store.outputConfig);
+}
+
+export async function saveOutputConfig(nextConfig: OutputConfig): Promise<OutputConfig> {
+  const sanitized = sanitizeOutputConfig({
+    ...nextConfig,
+    updatedAt: new Date().toISOString()
+  });
+  const store = await readStore();
+  store.outputConfig = sanitized;
+  memoryStore = store;
+
+  const db = getAdminFirestore();
+  if (db && !firestoreDisabledReason) {
+    try {
+      await db.collection('settings').doc(OUTPUT_CONFIG_DOC_ID).set(sanitized);
+      lastLoadedFromFirestoreAt = Date.now();
+      return sanitized;
+    } catch (error) {
+      handleFirestoreFallback('saveOutputConfig', error);
+    }
+  }
+
+  writeFileStore(store);
+  return sanitized;
+}
+
+export async function buildOutputControlContext(
+  taskId: OutputTaskId,
+  skillCategories: SkillCategory[],
+  maxSkillChars = 4200
+): Promise<{
+  promptSuffix: string;
+  temperature: number;
+  maxTokens: number;
+}> {
+  const [outputCfg, skillContext] = await Promise.all([
+    getOutputConfig(),
+    getActiveSkillsPromptContext(skillCategories, maxSkillChars)
+  ]);
+
+  const taskCfg = outputCfg.tasks[taskId] ?? DEFAULT_OUTPUT_CONFIG.tasks[taskId];
+  const directives: string[] = [];
+
+  if (outputCfg.globalStyleRules.trim()) {
+    directives.push(`- Gaya Bahasa Global: ${outputCfg.globalStyleRules.trim()}`);
+  }
+  if (outputCfg.bannedPhrases.length > 0) {
+    directives.push(
+      `- Larangan Kata/Frasa Klise (JANGAN GUNAKAN dalam output): ${outputCfg.bannedPhrases.join(', ')}`
+    );
+  }
+  if (taskCfg.systemPrompt.trim()) {
+    directives.push(`- Instruksi Khusus (${taskId}): ${taskCfg.systemPrompt.trim()}`);
+  }
+
+  const outputControlBlock =
+    directives.length > 0
+      ? '\n\n--- KONTROL OUTPUT AI (TERAPKAN TANPA MERUSAK FORMAT JSON/STRUKTUR KELUARAN YANG DIWAJIBKAN) ---\n' +
+        directives.join('\n') +
+        '\n--- AKHIR KONTROL OUTPUT AI ---'
+      : '';
+
+  return {
+    promptSuffix: `${outputControlBlock}${skillContext}`,
+    temperature: taskCfg.temperature,
+    maxTokens: taskCfg.maxTokens
+  };
 }
 

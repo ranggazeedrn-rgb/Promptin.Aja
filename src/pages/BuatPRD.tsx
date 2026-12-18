@@ -6,6 +6,7 @@ import {
   type FormEvent,
   type KeyboardEvent
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   ArrowUp,
@@ -110,7 +111,7 @@ export function BuatPRD() {
 
   const [studioMode, setStudioMode] = useState<StudioMode>('plan');
   const [projectType, setProjectType] = useState<ProjectTypeId>(initialType);
-  const [designPreset, setDesignPreset] = useState<DesignStylePreset>('otomatis');
+  const [designPreset, setDesignPreset] = useState<DesignStylePreset | null>(null);
   const [chatRoleId, setChatRoleId] = useState<ChatRoleId>('general');
   const [idea, setIdea] = useState(() => (routeState?.initialIdea?.trim() || '').slice(0, MAX_IDEA_LENGTH));
   const [ideaError, setIdeaError] = useState('');
@@ -118,10 +119,12 @@ export function BuatPRD() {
   const [submitting, setSubmitting] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   const ideaInputRef = useRef<HTMLTextAreaElement | null>(null);
   const formErrorRef = useRef<HTMLParagraphElement | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const maxLimitWarnedRef = useRef(false);
 
   useEffect(() => {
@@ -151,13 +154,34 @@ export function BuatPRD() {
     return () => window.clearTimeout(timer);
   }, [ideaError]);
 
-  // Close custom dropdown on outside click or Escape key
+  // Close custom dropdown on outside click or Escape key and keep desktop portal anchored
   useEffect(() => {
     if (!dropdownOpen) return;
 
+    const updateMenuPos = () => {
+      const btn = dropdownRef.current?.querySelector('button');
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const menuWidth = Math.min(328, window.innerWidth - 24);
+      const left = Math.max(12, Math.min(rect.left, window.innerWidth - menuWidth - 12));
+      const estimatedHeight = 360;
+      const spaceBelow = window.innerHeight - rect.bottom - 12;
+      const top =
+        spaceBelow >= 200 || spaceBelow >= rect.top
+          ? rect.bottom + 8
+          : Math.max(12, rect.top - Math.min(estimatedHeight, rect.top - 12) - 8);
+      setMenuPos({ top, left });
+    };
+
+    updateMenuPos();
+
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target;
-      if (target instanceof Node && dropdownRef.current && !dropdownRef.current.contains(target)) {
+      if (
+        target instanceof Node &&
+        !dropdownRef.current?.contains(target) &&
+        !menuRef.current?.contains(target)
+      ) {
         setDropdownOpen(false);
       }
     };
@@ -169,9 +193,13 @@ export function BuatPRD() {
       }
     };
 
+    window.addEventListener('resize', updateMenuPos);
+    window.addEventListener('scroll', updateMenuPos, true);
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
+      window.removeEventListener('resize', updateMenuPos);
+      window.removeEventListener('scroll', updateMenuPos, true);
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
@@ -181,8 +209,9 @@ export function BuatPRD() {
   const selectedRole =
     CHAT_ROLE_CHOICES.find((role) => role.id === chatRoleId) ?? CHAT_ROLE_CHOICES[0];
   const activeTab = STUDIO_TABS.find((t) => t.id === studioMode) ?? STUDIO_TABS[0];
-  const activeDesignMeta =
-    DESIGN_STYLE_PRESETS.find((item) => item.id === designPreset) ?? DESIGN_STYLE_PRESETS[0];
+  const activeDesignMeta = designPreset
+    ? DESIGN_STYLE_PRESETS.find((item) => item.id === designPreset) ?? null
+    : null;
   const greetingName = getGreetingName(user?.email, Boolean(user?.isAnonymous ?? true));
 
   const latestPrd = prds
@@ -230,7 +259,9 @@ export function BuatPRD() {
       handleIdeaChange(CHAT_STARTERS[0]);
     } else if (studioMode === 'design') {
       handleIdeaChange(
-        `${SAMPLE_IDEA} Nuansa visual ${activeDesignMeta.label.toLowerCase()} dengan fokus keterbacaan cepat di layar desktop dan ponsel.`
+        activeDesignMeta
+          ? `${SAMPLE_IDEA} Nuansa visual ${activeDesignMeta.label.toLowerCase()} dengan fokus keterbacaan cepat di layar desktop dan ponsel.`
+          : `${SAMPLE_IDEA} Fokus pada tata letak bersih, kontras teks jelas, dan nyaman di layar desktop maupun ponsel.`
       );
     } else {
       handleIdeaChange(SAMPLE_IDEA);
@@ -267,11 +298,13 @@ export function BuatPRD() {
         ideaInputRef.current?.focus();
         return;
       }
-      if (latestPrd) {
-        navigate(`/desain/${latestPrd.id}`);
-      } else {
-        navigate('/desain');
-      }
+      const targetPath = latestPrd ? `/desain/${latestPrd.id}` : '/desain';
+      navigate(targetPath, {
+        state: {
+          initialDirection: trimmed,
+          initialPreset: designPreset
+        }
+      });
       return;
     }
 
@@ -290,10 +323,9 @@ export function BuatPRD() {
       return;
     }
 
-    const finalIdea =
-      designPreset !== 'otomatis'
-        ? `${trimmed}\n[Arah visual pilihan: ${activeDesignMeta.label} — ${activeDesignMeta.summary}]`
-        : trimmed;
+    const finalIdea = activeDesignMeta
+      ? `${trimmed}\n[Arah visual pilihan: ${activeDesignMeta.label} — ${activeDesignMeta.summary}]`
+      : trimmed;
 
     setSubmitting(true);
     try {
@@ -498,7 +530,9 @@ export function BuatPRD() {
                   <div className="studio-design-strip__head">
                     <span className="mono studio-design-strip__label">ARAH VISUAL</span>
                     <span className="studio-design-strip__summary">
-                      {activeDesignMeta.summary}
+                      {activeDesignMeta
+                        ? activeDesignMeta.summary
+                        : 'Opsional — pilih arah visual atau biarkan kosong agar mengikuti deskripsimu.'}
                     </span>
                   </div>
                   <div className="studio-design-strip__options">
@@ -510,7 +544,9 @@ export function BuatPRD() {
                           type="button"
                           className={`studio-preset-btn${active ? ' is-active' : ''}`}
                           aria-pressed={active ? 'true' : 'false'}
-                          onClick={() => setDesignPreset(preset.id)}
+                          onClick={() =>
+                            setDesignPreset((prev) => (prev === preset.id ? null : preset.id))
+                          }
                         >
                           {preset.label}
                         </button>
@@ -575,89 +611,98 @@ export function BuatPRD() {
                       />
                     </button>
 
-                    {dropdownOpen ? (
-                      <>
-                        <div
-                          className="studio-dropdown__backdrop"
-                          aria-hidden="true"
-                          onClick={() => setDropdownOpen(false)}
-                        />
-                        <div
-                          className="studio-dropdown__menu"
-                          role="listbox"
-                          aria-label={
-                            studioMode === 'chat'
-                              ? 'Pilih peran asisten chat'
-                              : 'Pilih template proyek'
-                          }
-                        >
-                          <div className="studio-dropdown__sheet-head">
-                            <span className="studio-dropdown__sheet-title">
-                              {studioMode === 'chat'
-                                ? 'Pilih peran asisten'
-                                : 'Pilih template proyek'}
-                            </span>
-                            <button
-                              type="button"
-                              className="studio-dropdown__sheet-close"
-                              aria-label="Tutup daftar pilihan"
+                    {dropdownOpen && typeof document !== 'undefined'
+                      ? createPortal(
+                          <>
+                            <div
+                              className="studio-dropdown__backdrop"
+                              aria-hidden="true"
                               onClick={() => setDropdownOpen(false)}
+                            />
+                            <div
+                              ref={menuRef}
+                              className="studio-dropdown__menu"
+                              style={{ top: `${menuPos.top}px`, left: `${menuPos.left}px` }}
+                              role="listbox"
+                              aria-label={
+                                studioMode === 'chat'
+                                  ? 'Pilih peran asisten chat'
+                                  : 'Pilih template proyek'
+                              }
                             >
-                              <X size={16} aria-hidden="true" />
-                            </button>
-                          </div>
-                        {studioMode === 'chat'
-                          ? CHAT_ROLE_CHOICES.map((role) => {
-                              const active = role.id === chatRoleId;
-                              return (
+                              <div className="studio-dropdown__sheet-head">
+                                <span className="studio-dropdown__sheet-title">
+                                  {studioMode === 'chat'
+                                    ? 'Pilih peran asisten'
+                                    : 'Pilih template proyek'}
+                                </span>
                                 <button
-                                  key={role.id}
                                   type="button"
-                                  role="option"
-                                  aria-selected={active}
-                                  className={`studio-dropdown__item${active ? ' is-active' : ''}`}
-                                  onClick={() => {
-                                    setChatRoleId(role.id);
-                                    setDropdownOpen(false);
-                                  }}
+                                  className="studio-dropdown__sheet-close"
+                                  aria-label="Tutup daftar pilihan"
+                                  onClick={() => setDropdownOpen(false)}
                                 >
-                                  <div className="studio-dropdown__item-head">
-                                    <span className="studio-dropdown__item-name">{role.label}</span>
-                                    <span className="studio-dropdown__dot" aria-hidden="true" />
-                                  </div>
-                                  <span className="studio-dropdown__item-desc">{role.desc}</span>
+                                  <X size={16} aria-hidden="true" />
                                 </button>
-                              );
-                            })
-                          : PROJECT_TYPE_ORDER.map((id) => {
-                              const type = PROJECT_TYPES[id];
-                              const active = projectType === type.id;
-                              return (
-                                <button
-                                  key={type.id}
-                                  type="button"
-                                  role="option"
-                                  aria-selected={active}
-                                  className={`studio-dropdown__item${active ? ' is-active' : ''}`}
-                                  onClick={() => {
-                                    setProjectType(type.id);
-                                    setSubmitError('');
-                                    setDropdownOpen(false);
-                                  }}
-                                >
-                                  <div className="studio-dropdown__item-head">
-                                    <span className="studio-dropdown__item-name">{type.label}</span>
-                                    <span className="studio-dropdown__dot" aria-hidden="true" />
-                                  </div>
-                                  <span className="studio-dropdown__item-desc">
-                                    {type.shortDesc}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                        </div>
-                      </>
-                    ) : null}
+                              </div>
+                              {studioMode === 'chat'
+                                ? CHAT_ROLE_CHOICES.map((role) => {
+                                    const active = role.id === chatRoleId;
+                                    return (
+                                      <button
+                                        key={role.id}
+                                        type="button"
+                                        role="option"
+                                        aria-selected={active}
+                                        className={`studio-dropdown__item${active ? ' is-active' : ''}`}
+                                        onClick={() => {
+                                          setChatRoleId(role.id);
+                                          setDropdownOpen(false);
+                                        }}
+                                      >
+                                        <div className="studio-dropdown__item-head">
+                                          <span className="studio-dropdown__item-name">
+                                            {role.label}
+                                          </span>
+                                          <span className="studio-dropdown__dot" aria-hidden="true" />
+                                        </div>
+                                        <span className="studio-dropdown__item-desc">{role.desc}</span>
+                                      </button>
+                                    );
+                                  })
+                                : PROJECT_TYPE_ORDER.map((id) => {
+                                    const type = PROJECT_TYPES[id];
+                                    const active = projectType === type.id;
+                                    return (
+                                      <button
+                                        key={type.id}
+                                        type="button"
+                                        role="option"
+                                        aria-selected={active}
+                                        className={`studio-dropdown__item${active ? ' is-active' : ''}`}
+                                        onClick={() => {
+                                          setProjectType(type.id);
+                                          setSubmitError('');
+                                          setDropdownOpen(false);
+                                        }}
+                                      >
+                                        <div className="studio-dropdown__item-head">
+                                          <span className="studio-dropdown__item-name">
+                                            {type.label}
+                                          </span>
+                                          <span className="studio-dropdown__dot" aria-hidden="true" />
+                                        </div>
+                                        <span className="studio-dropdown__item-desc">
+                                          {type.shortDesc}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                            </div>
+                          </>,
+                          document.body
+                        )
+                      : null}
                   </div>
                 </div>
 

@@ -115,12 +115,10 @@ export function ExportDialog({
   const isLoading = loadingKind === active;
   const isCanvasMode = active === 'design' && designViewMode === 'canvas';
 
-  const effectivePresetId: DesignStylePreset = designPreset || 'editorial';
-
   const designSummaryDoc =
     generatedDocs.design ||
     buildExportDoc('design', prd, sections, versionNumber, {
-      stylePreset: effectivePresetId,
+      stylePreset: designPreset,
       direction: designDirection
     });
 
@@ -139,7 +137,7 @@ export function ExportDialog({
     if (event) event.preventDefault();
     if (!canGenerateDesign) return;
 
-    const presetToApply = designPreset || 'otomatis';
+    const presetToApply = designPreset;
     const directionToApply = designDirection.trim();
 
     setLoadingKind('design');
@@ -195,7 +193,7 @@ export function ExportDialog({
     if (event) event.preventDefault();
     if (canvasLoading) return;
 
-    const presetToApply = designPreset || 'editorial';
+    const presetToApply = designPreset;
     const directionToApply = designDirection.trim();
     const revisionToApply = canvasRevision.trim();
 
@@ -597,7 +595,7 @@ export function ExportDialog({
         onClose={() => setDesignViewMode('doc')}
         prd={prd}
         sections={sections}
-        presetId={effectivePresetId}
+        presetId={designPreset}
         onSelectPreset={(nextPreset) => setDesignPreset(nextPreset)}
         direction={designDirection}
         designMd={designSummaryDoc.content}

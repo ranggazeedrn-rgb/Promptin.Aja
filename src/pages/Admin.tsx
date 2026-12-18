@@ -1,19 +1,34 @@
 import {
   Activity,
   ArrowDown,
+  ArrowRight,
   ArrowUp,
+  Check,
   Database,
+  Download,
   GripVertical,
   HardDrive,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Save,
   Search,
-  Trash2
+  Trash2,
+  X
 } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type DragEvent,
+  type FormEvent
+} from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { AdminAnalytics, type AdminTrendMode } from '../components/AdminAnalytics';
+import { AdminOutputConfigPanel } from '../components/AdminOutputConfigPanel';
 import { AdminSkillsPanel } from '../components/AdminSkillsPanel';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
@@ -30,6 +45,8 @@ import {
   deleteAdminProvider,
   fetchAdminAiSlots,
   fetchAdminLogs,
+  fetchAdminOutputConfig,
+  fetchAdminProviderModels,
   fetchAdminProviders,
   fetchAdminSkills,
   reorderAdminProviders,
@@ -40,6 +57,7 @@ import {
 } from '../services/api';
 import type {
   AdminAiSlotRecord,
+  OutputConfigDto,
   ProviderDto,
   ProviderFormInput,
   QuotaOverviewDto,
@@ -48,12 +66,36 @@ import type {
   UsageLogDto
 } from '../types';
 
-type AdminTab = 'providers' | 'slots' | 'skills' | 'logs' | 'quota';
+type AdminTab = 'overview' | 'providers' | 'slots' | 'skills' | 'output' | 'logs';
 type LogStatusFilter = 'all' | 'ok' | 'err';
 
+const FALLBACK_OUTPUT_CONFIG: OutputConfigDto = {
+  globalStyleRules:
+    'Gunakan bahasa Indonesia yang natural, jernih, lugas, dan konkret sesuai konteks pengguna. Hindari kalimat klise promosi atau klaim berlebihan tanpa bukti.',
+  bannedPhrases: [
+    'revolusioner',
+    'tercanggih',
+    'tanpa batas',
+    'buka potensi penuh',
+    'transformasi total',
+    'solusi all-in-one terbaik',
+    'di era digital saat ini'
+  ],
+  tasks: {
+    clarify: { systemPrompt: '', temperature: 0.4, maxTokens: 2048 },
+    prd: { systemPrompt: '', temperature: 0.35, maxTokens: 4096 },
+    design: { systemPrompt: '', temperature: 0.35, maxTokens: 4096 },
+    canvas: { systemPrompt: '', temperature: 0.45, maxTokens: 4096 },
+    agents: { systemPrompt: '', temperature: 0.3, maxTokens: 4096 },
+    claude: { systemPrompt: '', temperature: 0.3, maxTokens: 4096 },
+    chat: { systemPrompt: '', temperature: 0.5, maxTokens: 2048 }
+  }
+};
+
 interface ProviderStatusBadge {
-  key: 'active' | 'inactive' | 'exhausted';
+  key: 'healthy' | 'cooldown' | 'error' | 'exhausted' | 'inactive';
   label: string;
+  badgeClass: string;
   note: string;
 }
 
@@ -64,41 +106,48 @@ interface ProviderTestBadge {
   message: string;
 }
 
-function getProviderStatus(provider: ProviderDto): ProviderStatusBadge {
+function getProviderStatus(
+  provider: ProviderDto,
+  latestTest?: ProviderTestBadge
+): ProviderStatusBadge {
   if (!provider.isActive) {
-    return { key: 'inactive', label: 'Nonaktif', note: 'Dilewati saat fallback' };
+    return {
+      key: 'inactive',
+      label: 'Nonaktif',
+      badgeClass: 'bg-[#f5f5f5] text-[#525252] border-[#e5e5e5]',
+      note: 'Dilewati saat fallback'
+    };
   }
   if (Number(provider.cooldownUntil) > Date.now()) {
-    return { key: 'exhausted', label: 'Cooldown', note: 'Jeda sementara setelah error/limit' };
+    return {
+      key: 'cooldown',
+      label: 'Cooldown',
+      badgeClass: 'bg-[#fffbeb] text-[#b45309] border-[#fde68a]',
+      note: 'Jeda sementara setelah error/limit'
+    };
+  }
+  if (latestTest && !latestTest.ok) {
+    return {
+      key: 'error',
+      label: 'Error',
+      badgeClass: 'bg-[#fef2f2] text-[#b91c1c] border-[#fecaca]',
+      note: 'Uji koneksi terakhir gagal'
+    };
   }
   if (provider.usedToday >= provider.dailyLimit) {
-    return { key: 'exhausted', label: 'Limit habis', note: 'Dilewati sampai reset harian' };
+    return {
+      key: 'exhausted',
+      label: 'Limit habis',
+      badgeClass: 'bg-[#fffbeb] text-[#b45309] border-[#fde68a]',
+      note: 'Dilewati sampai reset harian'
+    };
   }
-  return { key: 'active', label: 'Aktif', note: 'Siap di urutan ini' };
-}
-
-function getFallbackText(providers: ProviderDto[]): string {
-  if (!providers.length) {
-    return 'Belum ada provider tersimpan. Jika GEMINI_API_KEY diatur di environment, backend memakainya sebagai fallback default.';
-  }
-  const chain = providers
-    .map((provider, index) => {
-      const status = getProviderStatus(provider);
-      const note =
-        status.key === 'inactive'
-          ? 'nonaktif'
-          : status.key === 'exhausted'
-            ? status.label.toLowerCase()
-            : 'siap';
-      return `${index + 1}. ${provider.name} (${note})`;
-    })
-    .join(' → ');
-  const hasReady = providers.some((p) => getProviderStatus(p).key === 'active');
-  return `Rantai fallback: ${chain}.${
-    hasReady
-      ? ''
-      : ' Belum ada provider siap; request akan mengembalikan status sibuk.'
-  }`;
+  return {
+    key: 'healthy',
+    label: 'Sehat',
+    badgeClass: 'bg-[#f0fdf4] text-[#166534] border-[#bbf7d0]',
+    note: 'Siap di urutan ini'
+  };
 }
 
 function todayWibKey(): string {
@@ -135,7 +184,7 @@ const LOG_KIND_MAP: Record<UsageLogDto['kind'], string> = {
   tasks: 'Task Prompt',
   export: 'Ekspor',
   design: 'Live Canvas',
-  chat: 'Chatbot'
+  chat: 'Chat AI'
 };
 
 export function Admin() {
@@ -145,23 +194,37 @@ export function Admin() {
 
   const googleAdmin = user && !user.isAnonymous ? user : null;
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('providers');
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [providers, setProviders] = useState<ProviderDto[]>([]);
   const [skills, setSkills] = useState<SkillDto[]>([]);
   const [aiSlots, setAiSlots] = useState<AdminAiSlotRecord[]>([]);
+  const [outputConfig, setOutputConfig] = useState<OutputConfigDto>(FALLBACK_OUTPUT_CONFIG);
+  const [defaultOutputConfig, setDefaultOutputConfig] = useState<OutputConfigDto>(
+    FALLBACK_OUTPUT_CONFIG
+  );
   const [savingSlots, setSavingSlots] = useState(false);
+  const [manualSlotModels, setManualSlotModels] = useState<Record<string, boolean>>({});
   const [logs, setLogs] = useState<UsageLogDto[]>([]);
   const [quotaOverview, setQuotaOverview] = useState<QuotaOverviewDto | null>(null);
   const [storageMode, setStorageMode] = useState<StorageMode>('local');
 
+  // Overview & Logs filters
   const [trendMode, setTrendMode] = useState<AdminTrendMode>('hourly');
   const [providerFilter, setProviderFilter] = useState<string>('all');
   const [kindFilter, setKindFilter] = useState<UsageLogDto['kind'] | 'all'>('all');
   const [logStatusFilter, setLogStatusFilter] = useState<LogStatusFilter>('all');
+  const [logProviderFilter, setLogProviderFilter] = useState<string>('all');
   const [logSearch, setLogSearch] = useState('');
+  const [selectedLog, setSelectedLog] = useState<UsageLogDto | null>(null);
 
+  // Daily quota settings
   const [dailyLimitInput, setDailyLimitInput] = useState('5');
   const [savedDailyLimit, setSavedDailyLimit] = useState(5);
+  const [quotaMsg, setQuotaMsg] = useState<{ text: string; isError: boolean } | null>(null);
+  const [quotaInvalid, setQuotaInvalid] = useState(false);
+  const [savingQuota, setSavingQuota] = useState(false);
+
+  // Loading & auth states
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [forbidden, setForbidden] = useState(false);
@@ -169,95 +232,39 @@ export function Admin() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
 
+  // Provider actions states
   const [pendingTests, setPendingTests] = useState<Record<string, boolean>>({});
+  const [pendingModelImports, setPendingModelImports] = useState<Record<string, boolean>>({});
+  const [pendingCooldownResets, setPendingCooldownResets] = useState<Record<string, boolean>>({});
   const [testResults, setTestResults] = useState<Record<string, ProviderTestBadge>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
-  const [quotaMsg, setQuotaMsg] = useState<{ text: string; isError: boolean } | null>(null);
-  const [quotaInvalid, setQuotaInvalid] = useState(false);
-  const [savingQuota, setSavingQuota] = useState(false);
-
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
-
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<ProviderDto | null>(null);
-
-  const adminTabsRef = useRef<HTMLElement | null>(null);
-  const adminHasPlacedIndicatorRef = useRef(false);
-  const [adminTabIndicator, setAdminTabIndicator] = useState({
-    left: 0,
-    top: 0,
-    width: 0,
-    ready: false
-  });
-  const [adminTabIndicatorAnimated, setAdminTabIndicatorAnimated] = useState(false);
-
-  useLayoutEffect(() => {
-    const navEl = adminTabsRef.current;
-    if (!navEl) {
-      adminHasPlacedIndicatorRef.current = false;
-      setAdminTabIndicatorAnimated(false);
-      return;
-    }
-
-    const measure = () => {
-      const activeEl = navEl.querySelector<HTMLElement>('.admin-tab.is-active');
-      if (!activeEl) return;
-      setAdminTabIndicator({
-        left: activeEl.offsetLeft,
-        top: activeEl.offsetTop + activeEl.offsetHeight - 2,
-        width: activeEl.offsetWidth,
-        ready: true
-      });
-      if (!adminHasPlacedIndicatorRef.current) {
-        adminHasPlacedIndicatorRef.current = true;
-        window.requestAnimationFrame(() => {
-          setAdminTabIndicatorAnimated(true);
-        });
-      }
-    };
-
-    measure();
-
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(measure);
-      observer.observe(navEl);
-      const activeEl = navEl.querySelector<HTMLElement>('.admin-tab.is-active');
-      if (activeEl) observer.observe(activeEl);
-    }
-
-    window.addEventListener('resize', measure);
-    let cancelled = false;
-    if (document.fonts?.ready) {
-      void document.fonts.ready.then(() => {
-        if (!cancelled) measure();
-      });
-    }
-
-    return () => {
-      cancelled = true;
-      window.removeEventListener('resize', measure);
-      observer?.disconnect();
-    };
-  }, [activeTab, providers.length, skills.length, logs.length]);
 
   const loadAdminData = useCallback(async () => {
     setLoading(true);
     setForbidden(false);
     setLoadError(null);
     try {
-      const [provRes, logsRes, skillsRes, slotsRes] = await Promise.all([
+      const [provRes, logsRes, skillsRes, slotsRes, outputRes] = await Promise.all([
         fetchAdminProviders(),
         fetchAdminLogs(),
         fetchAdminSkills(),
-        fetchAdminAiSlots().catch(() => ({ slots: [] as AdminAiSlotRecord[] }))
+        fetchAdminAiSlots().catch(() => ({ slots: [] as AdminAiSlotRecord[] })),
+        fetchAdminOutputConfig().catch(() => null)
       ]);
       setProviders(Array.isArray(provRes.providers) ? provRes.providers : []);
       setSkills(Array.isArray(skillsRes.skills) ? skillsRes.skills : []);
       if (slotsRes?.slots && Array.isArray(slotsRes.slots)) {
         setAiSlots(slotsRes.slots);
+      }
+      if (outputRes?.outputConfig) {
+        setOutputConfig(outputRes.outputConfig);
+      }
+      if (outputRes?.defaultConfig) {
+        setDefaultOutputConfig(outputRes.defaultConfig);
       }
       if (typeof provRes.dailyLimit === 'number') {
         setDailyLimitInput(String(provRes.dailyLimit));
@@ -297,6 +304,17 @@ export function Admin() {
     void loadAdminData();
   }, [googleAdmin?.uid, loadAdminData]);
 
+  useEffect(() => {
+    if (!selectedLog) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSelectedLog(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedLog]);
+
   const handleGoogleSignIn = async () => {
     setAuthError(null);
     setSigningIn(true);
@@ -317,6 +335,70 @@ export function Admin() {
     setSkills([]);
     setLogs([]);
   };
+
+  // Filtered logs for Overview analytics
+  const analyticsFilteredLogs = useMemo(() => {
+    return logs.filter((log) => {
+      if (providerFilter !== 'all') {
+        const logKey = log.providerId || log.providerName;
+        if (logKey !== providerFilter) return false;
+      }
+      if (kindFilter !== 'all' && log.kind !== kindFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [logs, providerFilter, kindFilter]);
+
+  // Filtered logs for Log tab
+  const sortedLogs = useMemo(() => {
+    const q = logSearch.trim().toLowerCase();
+    return logs
+      .filter((log) => {
+        const ok = Number(log.statusCode) < 400;
+        if (logStatusFilter === 'ok' && !ok) return false;
+        if (logStatusFilter === 'err' && ok) return false;
+        if (logProviderFilter !== 'all') {
+          const logKey = log.providerId || log.providerName;
+          if (logKey !== logProviderFilter) return false;
+        }
+        if (q) {
+          const kindLabel = (LOG_KIND_MAP[log.kind] || log.kind).toLowerCase();
+          const provName = (log.providerName || log.providerId || '').toLowerCase();
+          const codeStr = String(log.statusCode);
+          const modelStr = (log.modelId || '').toLowerCase();
+          const slotStr = (log.slotId || '').toLowerCase();
+          const errStr = (log.errorMessage || '').toLowerCase();
+          if (
+            !provName.includes(q) &&
+            !kindLabel.includes(q) &&
+            !codeStr.includes(q) &&
+            !modelStr.includes(q) &&
+            !slotStr.includes(q) &&
+            !errStr.includes(q)
+          ) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .slice()
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [logs, logStatusFilter, logProviderFilter, logSearch]);
+
+  const logProviderOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of providers) {
+      map.set(p.id, p.name);
+    }
+    for (const l of logs) {
+      const id = l.providerId || l.providerName;
+      if (id && !map.has(id)) {
+        map.set(id, l.providerName || id);
+      }
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [providers, logs]);
 
   if (!googleAdmin) {
     return (
@@ -408,10 +490,10 @@ export function Admin() {
             statusLabel="MEMVERIFIKASI ADMIN"
             title={
               <>
-                Memuat daftar <em>provider</em> dan log.
+                Memuat <em>Admin Panel</em> dan konfigurasi gateway.
               </>
             }
-            copy="Mengambil konfigurasi gateway AI terenkripsi dari server."
+            copy="Mengambil data provider, slot model, skill AI, dan log pemakaian dari server."
           />
           <AppFooter />
         </div>
@@ -425,7 +507,7 @@ export function Admin() {
         <div className="app-wrap app-wrap--narrow">
           <AppTopline label="ADMIN" meta="GAGAL MEMUAT" />
           <StatePanel
-            eyebrow="ADMIN · PROVIDER AI"
+            eyebrow="ADMIN · GATEWAY AI"
             title={
               <>
                 Data admin belum berhasil <em>dimuat.</em>
@@ -532,7 +614,12 @@ export function Admin() {
       showToast(`Uji koneksi selesai untuk ${provider.name} (${res.statusCode} · ${res.latencyMs} ms).`);
     } catch (error) {
       const apiErr = error instanceof ApiError ? error : null;
-      const errData = apiErr?.data as { statusCode?: number; latencyMs?: number; message?: string; error?: string } | null;
+      const errData = apiErr?.data as {
+        statusCode?: number;
+        latencyMs?: number;
+        message?: string;
+        error?: string;
+      } | null;
       const message =
         errData?.message ||
         errData?.error ||
@@ -559,6 +646,53 @@ export function Admin() {
       } catch {
         // Ignore silent log refresh failure
       }
+    }
+  };
+
+  const handleImportModelsForProvider = async (provider: ProviderDto) => {
+    if (pendingModelImports[provider.id]) return;
+    setPendingModelImports((prev) => ({ ...prev, [provider.id]: true }));
+    try {
+      const res = await fetchAdminProviderModels({
+        baseUrl: provider.baseUrl,
+        providerId: provider.id
+      });
+      const models = Array.isArray(res.models) ? res.models : [];
+      setProviders((prev) =>
+        prev.map((p) => (p.id === provider.id ? { ...p, availableModels: models } : p))
+      );
+      showToast(`${models.length} model diimpor dan disimpan untuk ${provider.name}.`);
+    } catch (error) {
+      showToast(
+        error instanceof Error ? error.message : `Gagal mengimpor model dari ${provider.name}.`
+      );
+    } finally {
+      setPendingModelImports((prev) => {
+        const next = { ...prev };
+        delete next[provider.id];
+        return next;
+      });
+    }
+  };
+
+  const handleResetCooldown = async (provider: ProviderDto) => {
+    if (pendingCooldownResets[provider.id]) return;
+    setPendingCooldownResets((prev) => ({ ...prev, [provider.id]: true }));
+    try {
+      const res = await updateAdminProvider(provider.id, { resetCooldown: true });
+      if (res.provider) {
+        setProviders((prev) => prev.map((p) => (p.id === provider.id ? res.provider : p)));
+      }
+      showToast(`Cooldown untuk ${provider.name} berhasil direset.`);
+      void syncHealth();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Gagal mereset cooldown.');
+    } finally {
+      setPendingCooldownResets((prev) => {
+        const next = { ...prev };
+        delete next[provider.id];
+        return next;
+      });
     }
   };
 
@@ -686,7 +820,7 @@ export function Admin() {
       if (res.storageMode) setStorageMode(res.storageMode);
       await syncQuota();
       setQuotaMsg({
-        text: `Batas harian disimpan permanen: ${res.dailyLimit} PRD per pengguna.`,
+        text: `Batas harian disimpan: ${res.dailyLimit} PRD per pengguna.`,
         isError: false
       });
       showToast(`Batas generate harian diatur ke ${res.dailyLimit} PRD.`);
@@ -700,8 +834,11 @@ export function Admin() {
     }
   };
 
-  // Top KPI calculations
-  const activeReadyCount = providers.filter((p) => getProviderStatus(p).key === 'active').length;
+  // Top KPI calculations (real data only)
+  const activeReadyCount = providers.filter((p) => {
+    const status = getProviderStatus(p, testResults[p.id]);
+    return status.key === 'healthy';
+  }).length;
   const activeEnabledCount = providers.filter((p) => p.isActive).length;
   const todayStr = todayWibKey();
   const requestsTodayFromLogs = logs.filter((l) => logDayWib(l.createdAt) === todayStr).length;
@@ -712,285 +849,571 @@ export function Admin() {
   const totalErrorLogs = logs.filter((l) => Number(l.statusCode) >= 400).length;
   const overallSuccessRate = logs.length
     ? Math.round(((logs.length - totalErrorLogs) / logs.length) * 1000) / 10
-    : 100;
-
-  // Logs filtering
-  const analyticsFilteredLogs = logs.filter((log) => {
-    if (providerFilter !== 'all') {
-      const logKey = log.providerId || log.providerName;
-      if (logKey !== providerFilter) return false;
-    }
-    if (kindFilter !== 'all' && log.kind !== kindFilter) {
-      return false;
-    }
-    return true;
-  });
-
-  const normalizedQuery = logSearch.trim().toLowerCase();
-  const tableFilteredLogs = analyticsFilteredLogs.filter((log) => {
-    const ok = Number(log.statusCode) < 400;
-    if (logStatusFilter === 'ok' && !ok) return false;
-    if (logStatusFilter === 'err' && ok) return false;
-
-    if (normalizedQuery) {
-      const kindLabel = (LOG_KIND_MAP[log.kind] || log.kind).toLowerCase();
-      const provName = (log.providerName || log.providerId || '').toLowerCase();
-      const codeStr = String(log.statusCode);
-      if (
-        !provName.includes(normalizedQuery) &&
-        !kindLabel.includes(normalizedQuery) &&
-        !codeStr.includes(normalizedQuery)
-      ) {
-        return false;
-      }
-    }
-    return true;
-  });
-
-  const sortedLogs = tableFilteredLogs
-    .slice()
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    : 0;
+  const avgLatencyAll = logs.length
+    ? Math.round(logs.reduce((sum, l) => sum + (Number(l.latencyMs) || 0), 0) / logs.length)
+    : 0;
 
   const storageLabel =
     storageMode === 'firestore'
-      ? 'Cloud Firestore (permanen)'
+      ? 'Cloud Firestore · Permanen'
       : storageMode === 'tmp'
         ? 'Sementara (/tmp)'
         : 'File Lokal (dev)';
 
-  const storageDesc =
-    storageMode === 'firestore'
-      ? 'Daftar provider terenkripsi, kuota harian pengguna, pengaturan, dan hingga 200 log pemakaian terakhir tersimpan permanen di Cloud Firestore (default).'
-      : storageMode === 'tmp'
-        ? 'Variabel lingkungan FIREBASE_SERVICE_ACCOUNT_KEY belum diisi di Vercel. Data fallback ke /tmp dan akan ter-reset saat server cold start.'
-        : 'Berjalan dalam mode pengembangan lokal (server/data/store.json). Isi FIREBASE_SERVICE_ACCOUNT_KEY di environment untuk mengaktifkan Cloud Firestore permanen.';
+  const sortedSlots = aiSlots.slice().sort((a, b) => a.order - b.order);
+  const freeSlots = sortedSlots.filter((s) => s.tier === 'free');
+  const proSlots = sortedSlots.filter((s) => s.tier === 'pro');
+
+  const renderSlotCard = (slot: AdminAiSlotRecord) => {
+    const isPro = slot.tier === 'pro';
+    const matchedProvider = providers.find((p) => p.id === slot.providerId);
+    const modelOptions = matchedProvider
+      ? Array.from(
+          new Set(
+            [matchedProvider.model, ...(matchedProvider.availableModels || [])].filter(Boolean)
+          )
+        )
+      : [];
+    const hasModelChoices = modelOptions.length > 0;
+    const isManualMode =
+      !hasModelChoices ||
+      Boolean(manualSlotModels[slot.id]) ||
+      (Boolean(slot.modelId) && !modelOptions.includes(slot.modelId));
+
+    return (
+      <div
+        key={slot.id}
+        className="rounded-2xl border border-[#e5e5e5] bg-white p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#f0ede6] pb-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-xs font-medium text-[#737373] tabular-nums">
+                0{slot.order}
+              </span>
+              <h4 className="text-base font-semibold text-[#171717]">{slot.label}</h4>
+              <span className="font-mono text-[11px] text-[#4338ca]">
+                · {isPro ? 'Pro / Upgrade' : 'Gratis'}
+              </span>
+            </div>
+            <p className="text-xs text-[#666666] mt-0.5">{slot.description}</p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={slot.enabled}
+            aria-label={`Aktifkan slot ${slot.label}`}
+            onClick={() => handleSlotFieldChange(slot.id, 'enabled', !slot.enabled)}
+            className={`inline-flex items-center gap-2 min-h-[40px] px-3 rounded-full border text-xs font-medium transition shrink-0 ${
+              slot.enabled
+                ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                : 'bg-[#f5f5f5] border-[#e5e5e5] text-[#525252]'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${slot.enabled ? 'bg-[#16a34a]' : 'bg-[#a3a3a3]'}`}
+              aria-hidden="true"
+            />
+            <span>{slot.enabled ? 'Aktif' : 'Nonaktif'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          <div>
+            <label
+              htmlFor={`slot-provider-${slot.id}`}
+              className="block text-xs font-semibold text-[#171717] mb-1.5"
+            >
+              Provider
+            </label>
+            <select
+              id={`slot-provider-${slot.id}`}
+              value={slot.providerId || ''}
+              onChange={(e) => {
+                const nextProvId = e.target.value;
+                handleSlotFieldChange(slot.id, 'providerId', nextProvId);
+                setManualSlotModels((prev) => ({ ...prev, [slot.id]: false }));
+              }}
+              className="min-h-[42px] w-full rounded-xl border border-[#e5e5e5] bg-white px-3 py-2 text-xs text-[#171717] focus:border-[#4338ca] focus:outline-none"
+            >
+              <option value="">Default Gateway (Otomatis)</option>
+              {providers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.model}){!p.isActive ? ' · Nonaktif' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label
+                htmlFor={`slot-model-${slot.id}`}
+                className="text-xs font-semibold text-[#171717]"
+              >
+                Model ID
+              </label>
+              {hasModelChoices ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setManualSlotModels((prev) => ({
+                      ...prev,
+                      [slot.id]: !isManualMode
+                    }))
+                  }
+                  className="text-[11px] font-medium text-[#4338ca] hover:underline"
+                >
+                  {isManualMode ? 'Pilih dari daftar model' : 'Input manual'}
+                </button>
+              ) : null}
+            </div>
+
+            {!isManualMode && hasModelChoices ? (
+              <select
+                id={`slot-model-${slot.id}`}
+                value={slot.modelId || ''}
+                onChange={(e) => {
+                  if (e.target.value === '__manual__') {
+                    setManualSlotModels((prev) => ({ ...prev, [slot.id]: true }));
+                    return;
+                  }
+                  handleSlotFieldChange(slot.id, 'modelId', e.target.value);
+                }}
+                className="min-h-[42px] w-full rounded-xl border border-[#e5e5e5] bg-white px-3 py-2 font-mono text-xs text-[#171717] focus:border-[#4338ca] focus:outline-none"
+              >
+                <option value="">Bawaan provider ({matchedProvider?.model})</option>
+                {modelOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+                <option value="__manual__">+ Ketik Model ID manual...</option>
+              </select>
+            ) : (
+              <input
+                type="text"
+                id={`slot-model-${slot.id}`}
+                value={slot.modelId || ''}
+                placeholder="Kosongkan untuk model bawaan provider"
+                onChange={(e) => handleSlotFieldChange(slot.id, 'modelId', e.target.value)}
+                className="min-h-[42px] w-full rounded-xl border border-[#e5e5e5] bg-white px-3 py-2 font-mono text-xs text-[#171717] focus:border-[#4338ca] focus:outline-none"
+              />
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const tabs: Array<{ id: AdminTab; label: string; count?: number }> = [
+    { id: 'overview', label: 'Ringkasan' },
+    { id: 'providers', label: 'Provider AI', count: providers.length },
+    { id: 'slots', label: 'Slot Model', count: aiSlots.length || 5 },
+    { id: 'skills', label: 'Skill AI', count: skills.length },
+    { id: 'output', label: 'Output AI' },
+    { id: 'logs', label: 'Log', count: logs.length }
+  ];
 
   return (
-    <div className="app-main">
-      <div className="app-wrap admin-wrap">
-        <AppTopline label="ADMIN" meta={googleAdmin.email || 'AUTENTIKASI ADMIN'} />
-
-        <header className="admin-head admin-head--compact">
-          <div>
-            <h1 className="page-title">
-              Kelola provider, <em>jaga layanan tetap hidup.</em>
+    <div className="min-h-[100dvh] bg-[#fcfbf9] text-[#171717] overflow-x-clip">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-16">
+        {/* Compact Header */}
+        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#666666]">
+              <Link to="/" className="hover:text-[#171717] transition">
+                Promptin.Aja
+              </Link>
+              <span aria-hidden="true">/</span>
+              <span className="text-[#171717] font-medium">Admin</span>
+            </div>
+            <h1 className="font-serif text-3xl sm:text-4xl font-normal text-[#171717] tracking-tight [text-wrap:balance]">
+              Admin Panel
             </h1>
-            <p className="page-lede">
-              Masuk sebagai <strong>{googleAdmin.email || ''}</strong> · Penyimpanan aktif:{' '}
-              <strong className={storageMode === 'firestore' ? 'admin-storage-inline is-ok' : 'admin-storage-inline'}>
-                {storageLabel}
-              </strong>{' '}
-              ·{' '}
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#666666]">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-[#171717]">
+                {storageMode === 'firestore' ? (
+                  <Database size={12} className="text-[#16a34a] shrink-0" aria-hidden="true" />
+                ) : (
+                  <HardDrive size={12} className="text-[#b45309] shrink-0" aria-hidden="true" />
+                )}
+                <span>{storageLabel}</span>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="truncate max-w-[220px] sm:max-w-none">{googleAdmin.email || ''}</span>
+              <span aria-hidden="true">·</span>
               <button
-                className="inline-link"
                 type="button"
                 id="admin-signout"
                 onClick={() => {
                   void handleSignOut();
                 }}
+                className="text-[#4338ca] font-medium hover:underline"
               >
                 Keluar
               </button>
-            </p>
+            </div>
           </div>
-          <button
-            className="btn btn--outline btn--sm"
-            type="button"
-            id="admin-refresh-all"
-            disabled={loading}
-            onClick={() => {
-              void loadAdminData();
-            }}
-          >
-            <RefreshCw size={14} aria-hidden="true" />
-            {loading ? 'Menyegarkan...' : 'Muat ulang'}
-          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              id="admin-refresh-all"
+              disabled={loading}
+              aria-label="Refresh data admin"
+              onClick={() => {
+                void loadAdminData();
+              }}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition disabled:opacity-50 whitespace-nowrap"
+            >
+              <RefreshCw
+                size={14}
+                className={loading ? 'animate-spin' : ''}
+                aria-hidden="true"
+              />
+              <span>{loading ? 'Menyegarkan...' : 'Refresh Data'}</span>
+            </button>
+          </div>
         </header>
 
-        {/* 4 KPI cards: 2x2 mobile, 4 cols desktop */}
-        <section className="admin-kpi-grid" aria-label="Ringkasan statistik admin">
-          <article className="admin-kpi-card">
-            <span className="mono admin-kpi-card__label">PROVIDER AKTIF</span>
-            <strong className="admin-kpi-card__value tabular-nums">
-              {activeReadyCount} / {providers.length}
-            </strong>
-            <span className="admin-kpi-card__sub">
-              {providers.length === 0
-                ? 'Fallback ke konfigurasi env default'
-                : `${activeEnabledCount} diaktifkan · ${Math.max(0, activeEnabledCount - activeReadyCount)} jeda`}
-            </span>
-          </article>
-
-          <article className="admin-kpi-card">
-            <span className="mono admin-kpi-card__label">REQUEST HARI INI</span>
-            <strong className="admin-kpi-card__value tabular-nums">
-              {requestsToday.toLocaleString('id-ID')}
-            </strong>
-            <span className="admin-kpi-card__sub">
-              {quotaOverview
-                ? `${quotaOverview.activeUsersToday} pengguna aktif hari ini`
-                : 'Tercatat zona WIB'}
-            </span>
-          </article>
-
-          <article className="admin-kpi-card">
-            <span className="mono admin-kpi-card__label">TINGKAT BERHASIL</span>
-            <strong className="admin-kpi-card__value tabular-nums">
-              {overallSuccessRate.toLocaleString('id-ID')}%
-            </strong>
-            <span className="admin-kpi-card__sub">
-              {logs.length === 0
-                ? 'Belum ada log pemakaian'
-                : `${logs.length - totalErrorLogs} sukses · ${totalErrorLogs} gagal`}
-            </span>
-          </article>
-
-          <article className="admin-kpi-card">
-            <span className="mono admin-kpi-card__label">KUOTA HARIAN / USER</span>
-            <strong className="admin-kpi-card__value tabular-nums">{savedDailyLimit} PRD</strong>
-            <span className="admin-kpi-card__sub">Reset otomatis pukul 00.00 WIB</span>
-          </article>
-        </section>
-
-        {/* Tab Navigation */}
-        <nav className="admin-tabs" ref={adminTabsRef} role="tablist" aria-label="Navigasi dashboard admin">
-          <span
-            className={`admin-tabs__indicator${adminTabIndicatorAnimated ? ' is-animated' : ''}`}
-            style={{
-              transform: `translate3d(${adminTabIndicator.left}px, ${adminTabIndicator.top}px, 0)`,
-              width: `${adminTabIndicator.width}px`,
-              opacity: adminTabIndicator.ready ? 1 : 0
-            }}
-            aria-hidden="true"
-          />
-          <button
-            type="button"
-            role="tab"
-            id="tab-btn-providers"
-            aria-selected={activeTab === 'providers'}
-            aria-controls="tab-panel-providers"
-            className={`admin-tab${activeTab === 'providers' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('providers')}
-          >
-            <span>Provider AI</span>
-            <span className="mono admin-tab__count tabular-nums">{providers.length}</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            id="tab-btn-slots"
-            aria-selected={activeTab === 'slots'}
-            aria-controls="tab-panel-slots"
-            className={`admin-tab${activeTab === 'slots' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('slots')}
-          >
-            <span>Slot Model</span>
-            <span className="mono admin-tab__count tabular-nums">{aiSlots.length || 5}</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            id="tab-btn-skills"
-            aria-selected={activeTab === 'skills'}
-            aria-controls="tab-panel-skills"
-            className={`admin-tab${activeTab === 'skills' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('skills')}
-          >
-            <span>Skill AI</span>
-            <span className="mono admin-tab__count tabular-nums">{skills.length}</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            id="tab-btn-logs"
-            aria-selected={activeTab === 'logs'}
-            aria-controls="tab-panel-logs"
-            className={`admin-tab${activeTab === 'logs' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('logs')}
-          >
-            <span>Log Pemakaian</span>
-            <span className="mono admin-tab__count tabular-nums">{logs.length}</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            id="tab-btn-quota"
-            aria-selected={activeTab === 'quota'}
-            aria-controls="tab-panel-quota"
-            className={`admin-tab${activeTab === 'quota' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('quota')}
-          >
-            <span>Kuota &amp; Pengaturan</span>
-          </button>
+        {/* Horizontal Scrollable Tab Bar */}
+        <nav
+          className="flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-[#e5e5e5] mb-6"
+          role="tablist"
+          aria-label="Navigasi Admin Panel"
+        >
+          {tabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={`tab-btn-${tab.id}`}
+                aria-selected={active}
+                aria-controls={`tab-panel-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative inline-flex items-center gap-2 min-h-[44px] px-3.5 sm:px-4 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition ${
+                  active
+                    ? 'border-[#4338ca] text-[#171717]'
+                    : 'border-transparent text-[#666666] hover:text-[#171717]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {typeof tab.count === 'number' ? (
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      active ? 'text-[#4338ca]' : 'text-[#8c8c8c]'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
         </nav>
 
-        {/* TAB 1: PROVIDER AI */}
+        {/* TAB 1: RINGKASAN */}
+        {activeTab === 'overview' ? (
+          <section
+            key="tab-overview"
+            id="tab-panel-overview"
+            role="tabpanel"
+            aria-labelledby="tab-btn-overview"
+            className="space-y-6"
+          >
+            {/* 4 KPI Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" aria-label="Ringkasan KPI Gateway">
+              <article className="rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
+                <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
+                  Total Request
+                </p>
+                <p className="font-mono text-2xl sm:text-3xl font-medium text-[#171717] tabular-nums">
+                  {logs.length.toLocaleString('id-ID')}
+                </p>
+                <p className="text-xs text-[#666666] tabular-nums">
+                  {requestsToday.toLocaleString('id-ID')} tercatat hari ini
+                </p>
+              </article>
+
+              <article className="rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
+                <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
+                  Tingkat Sukses
+                </p>
+                <p className="font-mono text-2xl sm:text-3xl font-medium text-[#171717] tabular-nums">
+                  {logs.length > 0 ? `${overallSuccessRate.toLocaleString('id-ID')}%` : '—'}
+                </p>
+                <p className="text-xs text-[#666666] tabular-nums">
+                  {logs.length > 0
+                    ? `${logs.length - totalErrorLogs} sukses · ${totalErrorLogs} gagal`
+                    : 'Belum ada log pemakaian'}
+                </p>
+              </article>
+
+              <article className="rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
+                <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
+                  Rata-rata Latensi
+                </p>
+                <p className="font-mono text-2xl sm:text-3xl font-medium text-[#171717] tabular-nums">
+                  {logs.length > 0 ? `${avgLatencyAll.toLocaleString('id-ID')} ms` : '—'}
+                </p>
+                <p className="text-xs text-[#666666]">
+                  {logs.length > 0 ? `Dari ${logs.length} log terbaru` : 'Menunggu request AI'}
+                </p>
+              </article>
+
+              <article className="rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
+                <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
+                  Provider Aktif
+                </p>
+                <p className="font-mono text-2xl sm:text-3xl font-medium text-[#171717] tabular-nums">
+                  {activeReadyCount} / {providers.length}
+                </p>
+                <p className="text-xs text-[#666666] tabular-nums">
+                  {providers.length === 0
+                    ? 'Fallback env jika tersedia'
+                    : `${activeEnabledCount} aktif · ${Math.max(0, activeEnabledCount - activeReadyCount)} jeda`}
+                </p>
+              </article>
+            </div>
+
+            {/* Real Charts */}
+            <AdminAnalytics
+              logs={analyticsFilteredLogs}
+              allLogs={logs}
+              providers={providers}
+              trendMode={trendMode}
+              onTrendModeChange={setTrendMode}
+              providerFilter={providerFilter}
+              onProviderFilterChange={setProviderFilter}
+              kindFilter={kindFilter}
+              onKindFilterChange={setKindFilter}
+              onResetFilters={() => {
+                setProviderFilter('all');
+                setKindFilter('all');
+              }}
+              onTestFirstProvider={
+                providers[0]
+                  ? () => {
+                      void handleRunTest(providers[0]);
+                    }
+                  : undefined
+              }
+            />
+
+            {/* Quick Health Card + Daily Quota Setting */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Kartu Kesehatan Cepat */}
+              <article className="rounded-2xl border border-[#e5e5e5] bg-white p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
+                        KESEHATAN PROVIDER
+                      </p>
+                      <h3 className="text-base font-semibold text-[#171717] mt-0.5">
+                        Status rantai fallback saat ini
+                      </h3>
+                    </div>
+                  </div>
+
+                  {providers.length === 0 ? (
+                    <p className="text-xs text-[#666666] py-4 border-y border-[#f0ede6]">
+                      Belum ada provider tersimpan. Tambahkan minimal satu provider di tab Provider AI.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-[#f0ede6]">
+                      {providers.map((p) => {
+                        const status = getProviderStatus(p, testResults[p.id]);
+                        return (
+                          <li
+                            key={p.id}
+                            className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-medium text-[#171717] truncate">{p.name}</p>
+                              <p className="font-mono text-[11px] text-[#666666] truncate">
+                                {p.model} · {p.usedToday}/{p.dailyLimit} hari ini
+                              </p>
+                            </div>
+                            <span
+                              className={`shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full border font-mono text-[11px] font-medium ${status.badgeClass}`}
+                            >
+                              {status.label}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('providers')}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] text-xs font-medium text-[#171717] hover:border-[#171717] transition"
+                  >
+                    <span>Kelola Provider AI</span>
+                    <ArrowRight size={13} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('slots')}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] text-xs font-medium text-[#171717] hover:border-[#171717] transition"
+                  >
+                    <span>Atur Slot Model</span>
+                    <ArrowRight size={13} aria-hidden="true" />
+                  </button>
+                </div>
+              </article>
+
+              {/* Pengaturan Kuota Harian */}
+              <form
+                id="quota-form"
+                onSubmit={handleQuotaSubmit}
+                noValidate
+                className="rounded-2xl border border-[#e5e5e5] bg-white p-4 sm:p-5 flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-3">
+                  <div>
+                    <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
+                      KUOTA HARIAN PENGGUNA
+                    </p>
+                    <h3 className="text-base font-semibold text-[#171717] mt-0.5">
+                      Batas generate PRD per hari
+                    </h3>
+                    <p className="text-xs text-[#666666] mt-1">
+                      Mengatur batas maksimal pembuatan PRD baru per pengguna (1–20 PRD/hari, reset 00.00 WIB).
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
+                    <div className="flex-1">
+                      <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="quota-input">
+                        Batas aktif saat ini: <span className="font-mono">{savedDailyLimit} PRD</span>
+                      </label>
+                      <input
+                        id="quota-input"
+                        name="dailyLimit"
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        max={20}
+                        step={1}
+                        value={dailyLimitInput}
+                        aria-invalid={quotaInvalid ? 'true' : undefined}
+                        onChange={(event) => {
+                          setDailyLimitInput(event.target.value);
+                          if (quotaInvalid) setQuotaInvalid(false);
+                        }}
+                        className={`min-h-[42px] w-full rounded-xl border px-3.5 py-2 font-mono text-xs tabular-nums text-[#171717] focus:outline-none focus:border-[#4338ca] ${
+                          quotaInvalid ? 'border-[#dc2626]' : 'border-[#e5e5e5]'
+                        }`}
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingQuota}
+                      className="min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition disabled:opacity-50 shrink-0"
+                    >
+                      {savingQuota ? 'Menyimpan...' : 'Simpan Batas'}
+                    </button>
+                  </div>
+
+                  {quotaMsg ? (
+                    <p
+                      className={`text-xs rounded-xl px-3 py-2 border ${
+                        quotaMsg.isError
+                          ? 'bg-[#fef2f2] border-[#fecaca] text-[#b91c1c]'
+                          : 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                      }`}
+                      role="status"
+                    >
+                      {quotaMsg.text}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div className="text-xs text-[#666666] border-t border-[#f0ede6] pt-3 flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                  <span>Kuota akun ini: {quota.used}/{quota.limit}</span>
+                  <span>
+                    {quotaOverview
+                      ? `${quotaOverview.activeUsersToday} user aktif hari ini`
+                      : 'Reset 00.00 WIB'}
+                  </span>
+                </div>
+              </form>
+            </div>
+          </section>
+        ) : null}
+
+        {/* TAB 2: PROVIDER AI */}
         {activeTab === 'providers' ? (
           <section
             key="tab-providers"
             id="tab-panel-providers"
             role="tabpanel"
             aria-labelledby="tab-btn-providers"
-            className="admin-tab-panel tab-panel-enter"
+            className="space-y-5"
           >
-            <div className="admin-panel-head">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
               <div>
-                <h2 className="admin-h2">
-                  Urutan prioritas dan <em>fallback.</em>
+                <h2 className="font-serif text-xl sm:text-2xl font-normal text-[#171717]">
+                  Provider AI &amp; Urutan Fallback
                 </h2>
-                <p className="admin-copy">
-                  Dipanggil dari prioritas atas ke bawah (OpenAI-compatible). API key dienkripsi
-                  AES-256-GCM di server.
+                <p className="text-xs sm:text-sm text-[#666666] mt-1">
+                  Dipanggil dari prioritas atas ke bawah. API key terenkripsi AES-256-GCM dan tidak pernah dikirim ulang ke browser.
                 </p>
               </div>
               <button
-                className="btn btn--primary btn--sm"
                 type="button"
                 id="add-provider"
                 onClick={() => {
                   setEditingProvider(null);
                   setDialogOpen(true);
                 }}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition shrink-0 whitespace-nowrap"
               >
                 <Plus size={15} aria-hidden="true" />
-                Tambah Provider
+                <span>Tambah Provider</span>
               </button>
             </div>
 
             {providers.length === 0 ? (
-              <div className="provider-empty-card">
-                <p className="provider-empty-card__title">Belum ada provider AI tersimpan.</p>
-                <p className="provider-empty-card__copy">
-                  Tambahkan Gemini, NVIDIA NIM, atau endpoint OpenAI-compatible lain agar request
-                  mengikuti rantai prioritas dan fallback otomatis.
+              <div className="rounded-2xl border border-dashed border-[#d4d4d4] bg-white p-6 sm:p-8 text-center space-y-3">
+                <p className="font-serif text-xl text-[#171717]">Belum ada provider AI tersimpan</p>
+                <p className="text-xs sm:text-sm text-[#666666] max-w-md mx-auto">
+                  Tambahkan Gemini, NVIDIA NIM, atau endpoint OpenAI-compatible lain untuk mengaktifkan fallback otomatis dan pemetaan 5 slot model.
                 </p>
                 <button
-                  className="btn btn--primary btn--sm"
                   type="button"
                   onClick={() => {
                     setEditingProvider(null);
                     setDialogOpen(true);
                   }}
+                  className="inline-flex items-center gap-1.5 min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition"
                 >
                   <Plus size={15} aria-hidden="true" />
-                  Tambah Provider Pertama
+                  <span>Tambah Provider Pertama</span>
                 </button>
               </div>
             ) : (
-              <ol
-                className="provider-cards"
-                id="provider-list"
-                aria-label="Daftar provider berdasarkan prioritas"
-              >
+              <ol className="space-y-3.5" id="provider-list" aria-label="Daftar provider berdasarkan prioritas">
                 {providers.map((provider, index) => {
-                  const status = getProviderStatus(provider);
-                  const pending = Boolean(pendingTests[provider.id]);
+                  const status = getProviderStatus(provider, testResults[provider.id]);
+                  const isCooldown = Number(provider.cooldownUntil) > Date.now();
+                  const pendingTest = Boolean(pendingTests[provider.id]);
+                  const pendingImport = Boolean(pendingModelImports[provider.id]);
+                  const pendingReset = Boolean(pendingCooldownResets[provider.id]);
                   const testResult = testResults[provider.id];
-                  const num = String(index + 1).padStart(2, '0');
+                  const savedModelsCount = provider.availableModels?.length
+                    ? provider.availableModels.length
+                    : 1;
                   const used = Math.max(0, Number(provider.usedToday) || 0);
                   const limit = Math.max(1, Number(provider.dailyLimit) || 1);
                   const usagePct = Math.min(100, Math.round((used / limit) * 100));
@@ -999,9 +1422,11 @@ export function Admin() {
                   return (
                     <li
                       key={provider.id}
-                      className={`provider-card${!provider.isActive ? ' is-inactive' : ''}${
-                        dragId === provider.id ? ' is-dragging' : ''
-                      }${dragOverId === provider.id ? ' is-drag-over' : ''}`}
+                      className={`provider-card bg-white ${
+                        dragId === provider.id ? 'is-dragging' : ''
+                      } ${dragOverId === provider.id ? 'is-drag-over' : ''} ${
+                        !provider.isActive ? 'is-inactive opacity-80' : ''
+                      }`}
                       onDragOver={(event: DragEvent<HTMLLIElement>) => {
                         if (!dragId || dragId === provider.id) return;
                         event.preventDefault();
@@ -1016,17 +1441,17 @@ export function Admin() {
                       onDrop={(event: DragEvent<HTMLLIElement>) => {
                         event.preventDefault();
                         setDragOverId(null);
-                        const draggedId =
-                          dragId || event.dataTransfer?.getData('text/plain') || '';
+                        const draggedId = dragId || event.dataTransfer?.getData('text/plain') || '';
                         if (draggedId && draggedId !== provider.id) {
                           handleDropProvider(draggedId, provider.id);
                         }
                       }}
                     >
-                      <div className="provider-card__head">
-                        <div className="provider-card__title-group">
+                      {/* Top Row */}
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="flex items-start gap-2.5 min-w-0">
                           <span
-                            className="drag-handle"
+                            className="hidden sm:inline-flex items-center justify-center w-7 h-7 mt-0.5 rounded-lg text-[#a3a3a3] hover:text-[#171717] hover:bg-[#f3f0e8] cursor-grab shrink-0"
                             draggable
                             title="Seret untuk mengubah prioritas"
                             aria-hidden="true"
@@ -1037,7 +1462,7 @@ export function Admin() {
                                 try {
                                   event.dataTransfer.setData('text/plain', provider.id);
                                 } catch {
-                                  // Ignore restricted dataTransfer
+                                  // Ignore
                                 }
                               }
                             }}
@@ -1046,160 +1471,208 @@ export function Admin() {
                               setDragOverId(null);
                             }}
                           >
-                            <GripVertical size={16} strokeWidth={1.75} aria-hidden="true" />
+                            <GripVertical size={15} />
                           </span>
 
-                          <div className="provider-card__identity">
-                            <div className="provider-card__eyebrow-row">
-                              <span className="mono provider-card__priority">PRIORITAS {num}</span>
-                              <span className="mono provider-card__key">{provider.keyMask}</span>
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-medium text-[#737373] tabular-nums">
+                                #{String(index + 1).padStart(2, '0')}
+                              </span>
+                              <h3 className="text-base font-semibold text-[#171717] truncate">
+                                {provider.name}
+                              </h3>
+                              <span
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full border font-mono text-[11px] font-medium ${status.badgeClass}`}
+                              >
+                                {status.label}
+                              </span>
                             </div>
-                            <h3 className="provider-card__name">{provider.name}</h3>
-                            <p className="provider-card__model">{provider.model}</p>
+
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#666666] font-mono">
+                              <span className="text-[#171717]">{provider.model}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums">{savedModelsCount} model tersimpan</span>
+                              <span aria-hidden="true">·</span>
+                              <span>Tersimpan · terenkripsi ({provider.keyMask})</span>
+                            </div>
                           </div>
                         </div>
 
-                        <div className="provider-card__status-group">
-                          <span className={`status status--${status.key}`}>
-                            {status.label.toUpperCase()}
-                          </span>
+                        <div className="flex items-center gap-2 shrink-0">
                           <button
                             type="button"
                             role="switch"
                             aria-checked={provider.isActive}
-                            className={`provider-switch${provider.isActive ? ' is-on' : ''}`}
                             onClick={() => {
                               void handleToggleActive(provider);
                             }}
+                            className={`inline-flex items-center gap-2 min-h-[40px] px-3 rounded-full border text-xs font-medium transition ${
+                              provider.isActive
+                                ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                                : 'bg-[#f5f5f5] border-[#e5e5e5] text-[#525252]'
+                            }`}
                           >
-                            <span className="provider-switch__track" aria-hidden="true">
-                              <span className="provider-switch__thumb" />
-                            </span>
-                            <span className="provider-switch__label">
-                              {provider.isActive ? 'Aktif' : 'Nonaktif'}
-                            </span>
+                            <span
+                              className={`w-2 h-2 rounded-full ${
+                                provider.isActive ? 'bg-[#16a34a]' : 'bg-[#a3a3a3]'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span>{provider.isActive ? 'Aktif' : 'Nonaktif'}</span>
                           </button>
                         </div>
                       </div>
 
-                      <div className="provider-card__details">
-                        <div className="provider-card__url">
-                          <span className="mono provider-card__meta-label">ENDPOINT</span>
-                          <span className="provider-card__meta-val">{provider.baseUrl}</span>
+                      {/* Endpoint & Quota Usage */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#f0ede6] text-xs">
+                        <div className="min-w-0">
+                          <span className="block font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373]">
+                            Endpoint
+                          </span>
+                          <span className="font-mono text-xs text-[#525252] truncate block mt-0.5">
+                            {provider.baseUrl}
+                          </span>
                         </div>
-
-                        <div className="provider-card__usage">
-                          <div className="provider-card__usage-top">
-                            <span className="mono provider-card__meta-label">PEMAKAIAN HARIAN</span>
-                            <span className="provider-card__usage-num tabular-nums">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between font-mono text-[11px] text-[#525252] tabular-nums">
+                            <span>Pemakaian harian</span>
+                            <span>
                               {used.toLocaleString('id-ID')} / {limit.toLocaleString('id-ID')} ({usagePct}%)
                             </span>
                           </div>
-                          <div
-                            className="provider-usage-track"
-                            role="progressbar"
-                            aria-valuenow={usagePct}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            aria-label={`Pemakaian harian ${provider.name}`}
-                          >
+                          <div className="h-1.5 w-full rounded-full bg-[#f3f0e8] overflow-hidden">
                             <div
-                              className={`provider-usage-fill${usagePct >= 90 ? ' is-high' : ''}`}
+                              className={`h-full rounded-full ${
+                                usagePct >= 90 ? 'bg-[#dc2626]' : 'bg-[#4338ca]'
+                              }`}
                               style={{ width: `${usagePct}%` }}
                             />
                           </div>
                         </div>
                       </div>
 
+                      {/* Connection Test Banner */}
                       {testResult ? (
                         <div
-                          className={`provider-card__test-banner${
-                            testResult.ok ? ' is-ok' : ' is-err'
-                          }`}
                           role="status"
+                          className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                            testResult.ok
+                              ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                              : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+                          }`}
                         >
-                          <span className="mono provider-card__test-code tabular-nums">
-                            HTTP {testResult.statusCode} · {testResult.latencyMs} MS
+                          <span className="font-mono font-medium tabular-nums">
+                            HTTP {testResult.statusCode} · {testResult.latencyMs} ms
                           </span>
-                          <span className="provider-card__test-msg">{testResult.message}</span>
+                          <span className="break-words">{testResult.message}</span>
                         </div>
                       ) : null}
 
-                      <div className="provider-card__actions">
-                        <div className="provider-card__actions-left">
+                      {/* Actions Row */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#f0ede6]">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
-                            className="btn btn--line btn--xs"
                             type="button"
-                            disabled={pending}
+                            disabled={pendingTest}
                             onClick={() => {
                               void handleRunTest(provider);
                             }}
+                            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] text-xs font-medium text-[#171717] hover:border-[#171717] transition disabled:opacity-50"
                           >
                             <Activity size={13} aria-hidden="true" />
-                            {pending ? 'Menguji...' : 'Uji Koneksi'}
+                            <span>{pendingTest ? 'Menguji...' : 'Uji Koneksi'}</span>
                           </button>
+
                           <button
-                            className="btn btn--line btn--xs"
+                            type="button"
+                            disabled={pendingImport}
+                            onClick={() => {
+                              void handleImportModelsForProvider(provider);
+                            }}
+                            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] text-xs font-medium text-[#171717] hover:border-[#171717] transition disabled:opacity-50"
+                          >
+                            <Download size={13} aria-hidden="true" />
+                            <span>{pendingImport ? 'Mengimpor...' : 'Impor Model'}</span>
+                          </button>
+
+                          <button
                             type="button"
                             aria-label={`Naikkan prioritas ${provider.name}`}
                             disabled={index === 0}
                             onClick={() => handleMoveProvider(provider.id, -1)}
+                            className="inline-flex items-center justify-center gap-1 min-h-[40px] px-3 rounded-xl border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition disabled:opacity-35"
                           >
                             <ArrowUp size={13} aria-hidden="true" />
-                            Naik
+                            <span>Naik</span>
                           </button>
+
                           <button
-                            className="btn btn--line btn--xs"
                             type="button"
                             aria-label={`Turunkan prioritas ${provider.name}`}
                             disabled={index === providers.length - 1}
                             onClick={() => handleMoveProvider(provider.id, 1)}
+                            className="inline-flex items-center justify-center gap-1 min-h-[40px] px-3 rounded-xl border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition disabled:opacity-35"
                           >
                             <ArrowDown size={13} aria-hidden="true" />
-                            Turun
+                            <span>Turun</span>
                           </button>
+
+                          {isCooldown ? (
+                            <button
+                              type="button"
+                              disabled={pendingReset}
+                              onClick={() => {
+                                void handleResetCooldown(provider);
+                              }}
+                              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[#fde68a] bg-[#fffbeb] text-xs font-medium text-[#b45309] hover:border-[#b45309] transition disabled:opacity-50"
+                            >
+                              <RotateCcw size={13} aria-hidden="true" />
+                              <span>{pendingReset ? 'Mereset...' : 'Reset Cooldown'}</span>
+                            </button>
+                          ) : null}
                         </div>
 
-                        <div className="provider-card__actions-right">
+                        <div className="flex items-center gap-1.5">
                           <button
-                            className="btn btn--line btn--xs"
                             type="button"
                             onClick={() => {
                               setEditingProvider(provider);
                               setDialogOpen(true);
                             }}
+                            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition"
                           >
                             <Pencil size={13} aria-hidden="true" />
-                            Edit
+                            <span>Edit</span>
                           </button>
 
                           {isDeletingConfirm ? (
-                            <div className="provider-delete-confirm">
+                            <div className="flex items-center gap-1.5">
                               <button
-                                className="btn btn--danger btn--xs"
                                 type="button"
                                 onClick={() => {
                                   void handleDeleteProvider(provider);
                                 }}
+                                className="min-h-[40px] px-3.5 rounded-xl bg-[#dc2626] text-white text-xs font-medium hover:bg-[#b91c1c] transition"
                               >
                                 Ya, Hapus
                               </button>
                               <button
-                                className="btn btn--ghost btn--xs"
                                 type="button"
                                 onClick={() => setConfirmDeleteId(null)}
+                                className="min-h-[40px] px-3 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#525252]"
                               >
                                 Batal
                               </button>
                             </div>
                           ) : (
                             <button
-                              className="btn btn--line btn--xs provider-delete-btn"
                               type="button"
                               onClick={() => setConfirmDeleteId(provider.id)}
+                              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[#e5e5e5] bg-white text-xs font-medium text-[#b91c1c] hover:border-[#fca5a5] transition"
                             >
                               <Trash2 size={13} aria-hidden="true" />
-                              Hapus
+                              <span>Hapus</span>
                             </button>
                           )}
                         </div>
@@ -1209,167 +1682,74 @@ export function Admin() {
                 })}
               </ol>
             )}
-
-            <p className="admin-hint" id="fallback-chain">
-              {getFallbackText(providers)}
-            </p>
           </section>
         ) : null}
 
-        {/* TAB: SLOT MODEL */}
+        {/* TAB 3: SLOT MODEL */}
         {activeTab === 'slots' ? (
           <section
             key="tab-slots"
             id="tab-panel-slots"
             role="tabpanel"
             aria-labelledby="tab-btn-slots"
-            className="admin-tab-panel tab-panel-enter"
+            className="space-y-6"
           >
-            <div className="admin-panel-head">
-              <div>
-                <h2 className="admin-h2">
-                  Pemetaan 5 Slot <em>Model AI.</em>
-                </h2>
-                <p className="admin-lede">
-                  Hubungkan slot publik pengguna (Gratis vs. Pro) ke provider tersimpan dan tentukan model backend. Nama mentah model (seperti gpt-4o atau gemini-2.5-pro) dirahasiakan dan tidak pernah dibocorkan ke frontend publik.
-                </p>
-              </div>
-              <div className="admin-actions">
-                <button
-                  type="button"
-                  className="btn btn--primary"
-                  disabled={savingSlots}
-                  onClick={() => {
-                    void handleSaveAiSlots();
-                  }}
-                >
-                  <RefreshCw
-                    size={14}
-                    className={savingSlots ? 'animate-spin' : ''}
-                    aria-hidden="true"
-                  />
-                  <span>{savingSlots ? 'Menyimpan...' : 'Simpan Konfigurasi Slot'}</span>
-                </button>
-              </div>
+            <div>
+              <h2 className="font-serif text-xl sm:text-2xl font-normal text-[#171717]">
+                Slot Model AI (Gratis vs Pro)
+              </h2>
+              <p className="text-xs sm:text-sm text-[#666666] mt-1 max-w-2xl">
+                Petakan 5 pilihan AI ke provider tersimpan dan tentukan Model ID backend. Nama model mentah tetap tersembunyi dari frontend publik.
+              </p>
             </div>
 
-            <div className="space-y-4">
-              {aiSlots
-                .slice()
-                .sort((a, b) => a.order - b.order)
-                .map((slot) => {
-                  const isPro = slot.tier === 'pro';
-                  return (
-                    <div
-                      key={slot.id}
-                      className="rounded-xl border border-[#e5e5e5] bg-white p-4 sm:p-5 shadow-xs transition hover:border-[#d4d4d4]"
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#f0f0f0] pb-3 mb-4">
-                        <div className="flex items-center gap-2.5">
-                          <span className="font-mono text-xs font-semibold text-[#888888]">
-                            0{slot.order}
-                          </span>
-                          <h3 className="text-base font-bold text-[#171717]">{slot.label}</h3>
-                          <span
-                            className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider ${
-                              isPro
-                                ? 'bg-[#eef2ff] text-[#4338ca] border border-[#c7d2fe]'
-                                : 'bg-[#f0fdf4] text-[#166534] border border-[#bbf7d0]'
-                            }`}
-                          >
-                            {isPro ? 'PRO / UPGRADE' : 'GRATIS'}
-                          </span>
-                        </div>
-                        <p className="text-xs text-[#666666] italic">{slot.description}</p>
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        {/* Provider Gateway Selection */}
-                        <div>
-                          <label
-                            htmlFor={`slot-provider-${slot.id}`}
-                            className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#666666] mb-1"
-                          >
-                            Provider Gateway
-                          </label>
-                          <select
-                            id={`slot-provider-${slot.id}`}
-                            value={slot.providerId || ''}
-                            onChange={(e) =>
-                              handleSlotFieldChange(slot.id, 'providerId', e.target.value)
-                            }
-                            className="w-full rounded-lg border border-[#e5e5e5] bg-white px-3 py-2 text-xs text-[#171717] focus:border-[#4338ca] focus:outline-none focus:ring-1 focus:ring-[#4338ca]"
-                          >
-                            <option value="">Default Gateway (Otomatis)</option>
-                            {providers.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name} ({p.model}) {!p.isActive ? '· [Nonaktif]' : ''}
-                              </option>
-                            ))}
-                          </select>
-                          <span className="block mt-1 text-[11px] text-[#888888]">
-                            Provider yang diprioritaskan saat slot ini dipanggil.
-                          </span>
-                        </div>
-
-                        {/* Model ID Override */}
-                        <div>
-                          <label
-                            htmlFor={`slot-model-${slot.id}`}
-                            className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#666666] mb-1"
-                          >
-                            Model Server ID (Khusus Backend)
-                          </label>
-                          <input
-                            type="text"
-                            id={`slot-model-${slot.id}`}
-                            value={slot.modelId || ''}
-                            placeholder="e.g. gpt-4o, gemini-2.5-flash"
-                            onChange={(e) =>
-                              handleSlotFieldChange(slot.id, 'modelId', e.target.value)
-                            }
-                            className="w-full rounded-lg border border-[#e5e5e5] bg-white px-3 py-2 text-xs text-[#171717] focus:border-[#4338ca] focus:outline-none focus:ring-1 focus:ring-[#4338ca]"
-                          />
-                          <span className="block mt-1 text-[11px] text-[#888888]">
-                            Kosongkan untuk memakai model bawaan provider.
-                          </span>
-                        </div>
-
-                        {/* Status Toggle */}
-                        <div className="flex flex-col justify-start">
-                          <span className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#666666] mb-1">
-                            Status Slot
-                          </span>
-                          <label className="inline-flex items-center gap-2 cursor-pointer pt-2">
-                            <input
-                              type="checkbox"
-                              checked={slot.enabled}
-                              onChange={(e) =>
-                                handleSlotFieldChange(slot.id, 'enabled', e.target.checked)
-                              }
-                              className="h-4 w-4 rounded border-[#cccccc] text-[#4338ca] focus:ring-[#4338ca]"
-                            />
-                            <span className="text-xs font-medium text-[#171717]">
-                              {slot.enabled ? 'Aktif (Tersedia untuk pengguna)' : 'Nonaktif'}
-                            </span>
-                          </label>
-                          <span className="block mt-1 text-[11px] text-[#888888]">
-                            Slot nonaktif akan disembunyikan dari pemilih model publik.
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
+            {/* Group 1: Gratis */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between border-b border-[#e5e5e5] pb-2">
+                <h3 className="font-mono text-xs font-semibold uppercase tracking-[0.06em] text-[#166534]">
+                  Gratis · Ringkas, Cepat, Standar
+                </h3>
+                <span className="font-mono text-xs text-[#666666] tabular-nums">
+                  {freeSlots.length} slot
+                </span>
+              </div>
+              <div className="space-y-3">{freeSlots.map(renderSlotCard)}</div>
             </div>
 
-            <p className="admin-hint mt-6">
-              Rantai isolasi tier: jika provider utama slot mengalami kegagalan atau cooldown, gateway secara otomatis beralih ke kandidat aktif lain yang setara dengan tier slot (pengguna slot Gratis tidak akan pernah diarahkan ke provider model Pro).
-            </p>
+            {/* Group 2: Pro / Upgrade */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between border-b border-[#e5e5e5] pb-2">
+                <h3 className="font-mono text-xs font-semibold uppercase tracking-[0.06em] text-[#4338ca]">
+                  Pro / Upgrade · Arsitek &amp; Frontier
+                </h3>
+                <span className="font-mono text-xs text-[#666666] tabular-nums">
+                  {proSlots.length} slot
+                </span>
+              </div>
+              <div className="space-y-3">{proSlots.map(renderSlotCard)}</div>
+            </div>
+
+            {/* Sticky Save Bar */}
+            <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e5e5e5] bg-white/95 backdrop-blur-md px-4 py-3 shadow-[0_12px_32px_rgba(23,23,23,0.08)]">
+              <p className="text-xs text-[#666666]">
+                Pengguna slot Gratis tidak akan pernah diarahkan ke provider slot Pro.
+              </p>
+              <button
+                type="button"
+                disabled={savingSlots}
+                onClick={() => {
+                  void handleSaveAiSlots();
+                }}
+                className="inline-flex items-center justify-center gap-2 min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition disabled:opacity-50 w-full sm:w-auto"
+              >
+                <Save size={14} aria-hidden="true" />
+                <span>{savingSlots ? 'Menyimpan...' : 'Simpan Perubahan'}</span>
+              </button>
+            </div>
           </section>
         ) : null}
 
-        {/* TAB: SKILL AI */}
+        {/* TAB 4: SKILL AI */}
         {activeTab === 'skills' ? (
           <AdminSkillsPanel
             skills={skills}
@@ -1379,245 +1759,217 @@ export function Admin() {
           />
         ) : null}
 
-        {/* TAB 2: LOG PEMAKAIAN */}
+        {/* TAB 5: OUTPUT AI */}
+        {activeTab === 'output' ? (
+          <AdminOutputConfigPanel
+            outputConfig={outputConfig}
+            defaultConfig={defaultOutputConfig}
+            onConfigChange={setOutputConfig}
+            onStorageMode={setStorageMode}
+            onToast={showToast}
+          />
+        ) : null}
+
+        {/* TAB 6: LOG */}
         {activeTab === 'logs' ? (
           <section
             key="tab-logs"
             id="tab-panel-logs"
             role="tabpanel"
             aria-labelledby="tab-btn-logs"
-            className="admin-tab-panel tab-panel-enter"
+            className="space-y-4"
           >
-            <AdminAnalytics
-              logs={analyticsFilteredLogs}
-              allLogs={logs}
-              providers={providers}
-              quotaOverview={quotaOverview}
-              trendMode={trendMode}
-              onTrendModeChange={setTrendMode}
-              providerFilter={providerFilter}
-              onProviderFilterChange={setProviderFilter}
-              kindFilter={kindFilter}
-              onKindFilterChange={setKindFilter}
-              onResetFilters={() => {
-                setProviderFilter('all');
-                setKindFilter('all');
-                setLogStatusFilter('all');
-                setLogSearch('');
-              }}
-              onTestFirstProvider={
-                providers[0]
-                  ? () => {
-                      void handleRunTest(providers[0]);
-                    }
-                  : undefined
-              }
-            />
+            <div>
+              <h2 className="font-serif text-xl sm:text-2xl font-normal text-[#171717]">
+                Log Pemakaian Gateway
+              </h2>
+              <p className="text-xs sm:text-sm text-[#666666] mt-0.5">
+                Klik baris atau kartu log untuk memeriksa rincian status, latensi, slot/model, dan pesan error.
+              </p>
+            </div>
 
-            <div className="admin-logs-toolbar">
-              <div className="admin-logs-toolbar__left">
-                <div className="analytics-segmented" role="group" aria-label="Filter status HTTP">
+            {/* Compact Filter Bar */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                <label
+                  htmlFor="admin-log-search-input"
+                  className="flex items-center gap-2 min-h-[42px] px-3.5 rounded-full border border-[#e5e5e5] bg-white flex-1 min-w-[200px] focus-within:border-[#4338ca]"
+                >
+                  <Search size={14} className="text-[#737373] shrink-0" aria-hidden="true" />
+                  <input
+                    id="admin-log-search-input"
+                    type="search"
+                    placeholder="Cari endpoint, pesan error, provider, model..."
+                    value={logSearch}
+                    onChange={(event) => setLogSearch(event.target.value)}
+                    className="w-full text-xs bg-transparent text-[#171717] focus:outline-none placeholder:text-[#8c8c8c]"
+                  />
+                </label>
+
+                <div
+                  className="inline-flex items-center p-0.5 rounded-full bg-[#f3f0e8] border border-[#e5e5e5]"
+                  role="group"
+                  aria-label="Filter status log"
+                >
                   {(
                     [
                       { id: 'all', label: 'Semua' },
-                      { id: 'ok', label: 'Berhasil' },
+                      { id: 'ok', label: 'Sukses' },
                       { id: 'err', label: 'Gagal' }
                     ] as const
                   ).map((item) => (
                     <button
                       key={item.id}
                       type="button"
-                      className={`analytics-seg-btn${
-                        logStatusFilter === item.id ? ' is-active' : ''
-                      }`}
                       onClick={() => setLogStatusFilter(item.id)}
+                      className={`min-h-[36px] px-3 rounded-full text-xs font-medium transition ${
+                        logStatusFilter === item.id
+                          ? 'bg-white text-[#171717] shadow-xs'
+                          : 'text-[#666666] hover:text-[#171717]'
+                      }`}
                     >
                       {item.label}
                     </button>
                   ))}
                 </div>
 
-                <label className="admin-log-search" htmlFor="admin-log-search-input">
-                  <Search size={14} aria-hidden="true" />
-                  <input
-                    id="admin-log-search-input"
-                    type="search"
-                    placeholder="Cari provider atau endpoint..."
-                    value={logSearch}
-                    onChange={(event) => setLogSearch(event.target.value)}
-                  />
-                </label>
+                <select
+                  aria-label="Filter log berdasarkan provider"
+                  value={logProviderFilter}
+                  onChange={(e) => setLogProviderFilter(e.target.value)}
+                  className="min-h-[40px] px-3.5 rounded-full border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
+                >
+                  <option value="all">Semua provider</option>
+                  {logProviderOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.name}
+                    </option>
+                  ))}
+                </select>
               </div>
-
-              <button
-                className="btn btn--outline btn--xs"
-                type="button"
-                id="refresh-logs"
-                onClick={() => {
-                  void loadAdminData();
-                }}
-              >
-                <RefreshCw size={13} aria-hidden="true" />
-                Muat ulang log
-              </button>
             </div>
 
-            <div className="log-table-wrap">
-              <table className="log-table">
-                <caption className="sr-only">Log pemakaian provider AI</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Waktu (WIB)</th>
-                    <th scope="col">Provider</th>
-                    <th scope="col">Endpoint</th>
-                    <th scope="col">Status HTTP</th>
-                    <th scope="col">Token</th>
-                    <th scope="col">Latensi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sortedLogs.length === 0 ? (
-                    <tr>
-                      <td colSpan={6}>
-                        <span className="log-empty">
-                          {logs.length === 0
-                            ? 'Belum ada log pemakaian. Uji koneksi salah satu provider atau buat PRD untuk mencatat log.'
-                            : 'Tidak ada log yang cocok dengan filter pencarian saat ini.'}
-                        </span>
-                      </td>
-                    </tr>
-                  ) : (
-                    sortedLogs.map((log) => {
-                      const ok = Number(log.statusCode) < 400;
-                      const kindLabel = LOG_KIND_MAP[log.kind] || log.kind;
-                      return (
-                        <tr key={log.id}>
-                          <td data-label="Waktu (WIB)">
-                            <span className="log-time">{formatClock(log.createdAt)} WIB</span>
-                            <span className="log-date">{formatDate(log.createdAt)}</span>
-                          </td>
-                          <td data-label="Provider">
-                            <span className="log-provider">{log.providerName}</span>
-                          </td>
-                          <td data-label="Endpoint">{kindLabel}</td>
-                          <td data-label="Status HTTP">
-                            <span className={`log-code ${ok ? 'log-code--ok' : 'log-code--err'}`}>
-                              {log.statusCode}
-                            </span>
-                          </td>
-                          <td data-label="Token" className="tabular-nums">
-                            {(Number(log.tokens) || 0).toLocaleString('id-ID')}
-                          </td>
-                          <td data-label="Latensi" className="tabular-nums">
-                            {(Number(log.latencyMs) || 0).toLocaleString('id-ID')} ms
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        ) : null}
-
-        {/* TAB 3: KUOTA & PENGATURAN */}
-        {activeTab === 'quota' ? (
-          <section
-            key="tab-quota"
-            id="tab-panel-quota"
-            role="tabpanel"
-            aria-labelledby="tab-btn-quota"
-            className="admin-tab-panel tab-panel-enter"
-          >
-            <div className="admin-settings-grid">
-              <form className="admin-quota" id="quota-form" onSubmit={handleQuotaSubmit} noValidate>
-                <h2 className="admin-h2">
-                  Kuota harian <em>pengguna.</em>
-                </h2>
-                <p className="admin-copy">
-                  Mengatur batas maksimal pembuatan PRD baru (<code>DAILY_GENERATE_LIMIT</code>)
-                  per pengguna per hari.
+            {sortedLogs.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[#d4d4d4] bg-white p-6 sm:p-8 text-center space-y-2">
+                <p className="font-serif text-xl text-[#171717]">
+                  {logs.length === 0 ? 'Belum ada log pemakaian' : 'Tidak ada log yang cocok'}
                 </p>
-
-                <div className="admin-quota__row">
-                  <div className="field">
-                    <label className="field__label" htmlFor="quota-input">
-                      Batas generate per hari (1–20 PRD)
-                    </label>
-                    <input
-                      className="input"
-                      id="quota-input"
-                      name="dailyLimit"
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={20}
-                      step={1}
-                      value={dailyLimitInput}
-                      aria-invalid={quotaInvalid ? 'true' : undefined}
-                      aria-describedby="quota-hint quota-msg"
-                      onChange={(event) => {
-                        setDailyLimitInput(event.target.value);
-                        if (quotaInvalid) setQuotaInvalid(false);
-                      }}
-                    />
-                  </div>
-                  <button
-                    className="btn btn--primary btn--sm"
-                    type="submit"
-                    disabled={savingQuota}
-                  >
-                    {savingQuota ? 'Menyimpan...' : 'Simpan batas'}
-                  </button>
+                <p className="text-xs sm:text-sm text-[#666666]">
+                  {logs.length === 0
+                    ? 'Uji koneksi salah satu provider atau jalankan request AI untuk mulai mencatat log.'
+                    : 'Coba ubah filter status, provider, atau kata kunci pencarian.'}
+                </p>
+              </div>
+            ) : (
+              <>
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto rounded-2xl border border-[#e5e5e5] bg-white">
+                  <table className="w-full text-left border-collapse">
+                    <caption className="sr-only">Log pemakaian provider AI</caption>
+                    <thead>
+                      <tr className="border-b border-[#e5e5e5] bg-[#fcfbf9] font-mono text-[11px] uppercase tracking-[0.06em] text-[#666666]">
+                        <th className="py-3 px-4 font-medium" scope="col">Waktu (WIB)</th>
+                        <th className="py-3 px-4 font-medium" scope="col">Endpoint</th>
+                        <th className="py-3 px-4 font-medium" scope="col">Provider</th>
+                        <th className="py-3 px-4 font-medium" scope="col">Slot / Model</th>
+                        <th className="py-3 px-4 font-medium" scope="col">Status</th>
+                        <th className="py-3 px-4 font-medium text-right" scope="col">Latensi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#f0ede6] text-xs">
+                      {sortedLogs.map((log) => {
+                        const ok = Number(log.statusCode) < 400;
+                        const kindLabel = LOG_KIND_MAP[log.kind] || log.kind;
+                        return (
+                          <tr
+                            key={log.id}
+                            tabIndex={0}
+                            onClick={() => setSelectedLog(log)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSelectedLog(log);
+                              }
+                            }}
+                            className="hover:bg-[#fcfbf9] cursor-pointer transition"
+                          >
+                            <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">
+                              <span className="text-[#171717]">{formatClock(log.createdAt)}</span>{' '}
+                              <span className="text-[#737373]">{formatDate(log.createdAt)}</span>
+                            </td>
+                            <td className="py-3 px-4 font-medium text-[#171717]">{kindLabel}</td>
+                            <td className="py-3 px-4 text-[#525252]">{log.providerName}</td>
+                            <td className="py-3 px-4 font-mono text-[11px] text-[#525252] max-w-[200px] truncate">
+                              {log.slotId ? `${log.slotId} · ` : ''}
+                              {log.modelId || '—'}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-mono text-[11px] tabular-nums ${
+                                  ok
+                                    ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                                    : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+                                }`}
+                              >
+                                {ok ? <Check size={10} aria-hidden="true" /> : null}
+                                {log.statusCode}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-right text-[#171717]">
+                              {(Number(log.latencyMs) || 0).toLocaleString('id-ID')} ms
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
 
-                <p className="field__hint" id="quota-hint">
-                  Kuota akun admin saat ini: {quota.used} dari {quota.limit} terpakai (
-                  {quota.remaining} tersisa). Direset otomatis pukul <strong>00.00 WIB</strong>.
-                </p>
-
-                {quotaMsg ? (
-                  <p
-                    className={`admin-quota__msg${quotaMsg.isError ? ' is-error' : ''}`}
-                    id="quota-msg"
-                    role="status"
-                  >
-                    {quotaMsg.text}
-                  </p>
-                ) : null}
-              </form>
-
-              <div className="admin-storage-stack">
-                <article className="admin-storage-card">
-                  <div className="admin-storage-card__head">
-                    <span className="mono eyebrow">MODE PENYIMPANAN SERVER</span>
-                    <span
-                      className={`admin-storage-pill${
-                        storageMode === 'firestore' ? ' is-firestore' : ' is-fallback'
-                      }`}
-                    >
-                      {storageMode === 'firestore' ? (
-                        <Database size={13} aria-hidden="true" />
-                      ) : (
-                        <HardDrive size={13} aria-hidden="true" />
-                      )}
-                      {storageLabel}
-                    </span>
-                  </div>
-                  <p className="admin-storage-card__copy">{storageDesc}</p>
-                </article>
-
-                <article className="admin-storage-card">
-                  <span className="mono eyebrow">MEKANISME KUOTA &amp; RESET</span>
-                  <h3 className="admin-storage-card__title">Penegakan UID + Hash IP</h3>
-                  <p className="admin-storage-card__copy">
-                    Batas harian ditegakkan di backend per UID sesi Firebase Auth dan hash alamat
-                    IP, serta otomatis kembali penuh setiap pukul <strong>00.00 WIB</strong>.
-                  </p>
-                </article>
-              </div>
-            </div>
+                {/* Mobile Compact Cards */}
+                <ul className="md:hidden space-y-2.5" aria-label="Daftar log pemakaian mobile">
+                  {sortedLogs.map((log) => {
+                    const ok = Number(log.statusCode) < 400;
+                    const kindLabel = LOG_KIND_MAP[log.kind] || log.kind;
+                    return (
+                      <li key={log.id}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLog(log)}
+                          className="w-full text-left rounded-2xl border border-[#e5e5e5] bg-white p-3.5 space-y-2 active:bg-[#fcfbf9] transition"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-[#171717]">
+                              {kindLabel}
+                            </span>
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full border font-mono text-[11px] tabular-nums ${
+                                ok
+                                  ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                                  : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+                              }`}
+                            >
+                              HTTP {log.statusCode}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#666666]">
+                            <span className="truncate max-w-[60%]">{log.providerName}</span>
+                            <span className="font-mono tabular-nums text-[#171717]">
+                              {(Number(log.latencyMs) || 0).toLocaleString('id-ID')} ms ·{' '}
+                              {formatClock(log.createdAt)}
+                            </span>
+                          </div>
+                          {log.errorMessage ? (
+                            <p className="text-[11px] text-[#b91c1c] truncate font-mono">
+                              {log.errorMessage}
+                            </p>
+                          ) : null}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
           </section>
         ) : null}
 
@@ -1629,7 +1981,132 @@ export function Admin() {
           onCreateBatch={handleProviderBatchCreate}
         />
 
-        <AppFooter />
+        {/* Log Detail Portal Bottom-Sheet / Modal */}
+        {selectedLog && typeof document !== 'undefined'
+          ? createPortal(
+              <div
+                className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center sm:p-4 bg-[#171717]/45 backdrop-blur-xs"
+                role="presentation"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setSelectedLog(null);
+                }}
+              >
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="log-detail-title"
+                  className="z-[100] w-full sm:max-w-lg h-auto max-h-[88dvh] flex flex-col bg-white border border-[#e5e5e5] rounded-t-3xl sm:rounded-3xl shadow-[0_24px_64px_rgba(23,23,23,0.18)] overflow-hidden"
+                >
+                  <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4 border-b border-[#e5e5e5]">
+                    <div className="min-w-0">
+                      <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#4338ca]">
+                        DETAIL LOG GATEWAY
+                      </p>
+                      <h3
+                        id="log-detail-title"
+                        className="font-serif text-2xl font-normal text-[#171717] mt-0.5"
+                      >
+                        {LOG_KIND_MAP[selectedLog.kind] || selectedLog.kind}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedLog(null)}
+                      aria-label="Tutup detail log"
+                      className="w-10 h-10 shrink-0 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] text-[#171717] flex items-center justify-center hover:border-[#171717] transition"
+                    >
+                      <X size={16} aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <div className="overflow-y-auto px-5 py-4 space-y-3 text-xs">
+                    <dl className="grid grid-cols-2 gap-3">
+                      <div className="rounded-xl bg-[#fcfbf9] border border-[#f0ede6] p-3">
+                        <dt className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373]">
+                          Waktu (WIB)
+                        </dt>
+                        <dd className="font-mono text-[#171717] mt-1 tabular-nums">
+                          {formatDate(selectedLog.createdAt)} · {formatClock(selectedLog.createdAt)}
+                        </dd>
+                      </div>
+
+                      <div className="rounded-xl bg-[#fcfbf9] border border-[#f0ede6] p-3">
+                        <dt className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373]">
+                          Status HTTP
+                        </dt>
+                        <dd className="font-mono mt-1 tabular-nums">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] ${
+                              Number(selectedLog.statusCode) < 400
+                                ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                                : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+                            }`}
+                          >
+                            HTTP {selectedLog.statusCode}
+                          </span>
+                        </dd>
+                      </div>
+
+                      <div className="rounded-xl bg-[#fcfbf9] border border-[#f0ede6] p-3">
+                        <dt className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373]">
+                          Latensi &amp; Token
+                        </dt>
+                        <dd className="font-mono text-[#171717] mt-1 tabular-nums">
+                          {(Number(selectedLog.latencyMs) || 0).toLocaleString('id-ID')} ms ·{' '}
+                          {(Number(selectedLog.tokens) || 0).toLocaleString('id-ID')} tok
+                        </dd>
+                      </div>
+
+                      <div className="rounded-xl bg-[#fcfbf9] border border-[#f0ede6] p-3">
+                        <dt className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373]">
+                          Provider
+                        </dt>
+                        <dd className="text-[#171717] font-medium mt-1 truncate">
+                          {selectedLog.providerName}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <div className="rounded-xl bg-[#fcfbf9] border border-[#f0ede6] p-3">
+                      <span className="block font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373]">
+                        Slot / Model ID
+                      </span>
+                      <span className="block font-mono text-xs text-[#171717] mt-1 break-all">
+                        {selectedLog.slotId ? `Slot: ${selectedLog.slotId} · ` : ''}
+                        {selectedLog.modelId || 'Model bawaan provider'}
+                      </span>
+                    </div>
+
+                    {selectedLog.errorMessage ? (
+                      <div className="rounded-xl bg-[#fef2f2] border border-[#fecaca] p-3.5 space-y-1">
+                        <span className="block font-mono text-[10px] uppercase tracking-[0.06em] text-[#b91c1c]">
+                          Pesan Error Lengkap
+                        </span>
+                        <p className="font-mono text-xs text-[#991b1b] whitespace-pre-wrap break-words">
+                          {selectedLog.errorMessage}
+                        </p>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="flex justify-end px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-[#e5e5e5] bg-[#fcfbf9]">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedLog(null)}
+                      className="min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition w-full sm:w-auto"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )
+          : null}
+
+        <div className="mt-12">
+          <AppFooter />
+        </div>
       </div>
     </div>
   );

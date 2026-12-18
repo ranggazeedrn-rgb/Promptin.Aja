@@ -4,6 +4,7 @@ import {
   Copy,
   Download,
   Hand,
+  Link2,
   Maximize2,
   Minus,
   MousePointerClick,
@@ -21,11 +22,14 @@ import {
   type FormEvent,
   type PointerEvent as ReactPointerEvent
 } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { createPortal } from 'react-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { MarkdownView } from '../components/MarkdownView';
 import { ModelSelector } from '../components/ModelSelector';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
 import { copyText } from '../lib/clipboard';
+import { truncate } from '../lib/formatters';
 import {
   DESIGN_STYLE_PRESETS,
   buildDesignMarkdown,
@@ -50,10 +54,17 @@ import type { DesignStylePreset, PrdDocument } from '../types';
 interface SavedDesignState {
   designMd: string;
   canvasHtml: string;
-  presetId: DesignStylePreset;
+  presetId: DesignStylePreset | null;
   canvasRevision: string;
   updatedAt: string;
 }
+
+interface DesignRouteState {
+  initialDirection?: string;
+  initialPreset?: DesignStylePreset | null;
+}
+
+const VALID_PRESET_IDS: ReadonlySet<string> = new Set(DESIGN_STYLE_PRESETS.map((p) => p.id));
 
 const LIVE_STAGES = [
   'Menyusun token desain & palet…',
@@ -68,10 +79,13 @@ function loadDesignStateFromStorage(prdId: string): SavedDesignState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
+      const rawPreset = typeof parsed.presetId === 'string' && VALID_PRESET_IDS.has(parsed.presetId)
+        ? (parsed.presetId as DesignStylePreset)
+        : null;
       return {
         designMd: typeof parsed.designMd === 'string' ? parsed.designMd : '',
         canvasHtml: typeof parsed.canvasHtml === 'string' ? parsed.canvasHtml : '',
-        presetId: (parsed.presetId as DesignStylePreset) || 'editorial',
+        presetId: rawPreset,
         canvasRevision: typeof parsed.canvasRevision === 'string' ? parsed.canvasRevision : '',
         updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString()
       };
@@ -92,6 +106,7 @@ function saveDesignStateToStorage(prdId: string, state: SavedDesignState): void 
 
 export function DesignWorkspace() {
   const { prdId } = useParams<{ prdId?: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const { prds, findPrd } = usePrdStore();
   const { showToast } = useToast();
@@ -115,7 +130,7 @@ export function DesignWorkspace() {
   // Design state loaded from localStorage or computed
   const [designMd, setDesignMd] = useState('');
   const [canvasHtml, setCanvasHtml] = useState('');
-  const [presetId, setPresetId] = useState<DesignStylePreset>('editorial');
+  const [presetId, setPresetId] = useState<DesignStylePreset | null>(null);
   const [canvasRevision, setCanvasRevision] = useState('');
   const [canvasLoading, setCanvasLoading] = useState(false);
   const [canvasError, setCanvasError] = useState<string | null>(null);
@@ -124,6 +139,13 @@ export function DesignWorkspace() {
   const [selectorOpen, setSelectorOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const [selectorPos, setSelectorPos] = useState<{ top: number; left: number }>({ top: 68, left: 16 });
+  const [exportPos, setExportPos] = useState<{ top: number; right: number }>({ top: 68, right: 16 });
+  const [stylePos, setStylePos] = useState<{ bottom: number; left: number }>({ bottom: 84, left: 16 });
+
+  const selectorBtnRef = useRef<HTMLButtonElement | null>(null);
+  const exportBtnRef = useRef<HTMLButtonElement | null>(null);
+  const styleBtnRef = useRef<HTMLButtonElement | null>(null);
 
   // Canvas interaction states
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -158,11 +180,42 @@ export function DesignWorkspace() {
     camY: number;
     zoom: number;
   } | null>(null);
+  const activeTouchIdsRef = useRef<Set<number>>(new Set());
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
+  const positionsRef = useRef(positions);
+  positionsRef.current = positions;
+  const presetIdRef = useRef(presetId);
+  presetIdRef.current = presetId;
 
-  // Load design state whenever activePrdId changes
+  // Load design state whenever activePrdId, connected PRD, or incoming studio direction changes
   useEffect(() => {
+    const incoming = (location.state as DesignRouteState | null) ?? null;
+    if (incoming && (incoming.initialDirection || incoming.initialPreset !== undefined)) {
+      const nextPreset = incoming.initialPreset ?? null;
+      const nextDirection = incoming.initialDirection?.trim() || '';
+      setPresetId(nextPreset);
+      setCanvasRevision(nextDirection);
+      if (currentPrd) {
+        setDesignMd(
+          buildDesignMarkdown(
+            currentPrd,
+            currentPrd.sections,
+            currentPrd.currentVersion || 1,
+            nextPreset,
+            nextDirection
+          )
+        );
+      } else {
+        setDesignMd(
+          `# DESIGN.md\n\n> Arah visual: ${nextDirection || 'Ditentukan dari deskripsi produk.'}\n`
+        );
+      }
+      setCanvasHtml('');
+      navigate(location.pathname, { replace: true, state: null });
+      return;
+    }
+
     const saved = loadDesignStateFromStorage(activePrdId);
     if (saved) {
       setDesignMd(saved.designMd);
@@ -170,18 +223,29 @@ export function DesignWorkspace() {
       setPresetId(saved.presetId);
       setCanvasRevision(saved.canvasRevision);
     } else if (currentPrd) {
-      const generatedMd = buildDesignMarkdown(currentPrd, currentPrd.sections, currentPrd.currentVersion || 1, presetId, '');
+      const generatedMd = buildDesignMarkdown(
+        currentPrd,
+        currentPrd.sections,
+        currentPrd.currentVersion || 1,
+        presetIdRef.current,
+        ''
+      );
       setDesignMd(generatedMd);
       setCanvasHtml('');
       setCanvasRevision('');
     } else {
       setDesignMd('# DESIGN.md\n\n> Pilih PRD atau mulai buat ide produk baru.\n');
     }
-  }, [activePrdId, currentPrd, presetId]);
+  }, [activePrdId, currentPrd, location.pathname, location.state, navigate]);
+
+  const selectedPresetMeta: DesignPresetMeta | null = useMemo(
+    () => (presetId ? DESIGN_STYLE_PRESETS.find((item) => item.id === presetId) ?? null : null),
+    [presetId]
+  );
 
   const activePresetMeta: DesignPresetMeta = useMemo(
-    () => DESIGN_STYLE_PRESETS.find((item) => item.id === presetId) ?? DESIGN_STYLE_PRESETS[2],
-    [presetId]
+    () => selectedPresetMeta ?? DESIGN_STYLE_PRESETS[2],
+    [selectedPresetMeta]
   );
 
   const tokens = useMemo(
@@ -208,14 +272,11 @@ export function DesignWorkspace() {
     [dummyPrd, canvasRevision]
   );
 
-  const fitCanvas = useCallback(
-    (customPositions?: ArtboardPositions) => {
-      const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
-      const h = typeof window !== 'undefined' ? window.innerHeight : 800;
-      setCamera(computeFitCamera(customPositions ?? positions, w, h));
-    },
-    [positions]
-  );
+  const fitCanvas = useCallback((customPositions?: ArtboardPositions) => {
+    const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const h = typeof window !== 'undefined' ? window.innerHeight : 800;
+    setCamera(computeFitCamera(customPositions ?? positionsRef.current, w, h));
+  }, []);
 
   useEffect(() => {
     const defaults = getDefaultArtboardPositions();
@@ -231,6 +292,53 @@ export function DesignWorkspace() {
       document.body.style.overflow = prevOverflow;
     };
   }, []);
+
+  // Anchor popovers cleanly to viewport & allow Escape to close
+  useEffect(() => {
+    if (!selectorOpen && !exportMenuOpen && !styleMenuOpen) return;
+
+    const syncPopoverPositions = () => {
+      if (selectorOpen && selectorBtnRef.current) {
+        const rect = selectorBtnRef.current.getBoundingClientRect();
+        const maxLeft = Math.max(12, window.innerWidth - 332);
+        setSelectorPos({
+          top: rect.bottom + 8,
+          left: Math.max(12, Math.min(rect.left, maxLeft))
+        });
+      }
+      if (exportMenuOpen && exportBtnRef.current) {
+        const rect = exportBtnRef.current.getBoundingClientRect();
+        setExportPos({
+          top: rect.bottom + 8,
+          right: Math.max(12, window.innerWidth - rect.right)
+        });
+      }
+      if (styleMenuOpen && styleBtnRef.current) {
+        const rect = styleBtnRef.current.getBoundingClientRect();
+        setStylePos({
+          bottom: window.innerHeight - rect.top + 10,
+          left: Math.max(12, Math.min(rect.left, window.innerWidth - 248))
+        });
+      }
+    };
+
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setSelectorOpen(false);
+        setExportMenuOpen(false);
+        setStyleMenuOpen(false);
+      }
+    };
+
+    syncPopoverPositions();
+    window.addEventListener('resize', syncPopoverPositions);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('resize', syncPopoverPositions);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [selectorOpen, exportMenuOpen, styleMenuOpen]);
 
   // Staged progress during generate
   useEffect(() => {
@@ -269,8 +377,9 @@ export function DesignWorkspace() {
     };
   }, [canvasLoading]);
 
-  // Mouse wheel zoom
+  // Mouse wheel zoom + native 2-finger pinch-to-zoom & 1-finger touch pan lock
   useEffect(() => {
+    if (viewMode !== 'canvas') return;
     const el = viewportRef.current;
     if (!el) return;
 
@@ -297,11 +406,94 @@ export function DesignWorkspace() {
       });
     };
 
+    const startPinch = (t0: Touch, t1: Touch) => {
+      const rect = el.getBoundingClientRect();
+      const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+      const midX = (t0.clientX + t1.clientX) / 2 - rect.left;
+      const midY = (t0.clientY + t1.clientY) / 2 - rect.top;
+
+      panStartRef.current = null;
+      dragStartRef.current = null;
+      setIsPanning(false);
+      setDraggingId(null);
+
+      pinchRef.current = {
+        dist,
+        midX,
+        midY,
+        camX: cameraRef.current.x,
+        camY: cameraRef.current.y,
+        zoom: cameraRef.current.zoom
+      };
+    };
+
+    const handleTouchStart = (event: TouchEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest('.design-toolbar, .spatial-popover, .design-markdown-panel')) {
+        return;
+      }
+      if (event.touches.length === 2) {
+        event.preventDefault();
+        startPinch(event.touches[0], event.touches[1]);
+      }
+    };
+
+    const handleTouchMove = (event: TouchEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest('.design-toolbar, .spatial-popover, .design-markdown-panel')) {
+        return;
+      }
+      if (event.touches.length === 2) {
+        event.preventDefault();
+        const t0 = event.touches[0];
+        const t1 = event.touches[1];
+        if (!pinchRef.current) {
+          startPinch(t0, t1);
+          return;
+        }
+        const rect = el.getBoundingClientRect();
+        const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+        const midX = (t0.clientX + t1.clientX) / 2 - rect.left;
+        const midY = (t0.clientY + t1.clientY) / 2 - rect.top;
+
+        const base = pinchRef.current;
+        const nextZoom = clampCanvasZoom(base.zoom * (dist / base.dist));
+        const scale = nextZoom / base.zoom;
+
+        setCamera({
+          x: midX - (base.midX - base.camX) * scale,
+          y: midY - (base.midY - base.camY) * scale,
+          zoom: nextZoom
+        });
+      } else if (event.touches.length === 1 && (panStartRef.current || dragStartRef.current)) {
+        event.preventDefault();
+      }
+    };
+
+    const handleTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length === 0) {
+        activeTouchIdsRef.current.clear();
+      }
+      if (event.touches.length < 2 && pinchRef.current) {
+        pinchRef.current = null;
+        panStartRef.current = null;
+        setIsPanning(false);
+      }
+    };
+
     el.addEventListener('wheel', handleWheel, { passive: false });
+    el.addEventListener('touchstart', handleTouchStart, { passive: false });
+    el.addEventListener('touchmove', handleTouchMove, { passive: false });
+    el.addEventListener('touchend', handleTouchEnd, { passive: false });
+    el.addEventListener('touchcancel', handleTouchEnd, { passive: false });
     return () => {
       el.removeEventListener('wheel', handleWheel);
+      el.removeEventListener('touchstart', handleTouchStart);
+      el.removeEventListener('touchmove', handleTouchMove);
+      el.removeEventListener('touchend', handleTouchEnd);
+      el.removeEventListener('touchcancel', handleTouchEnd);
     };
-  }, []);
+  }, [viewMode]);
 
   const zoomAtCenter = (targetZoom: number) => {
     const el = viewportRef.current;
@@ -321,6 +513,16 @@ export function DesignWorkspace() {
   };
 
   const handleViewportPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') {
+      activeTouchIdsRef.current.add(event.pointerId);
+      if (activeTouchIdsRef.current.size >= 2) {
+        panStartRef.current = null;
+        dragStartRef.current = null;
+        setIsPanning(false);
+        setDraggingId(null);
+        return;
+      }
+    }
     if (pinchRef.current) return;
     const target = event.target as HTMLElement | null;
     if (
@@ -334,7 +536,7 @@ export function DesignWorkspace() {
     setStyleMenuOpen(false);
     setSelectorOpen(false);
 
-    if (event.button !== 0 && event.button !== 1) return;
+    if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 1) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     panStartRef.current = {
       pointerId: event.pointerId,
@@ -347,7 +549,9 @@ export function DesignWorkspace() {
   };
 
   const handleViewportPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (pinchRef.current) return;
+    if (pinchRef.current || (event.pointerType === 'touch' && activeTouchIdsRef.current.size >= 2)) {
+      return;
+    }
 
     if (dragStartRef.current && dragStartRef.current.pointerId === event.pointerId) {
       const drag = dragStartRef.current;
@@ -376,6 +580,9 @@ export function DesignWorkspace() {
   };
 
   const handleViewportPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') {
+      activeTouchIdsRef.current.delete(event.pointerId);
+    }
     if (dragStartRef.current && dragStartRef.current.pointerId === event.pointerId) {
       dragStartRef.current = null;
       setDraggingId(null);
@@ -399,7 +606,12 @@ export function DesignWorkspace() {
   ) => {
     const target = event.target as HTMLElement | null;
     if (target && target.closest('button')) return;
-    if (pinchRef.current) return;
+    if (pinchRef.current || (event.pointerType === 'touch' && activeTouchIdsRef.current.size >= 1)) {
+      if (event.pointerType === 'touch') {
+        activeTouchIdsRef.current.add(event.pointerId);
+        if (activeTouchIdsRef.current.size >= 2) return;
+      }
+    }
 
     event.stopPropagation();
     setTopArtboardId(id);
@@ -527,13 +739,14 @@ export function DesignWorkspace() {
   const frameVisibility = (idx: number) => idx < revealedCount;
 
   return (
-    <div className="fixed inset-0 z-50 design-workspace-root flex flex-col bg-[#fcfbf9] text-[#171717] overflow-hidden select-none">
-      {/* Top Header Bar */}
-      <header className="design-toolbar design-toolbar--top flex items-center justify-between px-4 sm:px-6 h-16 border-b border-[#e5e5e5] bg-[#fcfbf9]/95 backdrop-blur z-30">
-        <div className="flex items-center gap-3">
+    <div className="fixed inset-0 z-[60] h-[100dvh] design-workspace-root flex flex-col bg-[#fcfbf9] text-[#171717] overflow-hidden overflow-x-clip overscroll-none select-none">
+      {/* Top Header Bar: 2 neat rows on mobile (< md), single aligned row on desktop (>= md) */}
+      <header className="design-toolbar design-toolbar--top flex flex-col gap-2 px-3 py-2.5 md:flex-row md:items-center md:justify-between md:gap-3 md:px-5 lg:px-6 md:py-0 md:h-14 border-b border-[#e5e5e5] bg-[#fcfbf9]/95 backdrop-blur-md z-30">
+        {/* Mobile Row 1: Kembali (left) + Ekspor (right). Dissolves on md+ */}
+        <div className="flex items-center justify-between gap-2 md:contents">
           <button
             type="button"
-            className="spatial-float-btn"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 sm:px-3.5 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition shrink-0 whitespace-nowrap md:order-1"
             onClick={() => {
               if (currentPrd && currentPrd.id !== 'sample') {
                 navigate(`/editor?id=${currentPrd.id}`);
@@ -543,182 +756,229 @@ export function DesignWorkspace() {
             }}
             aria-label="Kembali ke PRD"
           >
-            <ArrowLeft size={15} aria-hidden="true" />
-            <span>Kembali ke PRD</span>
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span className="hidden lg:inline">Kembali ke PRD</span>
+            <span className="lg:hidden">Kembali</span>
           </button>
 
-          <div className="relative">
+          <div className="flex items-center gap-2 shrink-0 md:order-5">
+            {!canvasHtml ? (
+              <button
+                type="button"
+                className="hidden md:inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition disabled:opacity-50 whitespace-nowrap shrink-0"
+                disabled={canvasLoading}
+                onClick={() => handleGenerateDesign()}
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                <span className="hidden xl:inline">Bangun Desain dari PRD</span>
+                <span className="xl:hidden">Bangun Desain</span>
+              </button>
+            ) : null}
+
+            <div className="relative shrink-0">
+              <button
+                ref={exportBtnRef}
+                type="button"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 sm:px-3.5 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition whitespace-nowrap shrink-0"
+                onClick={() => {
+                  setExportMenuOpen((prev) => !prev);
+                  setStyleMenuOpen(false);
+                  setSelectorOpen(false);
+                }}
+              >
+                <span>Ekspor</span>
+                <ChevronDown size={13} className="text-[#666666]" aria-hidden="true" />
+              </button>
+
+              {exportMenuOpen && typeof document !== 'undefined'
+                ? createPortal(
+                    <>
+                      <div
+                        className="spatial-popover__backdrop"
+                        aria-hidden="true"
+                        onClick={() => setExportMenuOpen(false)}
+                      />
+                      <div
+                        className="spatial-popover"
+                        style={{ top: `${exportPos.top}px`, right: `${exportPos.right}px` }}
+                        role="menu"
+                      >
+                        <button
+                          type="button"
+                          className="spatial-popover__item"
+                          role="menuitem"
+                          onClick={() => {
+                            handleCopyDesignMd();
+                            setExportMenuOpen(false);
+                          }}
+                        >
+                          <Copy size={14} aria-hidden="true" />
+                          <span>Salin DESIGN.md</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="spatial-popover__item"
+                          role="menuitem"
+                          onClick={() => {
+                            handleDownloadDesignMd();
+                            setExportMenuOpen(false);
+                          }}
+                        >
+                          <Download size={14} aria-hidden="true" />
+                          <span>Unduh DESIGN.md</span>
+                        </button>
+                        <div className="spatial-popover__rule" aria-hidden="true" />
+                        <button
+                          type="button"
+                          className="spatial-popover__item"
+                          role="menuitem"
+                          disabled={!canvasHtml}
+                          onClick={() => {
+                            handleCopyHtml();
+                            setExportMenuOpen(false);
+                          }}
+                        >
+                          <Copy size={14} aria-hidden="true" />
+                          <span>Salin HTML Canvas</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="spatial-popover__item"
+                          role="menuitem"
+                          disabled={!canvasHtml}
+                          onClick={() => {
+                            handleDownloadHtml();
+                            setExportMenuOpen(false);
+                          }}
+                        >
+                          <Download size={14} aria-hidden="true" />
+                          <span>Unduh HTML Canvas</span>
+                        </button>
+                      </div>
+                    </>,
+                    document.body
+                  )
+                : null}
+            </div>
+          </div>
+        </div>
+
+        {/* Mobile Row 2: Hubungkan PRD (flex-1 truncate) + ModelSelector (shrink-0). Dissolves on md+ */}
+        <div className="flex items-center gap-2 min-w-0 md:contents">
+          <div className="relative min-w-0 flex-1 md:flex-initial md:max-w-[200px] lg:max-w-[250px] md:order-2">
             <button
+              ref={selectorBtnRef}
               type="button"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium hover:border-[#4338ca] transition"
+              className="flex w-full md:w-auto items-center justify-between md:justify-start gap-1.5 px-3 min-h-[40px] rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#4338ca] transition min-w-0 whitespace-nowrap"
               onClick={() => {
                 setSelectorOpen((prev) => !prev);
                 setExportMenuOpen(false);
                 setStyleMenuOpen(false);
               }}
             >
-              <span className="w-2 h-2 rounded-full bg-[#4338ca]" />
-              <span className="truncate max-w-[180px] sm:max-w-[260px]">
-                {currentPrd ? `Terhubung: ${currentPrd.title}` : 'Hubungkan ke PRD'}
+              <span className="flex items-center gap-1.5 min-w-0">
+                <Link2 size={13} className="text-[#4338ca] shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {currentPrd ? currentPrd.title : 'Hubungkan PRD'}
+                </span>
               </span>
-              <ChevronDown size={13} aria-hidden="true" />
+              <ChevronDown size={13} className="shrink-0 text-[#666666]" aria-hidden="true" />
             </button>
 
-            {selectorOpen ? (
-              <div className="absolute left-0 mt-2 w-80 max-h-96 overflow-y-auto bg-white border border-[#e5e5e5] rounded-xl shadow-xl p-2 z-50">
-                <div className="px-3 py-2 border-b border-[#e5e5e5] flex items-center justify-between">
-                  <span className="mono text-[0.65rem] text-[#666666]">PILIH PRD TERHUBUNG</span>
-                  <button
-                    type="button"
-                    className="text-xs text-[#4338ca] hover:underline"
-                    onClick={handleSyncFromPrd}
-                  >
-                    Sinkronkan ulang
-                  </button>
-                </div>
-                <div className="py-1">
-                  {prds.length === 0 ? (
-                    <div className="px-3 py-4 text-xs text-center text-[#666666]">
-                      Belum ada PRD tersimpan. Buat PRD baru di tab Buat PRD.
+            {selectorOpen && typeof document !== 'undefined'
+              ? createPortal(
+                  <>
+                    <div
+                      className="spatial-popover__backdrop"
+                      aria-hidden="true"
+                      onClick={() => setSelectorOpen(false)}
+                    />
+                    <div
+                      className="spatial-popover sm:w-80 max-h-96 overflow-y-auto bg-white border border-[#e5e5e5] rounded-2xl shadow-xl p-2"
+                      style={{ top: `${selectorPos.top}px`, left: `${selectorPos.left}px` }}
+                    >
+                      <div className="px-3 py-2 border-b border-[#e5e5e5] flex items-center justify-between gap-2">
+                        <span className="font-sans text-[0.6875rem] font-semibold tracking-[0.06em] text-[#666666] uppercase">
+                          PRD Terhubung
+                        </span>
+                        <button
+                          type="button"
+                          className="min-h-[36px] px-2 text-xs font-medium text-[#4338ca] hover:underline"
+                          onClick={handleSyncFromPrd}
+                        >
+                          Sinkronkan ulang
+                        </button>
+                      </div>
+                      <div className="py-1">
+                        {prds.length === 0 ? (
+                          <div className="px-3 py-4 text-xs text-center text-[#666666]">
+                            Belum ada PRD tersimpan. Buat PRD baru di tab Buat PRD.
+                          </div>
+                        ) : (
+                          prds.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              className={`w-full text-left min-h-[44px] px-3 py-2 rounded-xl text-xs hover:bg-[#f5f3ff] transition flex flex-col justify-center gap-0.5 ${
+                                p.id === activePrdId ? 'bg-[#eef2ff] font-medium text-[#4338ca]' : ''
+                              }`}
+                              onClick={() => {
+                                navigate(`/desain/${p.id}`);
+                                setSelectorOpen(false);
+                              }}
+                            >
+                              <span className="truncate">{p.title}</span>
+                              <span className="font-mono text-[0.65rem] text-[#666666]">
+                                {p.projectType} · Versi {p.currentVersion || 1}
+                              </span>
+                            </button>
+                          ))
+                        )}
+                      </div>
                     </div>
-                  ) : (
-                    prds.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className={`w-full text-left px-3 py-2 rounded-lg text-xs hover:bg-[#fef2f2] transition flex flex-col gap-0.5 ${p.id === activePrdId ? 'bg-[#eef2ff] font-medium text-[#4338ca]' : ''}`}
-                        onClick={() => {
-                          navigate(`/desain/${p.id}`);
-                          setSelectorOpen(false);
-                        }}
-                      >
-                        <span className="truncate">{p.title}</span>
-                        <span className="mono text-[0.58rem] text-[#666666]">{p.projectType} · Versi {p.currentVersion || 1}</span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            ) : null}
+                  </>,
+                  document.body
+                )
+              : null}
+          </div>
+
+          <div className="shrink-0 md:order-4">
+            <ModelSelector compact align="right" />
           </div>
         </div>
 
-        {/* Center View Mode Switcher */}
-        <div className="hidden md:flex items-center bg-[#f0ede6] p-1 rounded-full border border-[#e5e5e5]">
+        {/* Desktop Center View Mode Switcher */}
+        <div className="hidden md:flex md:order-3 items-center bg-[#f3f0e8] p-1 rounded-full border border-[#e5e5e5] shrink-0 whitespace-nowrap">
           <button
             type="button"
-            className={`px-4 py-1.5 rounded-full text-xs font-medium transition ${viewMode === 'canvas' ? 'bg-white text-[#171717] shadow-sm' : 'text-[#666666] hover:text-[#171717]'}`}
+            className={`min-h-[32px] px-4 py-1 rounded-full text-xs font-medium transition whitespace-nowrap ${viewMode === 'canvas' ? 'bg-white text-[#171717] shadow-xs' : 'text-[#666666] hover:text-[#171717]'}`}
             onClick={() => setViewMode('canvas')}
           >
             Live Canvas
           </button>
           <button
             type="button"
-            className={`px-4 py-1.5 rounded-full text-xs font-medium transition ${viewMode === 'markdown' ? 'bg-white text-[#171717] shadow-sm' : 'text-[#666666] hover:text-[#171717]'}`}
+            className={`min-h-[32px] px-4 py-1 rounded-full text-xs font-medium transition whitespace-nowrap ${viewMode === 'markdown' ? 'bg-white text-[#171717] shadow-xs' : 'text-[#666666] hover:text-[#171717]'}`}
             onClick={() => setViewMode('markdown')}
           >
             DESIGN.md
           </button>
         </div>
-
-        {/* Right Actions */}
-        <div className="flex items-center gap-2">
-          <ModelSelector compact align="right" />
-
-          {!canvasHtml ? (
-            <button
-              type="button"
-              className="btn btn--primary btn--xs flex items-center gap-1.5"
-              disabled={canvasLoading}
-              onClick={() => handleGenerateDesign()}
-            >
-              <Sparkles size={13} aria-hidden="true" />
-              <span>Bangun Desain dari PRD</span>
-            </button>
-          ) : null}
-
-          <div className="relative">
-            <button
-              type="button"
-              className="spatial-float-btn flex items-center gap-1.5"
-              onClick={() => {
-                setExportMenuOpen((prev) => !prev);
-                setStyleMenuOpen(false);
-                setSelectorOpen(false);
-              }}
-            >
-              <span>Ekspor</span>
-              <ChevronDown size={14} aria-hidden="true" />
-            </button>
-
-            {exportMenuOpen ? (
-              <div className="absolute right-0 mt-2 w-56 bg-white border border-[#e5e5e5] rounded-xl shadow-xl p-1 z-50">
-                <button
-                  type="button"
-                  className="w-full text-left px-3 py-2 text-xs rounded-lg hover:bg-[#f8fafc] flex items-center gap-2"
-                  onClick={() => {
-                    handleCopyDesignMd();
-                    setExportMenuOpen(false);
-                  }}
-                >
-                  <Copy size={14} aria-hidden="true" />
-                  <span>Salin DESIGN.md</span>
-                </button>
-                <button
-                  type="button"
-                  className="w-full text-left px-3 py-2 text-xs rounded-lg hover:bg-[#f8fafc] flex items-center gap-2"
-                  onClick={() => {
-                    handleDownloadDesignMd();
-                    setExportMenuOpen(false);
-                  }}
-                >
-                  <Download size={14} aria-hidden="true" />
-                  <span>Unduh DESIGN.md</span>
-                </button>
-                <div className="my-1 border-t border-[#e5e5e5]" />
-                <button
-                  type="button"
-                  className="w-full text-left px-3 py-2 text-xs rounded-lg hover:bg-[#f8fafc] flex items-center gap-2 disabled:opacity-50"
-                  disabled={!canvasHtml}
-                  onClick={() => {
-                    handleCopyHtml();
-                    setExportMenuOpen(false);
-                  }}
-                >
-                  <Copy size={14} aria-hidden="true" />
-                  <span>Salin HTML Canvas</span>
-                </button>
-                <button
-                  type="button"
-                  className="w-full text-left px-3 py-2 text-xs rounded-lg hover:bg-[#f8fafc] flex items-center gap-2 disabled:opacity-50"
-                  disabled={!canvasHtml}
-                  onClick={() => {
-                    handleDownloadHtml();
-                    setExportMenuOpen(false);
-                  }}
-                >
-                  <Download size={14} aria-hidden="true" />
-                  <span>Unduh HTML Canvas</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
-        </div>
       </header>
 
       {/* Mobile Mode Switcher Bar */}
-      <div className="md:hidden flex items-center justify-center bg-[#f0ede6] px-4 py-2 border-b border-[#e5e5e5]">
-        <div className="flex items-center bg-white p-1 rounded-full border border-[#e5e5e5] w-full max-w-xs">
+      <div className="md:hidden flex items-center justify-center bg-[#fcfbf9]/95 px-3 py-1.5 border-b border-[#e5e5e5]">
+        <div className="flex items-center bg-[#f3f0e8] p-0.5 rounded-full border border-[#e5e5e5] w-full max-w-[248px]">
           <button
             type="button"
-            className={`flex-1 py-1 rounded-full text-xs font-medium transition ${viewMode === 'canvas' ? 'bg-[#4338ca] text-white shadow-sm' : 'text-[#666666]'}`}
+            className={`flex-1 min-h-[34px] py-1 rounded-full text-xs font-medium transition ${viewMode === 'canvas' ? 'bg-white text-[#171717] shadow-xs' : 'text-[#666666]'}`}
             onClick={() => setViewMode('canvas')}
           >
             Live Canvas
           </button>
           <button
             type="button"
-            className={`flex-1 py-1 rounded-full text-xs font-medium transition ${viewMode === 'markdown' ? 'bg-[#4338ca] text-white shadow-sm' : 'text-[#666666]'}`}
+            className={`flex-1 min-h-[34px] py-1 rounded-full text-xs font-medium transition ${viewMode === 'markdown' ? 'bg-white text-[#171717] shadow-xs' : 'text-[#666666]'}`}
             onClick={() => setViewMode('markdown')}
           >
             DESIGN.md
@@ -728,43 +988,45 @@ export function DesignWorkspace() {
 
       {/* Main Content Area: Canvas vs Markdown View */}
       {viewMode === 'markdown' ? (
-        <div className="flex-1 overflow-y-auto p-4 sm:p-8 max-w-4xl mx-auto w-full design-markdown-panel">
-          <div className="bg-white border border-[#e5e5e5] rounded-2xl p-6 sm:p-10 shadow-sm">
-            <div className="flex items-center justify-between pb-6 mb-6 border-b border-[#e5e5e5]">
-              <div>
-                <span className="mono text-[0.65rem] text-[#4338ca]">DESIGN.md · PRESET {activePresetMeta.label.toUpperCase()}</span>
-                <h1 className="text-2xl sm:text-3xl font-serif mt-1 italic">{dummyPrd.title}</h1>
+        <div className="flex-1 overflow-y-auto px-3 py-4 sm:p-8 pb-[calc(7rem+env(safe-area-inset-bottom,0px))] max-w-3xl mx-auto w-full design-markdown-panel select-text">
+          <div className="bg-white border border-[#e5e5e5] rounded-2xl p-5 sm:p-9 shadow-[0_10px_30px_rgba(23,23,23,0.04)]">
+            <div className="flex flex-wrap items-start justify-between gap-3 pb-5 mb-6 border-b border-[#ece9e2]">
+              <div className="min-w-0">
+                <p className="font-sans text-[0.6875rem] font-semibold tracking-[0.06em] text-[#4338ca] uppercase">
+                  DESIGN.MD · {selectedPresetMeta ? selectedPresetMeta.label : 'Sesuai Deskripsi'}
+                </p>
+                <h1 className="text-2xl sm:text-3xl font-serif font-normal mt-1 italic text-[#171717] [text-wrap:balance]">
+                  {dummyPrd.title}
+                </h1>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  className="btn btn--outline btn--xs"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition"
                   onClick={handleCopyDesignMd}
                 >
                   <Copy size={13} aria-hidden="true" />
-                  Salin
+                  <span>Salin</span>
                 </button>
                 <button
                   type="button"
-                  className="btn btn--primary btn--xs"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition"
                   onClick={handleDownloadDesignMd}
                 >
                   <Download size={13} aria-hidden="true" />
-                  Unduh
+                  <span>Unduh</span>
                 </button>
               </div>
             </div>
 
-            <article className="prose prose-neutral max-w-none text-sm sm:text-base whitespace-pre-wrap font-sans leading-relaxed">
-              {designMd || 'Belum ada konten DESIGN.md yang dihasilkan.'}
-            </article>
+            <MarkdownView content={designMd || 'Belum ada konten DESIGN.md yang dihasilkan.'} />
           </div>
         </div>
       ) : (
         /* Infinite Spatial Canvas View */
         <div
           ref={viewportRef}
-          className={`flex-1 relative overflow-hidden spatial-viewport${isPanning ? ' is-panning' : ''}${isInteracting ? ' is-interacting' : ''}`}
+          className={`flex-1 relative overflow-hidden touch-none select-none overscroll-none spatial-viewport${isPanning ? ' is-panning' : ''}${isInteracting ? ' is-interacting' : ''}`}
           style={{
             backgroundPosition: `${camera.x}px ${camera.y}px`,
             backgroundSize: `${gridSpacing}px ${gridSpacing}px`
@@ -774,6 +1036,18 @@ export function DesignWorkspace() {
           onPointerUp={handleViewportPointerUp}
           onPointerCancel={handleViewportPointerUp}
         >
+          {/* Loading / Error Status Banner anchored cleanly below top header */}
+          {canvasLoading ? (
+            <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-30 bg-white/95 backdrop-blur border border-[#4338ca]/25 px-4 py-2 rounded-full shadow-md flex items-center gap-2.5 max-w-[calc(100vw-2rem)]">
+              <div className="w-3.5 h-3.5 rounded-full border-2 border-[#4338ca] border-t-transparent animate-spin shrink-0" />
+              <span className="text-xs font-medium text-[#171717] truncate">{LIVE_STAGES[stageIdx]}</span>
+            </div>
+          ) : canvasError ? (
+            <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-30 bg-[#fef2f2] border border-[#fecaca] text-[#991b1b] px-4 py-2 rounded-full shadow-md text-xs font-medium max-w-[calc(100vw-2rem)] truncate">
+              {canvasError}
+            </div>
+          ) : null}
+
           <div
             className="spatial-stage absolute top-0 left-0"
             style={{
@@ -781,143 +1055,295 @@ export function DesignWorkspace() {
               transformOrigin: '0 0'
             }}
           >
-            {/* FRAME 01: Design Tokens */}
+            {/* FRAME 01: Design Tokens & Components */}
             <article
-              className={`spatial-frame absolute top-0 left-0 bg-white border border-[#e5e5e5] rounded-2xl shadow-xl overflow-hidden${topArtboardId === 'tokens' ? ' is-top' : ''}${frameVisibility(0) ? ' is-revealed' : ' is-pending'}`}
+              className={`spatial-frame${topArtboardId === 'tokens' ? ' is-top' : ''}${frameVisibility(0) ? ' is-revealed' : ' is-pending'}`}
               style={{
                 width: ARTBOARD_SPECS[0].width,
                 transform: `translate3d(${positions.tokens.x}px, ${positions.tokens.y}px, 0)`
               }}
             >
               <div
-                className="spatial-frame__head flex items-center justify-between px-4 py-3 bg-[#f9fafb] border-b border-[#e5e5e5] cursor-grab active:cursor-grabbing"
+                className="spatial-frame__head"
                 onPointerDown={(e) => handleArtboardHeaderPointerDown('tokens', e)}
               >
-                <span className="mono text-[0.65rem] text-[#4338ca]">{ARTBOARD_SPECS[0].code}</span>
-                <span className="text-xs font-semibold">{ARTBOARD_SPECS[0].title}</span>
-                <span className="mono text-[0.6rem] text-[#666666]">{ARTBOARD_SPECS[0].dimensions}</span>
+                <span className="mono spatial-frame__code">{ARTBOARD_SPECS[0].code}</span>
+                <span className="spatial-frame__title">{ARTBOARD_SPECS[0].title}</span>
+                <span className="mono spatial-frame__dim tabular-nums">{ARTBOARD_SPECS[0].dimensions}</span>
               </div>
 
-              <div className="spatial-frame__body p-6 space-y-5">
-                <div>
-                  <span className="mono text-[0.65rem] text-[#666666]">PALET WARNA</span>
-                  <div className="grid grid-cols-3 gap-2 mt-2">
+              <div className="spatial-frame__body spatial-tokens-board">
+                <header className="spatial-board-head">
+                  <span className="mono spatial-board-eyebrow">{tokens.sourceLabel}</span>
+                  <h3 className="spatial-board-h">{dummyPrd.title}</h3>
+                </header>
+
+                <section className="spatial-token-group">
+                  <span className="mono spatial-token-label">PALET WARNA</span>
+                  <div className="spatial-swatch-grid">
                     {[
                       { name: 'Latar', hex: tokens.bg },
                       { name: 'Permukaan', hex: tokens.surface },
-                      { name: 'Teks', hex: tokens.ink },
+                      { name: 'Teks Utama', hex: tokens.ink },
                       { name: 'Sekunder', hex: tokens.muted },
                       { name: 'Garis', hex: tokens.border },
                       { name: 'Aksen', hex: tokens.accent }
                     ].map((sw) => (
-                      <div key={sw.name} className="flex items-center gap-2 p-2 rounded-lg border border-[#e5e5e5] bg-[#fcfbf9]">
-                        <span className="w-4 h-4 rounded-full border border-black/10 shrink-0" style={{ backgroundColor: sw.hex }} />
-                        <div className="min-w-0">
-                          <p className="text-[0.65rem] font-medium truncate">{sw.name}</p>
-                          <code className="mono text-[0.55rem] text-[#666666]">{sw.hex}</code>
+                      <div key={sw.name} className="spatial-swatch">
+                        <span
+                          className="spatial-swatch__color"
+                          style={{ backgroundColor: sw.hex }}
+                          aria-hidden="true"
+                        />
+                        <div className="spatial-swatch__meta">
+                          <strong>{sw.name}</strong>
+                          <code className="mono">{sw.hex.toUpperCase()}</code>
                         </div>
                       </div>
                     ))}
                   </div>
-                </div>
+                </section>
 
-                <div>
-                  <span className="mono text-[0.65rem] text-[#666666]">TIPOGRAFI</span>
-                  <div className="mt-2 p-3 rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] space-y-1">
-                    <p className="font-serif italic text-sm">Heading: {tokens.headingFont}</p>
-                    <p className="text-xs text-[#666666]">Body: {tokens.bodyFont} · Radius: {tokens.radius}</p>
+                <section className="spatial-token-group">
+                  <span className="mono spatial-token-label">TIPOGRAFI &amp; RADIUS</span>
+                  <div className="spatial-type-card">
+                    <p className="spatial-type-specimen">
+                      Headline produk berkarakter <em>editorial</em> yang jernih.
+                    </p>
+                    <div className="spatial-type-meta">
+                      <div>
+                        <span>Heading</span>
+                        <strong>{tokens.headingFont}</strong>
+                      </div>
+                      <div>
+                        <span>Body</span>
+                        <strong>{tokens.bodyFont}</strong>
+                      </div>
+                      <div>
+                        <span>Mono</span>
+                        <strong>{tokens.monoFont}</strong>
+                      </div>
+                      <div>
+                        <span>Radius</span>
+                        <strong>{tokens.radius}</strong>
+                      </div>
+                    </div>
                   </div>
-                </div>
+                </section>
+
+                <section className="spatial-token-group">
+                  <span className="mono spatial-token-label">KOMPONEN UI INTI</span>
+                  <div
+                    className="spatial-comp-stage"
+                    style={{
+                      backgroundColor: tokens.bg,
+                      borderColor: tokens.border,
+                      color: tokens.ink
+                    }}
+                  >
+                    <div className="spatial-comp-row">
+                      <span
+                        className="spatial-comp-btn is-primary"
+                        style={{ backgroundColor: tokens.accent, color: '#ffffff' }}
+                      >
+                        Aksi Utama
+                      </span>
+                      <span
+                        className="spatial-comp-btn is-outline"
+                        style={{ borderColor: tokens.border, color: tokens.ink }}
+                      >
+                        Sekunder
+                      </span>
+                      <span
+                        className="spatial-comp-badge"
+                        style={{
+                          backgroundColor: `${tokens.accent}18`,
+                          color: tokens.accent
+                        }}
+                      >
+                        Aktif
+                      </span>
+                    </div>
+
+                    <div
+                      className="spatial-comp-input"
+                      style={{
+                        backgroundColor: tokens.surface,
+                        borderColor: tokens.border,
+                        color: tokens.muted
+                      }}
+                    >
+                      <span>Cari atau masukkan data…</span>
+                    </div>
+
+                    <div
+                      className="spatial-comp-card"
+                      style={{
+                        backgroundColor: tokens.surface,
+                        borderColor: tokens.border
+                      }}
+                    >
+                      <strong style={{ color: tokens.ink }}>
+                        {uxSummary.mustFeatures[0] || 'Alur utama produk'}
+                      </strong>
+                      <span style={{ color: tokens.muted }}>
+                        Kartu ringkasan komponen siap pakai
+                      </span>
+                    </div>
+                  </div>
+                </section>
               </div>
             </article>
 
-            {/* FRAME 02: Desktop Screen */}
+            {/* FRAME 02: Desktop Screen (1280x800) */}
             <article
-              className={`spatial-frame absolute top-0 left-0 bg-white border border-[#e5e5e5] rounded-2xl shadow-xl overflow-hidden${topArtboardId === 'desktop' ? ' is-top' : ''}${frameVisibility(1) ? ' is-revealed' : ' is-pending'}`}
+              className={`spatial-frame${topArtboardId === 'desktop' ? ' is-top' : ''}${frameVisibility(1) ? ' is-revealed' : ' is-pending'}`}
               style={{
                 width: ARTBOARD_SPECS[1].width,
                 transform: `translate3d(${positions.desktop.x}px, ${positions.desktop.y}px, 0)`
               }}
             >
               <div
-                className="spatial-frame__head flex items-center justify-between px-4 py-3 bg-[#f9fafb] border-b border-[#e5e5e5] cursor-grab active:cursor-grabbing"
+                className="spatial-frame__head"
                 onPointerDown={(e) => handleArtboardHeaderPointerDown('desktop', e)}
               >
-                <span className="mono text-[0.65rem] text-[#4338ca]">{ARTBOARD_SPECS[1].code}</span>
-                <span className="text-xs font-semibold">{ARTBOARD_SPECS[1].title}</span>
-                <div className="flex items-center gap-2">
-                  <span className="mono text-[0.6rem] text-[#666666]">{ARTBOARD_SPECS[1].dimensions}</span>
-                  {canvasHtml ? (
-                    <button
-                      type="button"
-                      className={`px-2 py-0.5 rounded text-[0.65rem] font-medium flex items-center gap-1 border ${interactiveFrames.desktop ? 'bg-[#4338ca] text-white border-[#4338ca]' : 'bg-white text-[#666666] border-[#e5e5e5]'}`}
-                      onClick={() => setInteractiveFrames((prev) => ({ ...prev, desktop: !prev.desktop }))}
-                    >
-                      {interactiveFrames.desktop ? <MousePointerClick size={11} /> : <Hand size={11} />}
-                      <span>{interactiveFrames.desktop ? 'Interaktif' : 'Pan'}</span>
-                    </button>
-                  ) : null}
-                </div>
+                <span className="mono spatial-frame__code">{ARTBOARD_SPECS[1].code}</span>
+                <span className="spatial-frame__title">{ARTBOARD_SPECS[1].title}</span>
+                <span className="mono spatial-frame__dim tabular-nums">{ARTBOARD_SPECS[1].dimensions}</span>
+                {canvasHtml ? (
+                  <button
+                    type="button"
+                    className={`spatial-frame__interact${interactiveFrames.desktop ? ' is-active' : ''}`}
+                    onClick={() => setInteractiveFrames((prev) => ({ ...prev, desktop: !prev.desktop }))}
+                    title="Aktifkan klik langsung di dalam preview Desktop"
+                  >
+                    {interactiveFrames.desktop ? <MousePointerClick size={12} /> : <Hand size={12} />}
+                    <span>{interactiveFrames.desktop ? 'Interaktif' : 'Mode Pan'}</span>
+                  </button>
+                ) : null}
               </div>
 
-              <div className="spatial-frame__body relative" style={{ width: ARTBOARD_SPECS[1].width, height: ARTBOARD_SPECS[1].height }}>
+              <div
+                className="spatial-frame__body spatial-frame__device"
+                style={{ width: ARTBOARD_SPECS[1].width, height: ARTBOARD_SPECS[1].height }}
+              >
                 {canvasHtml ? (
                   <iframe
-                    className={`w-full h-full border-0 ${interactiveFrames.desktop && !isInteracting ? 'pointer-events-auto' : 'pointer-events-none'}`}
+                    className={`spatial-iframe${interactiveFrames.desktop && !isInteracting ? ' is-interactive' : ''}`}
                     srcDoc={canvasHtml}
                     sandbox="allow-scripts"
                     title="Desktop Preview"
                   />
                 ) : (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center p-8 text-center bg-[#fcfbf9]">
-                    <span className="mono text-[0.65rem] text-[#4338ca] mb-2">LIVE CANVAS BELUM DIRENDER</span>
-                    <h3 className="font-serif text-xl italic mb-3">{dummyPrd.title}</h3>
-                    <p className="text-xs text-[#666666] max-w-sm mb-6">
-                      Klik tombol di bawah untuk meminta AI merender prototipe interaktif lengkap dengan komponen UI nyata dari PRD.
-                    </p>
-                    <button
-                      type="button"
-                      className="btn btn--primary btn--sm"
-                      disabled={canvasLoading}
-                      onClick={() => handleGenerateDesign()}
+                  <div
+                    className="spatial-wireframe"
+                    style={{ backgroundColor: tokens.bg, color: tokens.ink }}
+                  >
+                    <div
+                      className="spatial-wireframe__nav"
+                      style={{ borderColor: tokens.border, backgroundColor: tokens.surface }}
                     >
-                      <Sparkles size={14} aria-hidden="true" />
-                      <span>{canvasLoading ? 'Merancang Desain…' : 'Bangun Desain dari PRD'}</span>
-                    </button>
+                      <strong style={{ color: tokens.ink }}>{dummyPrd.title}</strong>
+                      <div className="spatial-wireframe__nav-links" style={{ color: tokens.muted }}>
+                        <span>Ringkasan</span>
+                        <span>Alur Utama</span>
+                        <span>Pengaturan</span>
+                      </div>
+                    </div>
+                    <div className="spatial-wireframe__center">
+                      <span className="mono spatial-wireframe__eyebrow" style={{ color: tokens.accent }}>
+                        PROTOTIPE DESKTOP SIAP DIRANCANG
+                      </span>
+                      <h4 className="spatial-wireframe__title [text-wrap:balance]">{dummyPrd.title}</h4>
+                      <p className="spatial-wireframe__desc" style={{ color: tokens.muted }}>
+                        Klik tombol di bawah untuk merender prototipe UI desktop &amp; mobile lengkap dari{' '}
+                        <strong>DESIGN.md</strong> dan PRD.
+                      </p>
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-full bg-[#171717] text-white text-sm font-medium hover:bg-[#4338ca] transition disabled:opacity-50"
+                        disabled={canvasLoading}
+                        onClick={() => handleGenerateDesign()}
+                      >
+                        <Sparkles size={15} aria-hidden="true" />
+                        <span>{canvasLoading ? 'Merancang Desain…' : 'Bangun Desain dari PRD'}</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
             </article>
 
-            {/* FRAME 03: Mobile Screen */}
+            {/* FRAME 03: Mobile Screen (390x844) */}
             <article
-              className={`spatial-frame absolute top-0 left-0 bg-white border border-[#e5e5e5] rounded-2xl shadow-xl overflow-hidden${topArtboardId === 'mobile' ? ' is-top' : ''}${frameVisibility(2) ? ' is-revealed' : ' is-pending'}`}
+              className={`spatial-frame${topArtboardId === 'mobile' ? ' is-top' : ''}${frameVisibility(2) ? ' is-revealed' : ' is-pending'}`}
               style={{
                 width: ARTBOARD_SPECS[2].width,
                 transform: `translate3d(${positions.mobile.x}px, ${positions.mobile.y}px, 0)`
               }}
             >
               <div
-                className="spatial-frame__head flex items-center justify-between px-4 py-3 bg-[#f9fafb] border-b border-[#e5e5e5] cursor-grab active:cursor-grabbing"
+                className="spatial-frame__head"
                 onPointerDown={(e) => handleArtboardHeaderPointerDown('mobile', e)}
               >
-                <span className="mono text-[0.65rem] text-[#4338ca]">{ARTBOARD_SPECS[2].code}</span>
-                <span className="text-xs font-semibold">{ARTBOARD_SPECS[2].title}</span>
-                <span className="mono text-[0.6rem] text-[#666666]">{ARTBOARD_SPECS[2].dimensions}</span>
+                <span className="mono spatial-frame__code">{ARTBOARD_SPECS[2].code}</span>
+                <span className="spatial-frame__title">{ARTBOARD_SPECS[2].title}</span>
+                <span className="mono spatial-frame__dim tabular-nums">{ARTBOARD_SPECS[2].dimensions}</span>
+                {canvasHtml ? (
+                  <button
+                    type="button"
+                    className={`spatial-frame__interact${interactiveFrames.mobile ? ' is-active' : ''}`}
+                    onClick={() => setInteractiveFrames((prev) => ({ ...prev, mobile: !prev.mobile }))}
+                    title="Aktifkan klik langsung di dalam preview Mobile"
+                  >
+                    {interactiveFrames.mobile ? <MousePointerClick size={12} /> : <Hand size={12} />}
+                    <span>{interactiveFrames.mobile ? 'Interaktif' : 'Mode Pan'}</span>
+                  </button>
+                ) : null}
               </div>
 
-              <div className="spatial-frame__body relative" style={{ width: ARTBOARD_SPECS[2].width, height: ARTBOARD_SPECS[2].height }}>
+              <div
+                className="spatial-frame__body spatial-frame__device spatial-frame__device--mobile"
+                style={{ width: ARTBOARD_SPECS[2].width, height: ARTBOARD_SPECS[2].height }}
+              >
                 {canvasHtml ? (
                   <iframe
-                    className={`w-full h-full border-0 ${interactiveFrames.mobile && !isInteracting ? 'pointer-events-auto' : 'pointer-events-none'}`}
+                    className={`spatial-iframe${interactiveFrames.mobile && !isInteracting ? ' is-interactive' : ''}`}
                     srcDoc={canvasHtml}
                     sandbox="allow-scripts"
                     title="Mobile Preview"
                   />
                 ) : (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#fcfbf9]">
-                    <span className="mono text-[0.65rem] text-[#4338ca] mb-1">MOBILE 390x844</span>
-                    <p className="text-xs text-[#666666]">Pratinjau seluler mengikuti hasil generate canvas.</p>
+                  <div
+                    className="spatial-wireframe spatial-wireframe--mobile"
+                    style={{ backgroundColor: tokens.bg, color: tokens.ink }}
+                  >
+                    <div
+                      className="spatial-wireframe__nav"
+                      style={{ borderColor: tokens.border, backgroundColor: tokens.surface }}
+                    >
+                      <strong>{truncate(dummyPrd.title, 22)}</strong>
+                      <span className="mono" style={{ fontSize: '0.58rem', color: tokens.accent }}>
+                        MOBILE
+                      </span>
+                    </div>
+                    <div className="spatial-wireframe__mobile-stack">
+                      {uxSummary.mustFeatures.slice(0, 3).map((feat, idx) => (
+                        <div
+                          key={feat}
+                          className="spatial-wireframe__mobile-card"
+                          style={{
+                            backgroundColor: tokens.surface,
+                            borderColor: tokens.border
+                          }}
+                        >
+                          <span className="mono" style={{ color: tokens.accent, fontSize: '0.55rem' }}>
+                            MODUL 0{idx + 1}
+                          </span>
+                          <p style={{ color: tokens.ink }}>{truncate(feat, 72)}</p>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -925,152 +1351,236 @@ export function DesignWorkspace() {
 
             {/* FRAME 04: UX Flow & Notes */}
             <article
-              className={`spatial-frame absolute top-0 left-0 bg-white border border-[#e5e5e5] rounded-2xl shadow-xl overflow-hidden${topArtboardId === 'flow' ? ' is-top' : ''}${frameVisibility(3) ? ' is-revealed' : ' is-pending'}`}
+              className={`spatial-frame${topArtboardId === 'flow' ? ' is-top' : ''}${frameVisibility(3) ? ' is-revealed' : ' is-pending'}`}
               style={{
                 width: ARTBOARD_SPECS[3].width,
                 transform: `translate3d(${positions.flow.x}px, ${positions.flow.y}px, 0)`
               }}
             >
               <div
-                className="spatial-frame__head flex items-center justify-between px-4 py-3 bg-[#f9fafb] border-b border-[#e5e5e5] cursor-grab active:cursor-grabbing"
+                className="spatial-frame__head"
                 onPointerDown={(e) => handleArtboardHeaderPointerDown('flow', e)}
               >
-                <span className="mono text-[0.65rem] text-[#4338ca]">{ARTBOARD_SPECS[3].code}</span>
-                <span className="text-xs font-semibold">{ARTBOARD_SPECS[3].title}</span>
-                <span className="mono text-[0.6rem] text-[#666666]">{ARTBOARD_SPECS[3].dimensions}</span>
+                <span className="mono spatial-frame__code">{ARTBOARD_SPECS[3].code}</span>
+                <span className="spatial-frame__title">{ARTBOARD_SPECS[3].title}</span>
+                <span className="mono spatial-frame__dim tabular-nums">{ARTBOARD_SPECS[3].dimensions}</span>
               </div>
 
-              <div className="spatial-frame__body p-6 space-y-4">
-                <span className="mono text-[0.65rem] text-[#666666]">ALUR UTAMA &amp; CATATAN UX</span>
-                <h4 className="font-serif italic text-lg">{uxSummary.personaTitle}</h4>
-                <ol className="space-y-2">
+              <div className="spatial-frame__body spatial-flow-board">
+                <header className="spatial-board-head">
+                  <span className="mono spatial-board-eyebrow">RINGKASAN ALUR PENGGUNA</span>
+                  <h3 className="spatial-board-h">{uxSummary.personaTitle}</h3>
+                  {uxSummary.personaDetail ? (
+                    <p className="spatial-flow-sub">{truncate(uxSummary.personaDetail, 120)}</p>
+                  ) : null}
+                </header>
+
+                <ol className="spatial-flow-steps">
                   {uxSummary.flowSteps.map((step, idx) => (
-                    <li key={step} className="flex items-start gap-2 text-xs">
-                      <span className="mono text-[#4338ca] font-medium">0{idx + 1}.</span>
-                      <span>{step}</span>
+                    <li key={step} className="spatial-flow-step">
+                      <span className="mono spatial-flow-step__num">0{idx + 1}</span>
+                      <p className="spatial-flow-step__text">{step}</p>
                     </li>
                   ))}
                 </ol>
+
+                <div className="spatial-sticky-notes">
+                  <span className="mono spatial-token-label">CATATAN UX &amp; PRINSIP</span>
+                  <div className="spatial-sticky-grid">
+                    {uxSummary.uxNotes.map((note, idx) => (
+                      <div
+                        key={note}
+                        className={`spatial-sticky${idx % 2 === 0 ? ' is-indigo' : ' is-cream'}`}
+                      >
+                        <span className="mono spatial-sticky__tag">CATATAN 0{idx + 1}</span>
+                        <p>{note}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             </article>
           </div>
         </div>
       )}
 
-      {/* Loading / Error Status Overlay */}
-      {canvasLoading ? (
-        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-40 bg-white border border-[#e5e5e5] px-4 py-2 rounded-full shadow-lg flex items-center gap-3">
-          <div className="w-4 h-4 rounded-full border-2 border-[#4338ca] border-t-transparent animate-spin" />
-          <span className="text-xs font-medium">{LIVE_STAGES[stageIdx]}</span>
-        </div>
-      ) : canvasError ? (
-        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-40 bg-[#fef2f2] border border-[#b91c1c] text-[#b91c1c] px-4 py-2 rounded-full shadow-lg text-xs font-medium">
-          {canvasError}
+      {/* Mobile Compact Floating Zoom & Fit Pill (canvas mode only) */}
+      {viewMode === 'canvas' ? (
+        <div
+          className="design-toolbar md:hidden absolute bottom-[calc(4.65rem+env(safe-area-inset-bottom,0px))] right-3 z-40 inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-white/95 backdrop-blur-md border border-[#e5e5e5] shadow-[0_8px_24px_rgba(23,23,23,0.08)]"
+          role="group"
+          aria-label="Kontrol zoom canvas"
+        >
+          <button
+            type="button"
+            className="w-9 h-9 rounded-full hover:bg-[#f3f0e8] flex items-center justify-center text-[#171717] disabled:opacity-35 transition"
+            disabled={camera.zoom <= MIN_CANVAS_ZOOM}
+            onClick={() => zoomAtCenter(camera.zoom - 0.15)}
+            aria-label="Perkecil zoom"
+          >
+            <Minus size={13} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="font-mono tabular-nums text-[0.7rem] h-9 min-w-[2.75rem] px-1 rounded-full hover:bg-[#f3f0e8] text-[#525252] hover:text-[#4338ca] transition"
+            onClick={() => zoomAtCenter(1)}
+            title="Reset zoom 100%"
+          >
+            {zoomPct}%
+          </button>
+          <button
+            type="button"
+            className="w-9 h-9 rounded-full hover:bg-[#f3f0e8] flex items-center justify-center text-[#171717] disabled:opacity-35 transition"
+            disabled={camera.zoom >= MAX_CANVAS_ZOOM}
+            onClick={() => zoomAtCenter(camera.zoom + 0.15)}
+            aria-label="Perbesar zoom"
+          >
+            <Plus size={13} aria-hidden="true" />
+          </button>
+          <span className="h-4 w-[1px] bg-[#e5e5e5] mx-0.5" aria-hidden="true" />
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 h-9 px-2.5 rounded-full bg-[#f7f5ef] hover:bg-[#ede9de] text-xs font-medium text-[#171717] transition whitespace-nowrap"
+            onClick={() => fitCanvas()}
+            title="Paskan semua frame ke layar"
+          >
+            <Maximize2 size={12} aria-hidden="true" />
+            <span>Fit</span>
+          </button>
         </div>
       ) : null}
 
-      {/* Floating Revision Input & Zoom Bar at Bottom */}
-      <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 w-full max-w-xl px-4">
+      {/* Floating Revision Input & Desktop Inline Zoom Bar at Bottom */}
+      <div className="design-toolbar absolute bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-1.5rem)] max-w-md md:max-w-2xl">
         <form
-          className="bg-white border border-[#e5e5e5] rounded-full shadow-2xl p-1.5 flex items-center gap-2"
+          className="bg-white/95 backdrop-blur-md border border-[#e5e5e5] rounded-full shadow-[0_12px_32px_rgba(23,23,23,0.10)] p-1 md:p-1.5 flex items-center gap-1 md:gap-1.5"
           onSubmit={handleGenerateDesign}
           noValidate
         >
-          {/* Preset Selector */}
-          <div className="relative">
-            <button
-              type="button"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#f9fafb] border border-[#e5e5e5] text-xs font-medium hover:bg-[#f0ede6] transition"
+          {/* Style Preset + Revision Input + Send */}
+          <div className="flex items-center gap-1.5 flex-1 min-w-0">
+            <div className="relative shrink-0">
+              <button
+                ref={styleBtnRef}
+                type="button"
+                className="flex items-center justify-center gap-1.5 h-10 px-3 rounded-full bg-[#f7f5ef] border border-[#e5e5e5] text-xs font-medium text-[#171717] hover:border-[#171717] transition whitespace-nowrap"
+                disabled={canvasLoading}
+                aria-label="Pilih preset gaya visual"
+                onClick={() => {
+                  setStyleMenuOpen((prev) => !prev);
+                  setExportMenuOpen(false);
+                  setSelectorOpen(false);
+                }}
+              >
+                <Palette size={14} className="text-[#4338ca] shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">
+                  {selectedPresetMeta ? selectedPresetMeta.label : 'Gaya Bebas'}
+                </span>
+              </button>
+
+              {styleMenuOpen && typeof document !== 'undefined'
+                ? createPortal(
+                    <>
+                      <div
+                        className="spatial-popover__backdrop"
+                        aria-hidden="true"
+                        onClick={() => setStyleMenuOpen(false)}
+                      />
+                      <div
+                        className="spatial-popover"
+                        style={{ bottom: `${stylePos.bottom}px`, left: `${stylePos.left}px` }}
+                        role="listbox"
+                        aria-label="Pilih gaya visual"
+                      >
+                        {DESIGN_STYLE_PRESETS.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            role="option"
+                            aria-selected={p.id === presetId}
+                            className={`spatial-popover__item${p.id === presetId ? ' is-active' : ''}`}
+                            onClick={() => {
+                              setPresetId((prev) => (prev === p.id ? null : p.id));
+                              setStyleMenuOpen(false);
+                            }}
+                          >
+                            <span
+                              className="spatial-preset-dot"
+                              style={{ backgroundColor: p.palette.accent }}
+                              aria-hidden="true"
+                            />
+                            <span>{p.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </>,
+                    document.body
+                  )
+                : null}
+            </div>
+
+            <input
+              type="text"
+              className="flex-1 min-w-0 h-10 px-2 text-xs sm:text-sm bg-transparent border-0 text-[#171717] focus:outline-none placeholder:text-[#8c8c8c]"
+              maxLength={300}
               disabled={canvasLoading}
-              onClick={() => {
-                setStyleMenuOpen((prev) => !prev);
-                setExportMenuOpen(false);
-                setSelectorOpen(false);
-              }}
-            >
-              <Palette size={13} aria-hidden="true" />
-              <span className="hidden sm:inline">{activePresetMeta.label}</span>
-            </button>
+              value={canvasRevision}
+              onChange={(e) => setCanvasRevision(e.target.value)}
+              placeholder="Minta revisi desain…"
+              aria-label="Instruksi revisi desain"
+            />
 
-            {styleMenuOpen ? (
-              <div className="absolute bottom-full left-0 mb-2 w-52 bg-white border border-[#e5e5e5] rounded-xl shadow-xl p-1 z-50">
-                {DESIGN_STYLE_PRESETS.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={`w-full text-left px-3 py-2 rounded-lg text-xs flex items-center gap-2 hover:bg-[#f8fafc] ${p.id === presetId ? 'bg-[#eef2ff] font-medium text-[#4338ca]' : ''}`}
-                    onClick={() => {
-                      setPresetId(p.id);
-                      setStyleMenuOpen(false);
-                    }}
-                  >
-                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: p.palette.accent }} />
-                    <span>{p.label}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            <button
+              type="submit"
+              className="w-10 h-10 shrink-0 rounded-full bg-[#4338ca] text-white flex items-center justify-center hover:bg-[#3730a3] transition disabled:opacity-50"
+              disabled={canvasLoading}
+              aria-label="Kirim instruksi desain"
+            >
+              <Send size={14} aria-hidden="true" />
+            </button>
           </div>
 
-          <input
-            type="text"
-            className="flex-1 px-3 py-2 text-xs bg-transparent border-0 focus:outline-none placeholder:text-[#9ca3af]"
-            maxLength={300}
-            disabled={canvasLoading}
-            value={canvasRevision}
-            onChange={(e) => setCanvasRevision(e.target.value)}
-            placeholder="Minta revisi desain (mis. tambah mode gelap, tombol besar)…"
-          />
-
-          <button
-            type="submit"
-            className="w-8 h-8 rounded-full bg-[#4338ca] text-white flex items-center justify-center hover:bg-[#3730a3] transition disabled:opacity-50"
-            disabled={canvasLoading}
-            aria-label="Kirim instruksi desain"
-          >
-            <Send size={13} aria-hidden="true" />
-          </button>
-
-          <div className="h-5 w-[1px] bg-[#e5e5e5] mx-1" />
-
-          {/* Zoom Controls */}
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              className="w-7 h-7 rounded-lg hover:bg-[#f0ede6] flex items-center justify-center text-xs"
-              disabled={camera.zoom <= MIN_CANVAS_ZOOM}
-              onClick={() => zoomAtCenter(camera.zoom - 0.15)}
-              aria-label="Zoom out"
-            >
-              <Minus size={12} />
-            </button>
-            <button
-              type="button"
-              className="mono text-[0.65rem] px-1 hover:text-[#4338ca]"
-              onClick={() => zoomAtCenter(1)}
-              title="Reset zoom 100%"
-            >
-              {zoomPct}%
-            </button>
-            <button
-              type="button"
-              className="w-7 h-7 rounded-lg hover:bg-[#f0ede6] flex items-center justify-center text-xs"
-              disabled={camera.zoom >= MAX_CANVAS_ZOOM}
-              onClick={() => zoomAtCenter(camera.zoom + 0.15)}
-              aria-label="Zoom in"
-            >
-              <Plus size={12} />
-            </button>
-            <button
-              type="button"
-              className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[#f0ede6] text-xs font-medium"
-              onClick={() => fitCanvas()}
-              title="Fit to view"
-            >
-              <Maximize2 size={11} />
-              <span>Fit</span>
-            </button>
-          </div>
+          {/* Desktop Inline Zoom & Fit Controls */}
+          {viewMode === 'canvas' ? (
+            <div className="hidden md:flex items-center gap-1 shrink-0" role="group" aria-label="Kontrol zoom canvas desktop">
+              <div className="h-5 w-[1px] bg-[#e5e5e5] mx-0.5 shrink-0" aria-hidden="true" />
+              <button
+                type="button"
+                className="w-10 h-10 rounded-full hover:bg-[#f3f0e8] flex items-center justify-center text-xs text-[#171717] disabled:opacity-35 transition"
+                disabled={camera.zoom <= MIN_CANVAS_ZOOM}
+                onClick={() => zoomAtCenter(camera.zoom - 0.15)}
+                aria-label="Perkecil zoom"
+              >
+                <Minus size={13} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="font-mono tabular-nums text-[0.7rem] h-10 min-w-[3.25rem] px-1.5 rounded-full hover:bg-[#f3f0e8] text-[#525252] hover:text-[#4338ca] transition"
+                onClick={() => zoomAtCenter(1)}
+                title="Reset zoom 100%"
+              >
+                {zoomPct}%
+              </button>
+              <button
+                type="button"
+                className="w-10 h-10 rounded-full hover:bg-[#f3f0e8] flex items-center justify-center text-xs text-[#171717] disabled:opacity-35 transition"
+                disabled={camera.zoom >= MAX_CANVAS_ZOOM}
+                onClick={() => zoomAtCenter(camera.zoom + 0.15)}
+                aria-label="Perbesar zoom"
+              >
+                <Plus size={13} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 h-10 px-3 rounded-full bg-[#f7f5ef] border border-[#e5e5e5] hover:border-[#171717] text-xs font-medium text-[#171717] transition whitespace-nowrap"
+                onClick={() => fitCanvas()}
+                title="Paskan semua frame ke layar"
+              >
+                <Maximize2 size={12} aria-hidden="true" />
+                <span>Fit</span>
+              </button>
+            </div>
+          ) : null}
         </form>
       </div>
     </div>

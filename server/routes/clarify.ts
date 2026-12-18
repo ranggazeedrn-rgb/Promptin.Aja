@@ -1,10 +1,24 @@
 import { Router, type Response } from 'express';
 import { GatewayUnavailableError, runGatewayWithFallback } from '../gateway/index.js';
 import { buildClarifyMessages, parseClarifyResponse } from '../gateway/prompts.js';
+import { buildOutputControlContext, DEFAULT_AI_SLOTS, readStore } from '../lib/store.js';
 import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { cleanInputString, isProjectType } from '../middleware/validate.js';
 
 export const clarifyRouter = Router();
+
+clarifyRouter.get('/ai/slots', async (_req, res: Response) => {
+  const store = await readStore();
+  const slots = (store.aiSlots || DEFAULT_AI_SLOTS).map((s) => ({
+    id: s.id,
+    label: s.label,
+    description: s.description,
+    tier: s.tier,
+    order: s.order,
+    locked: s.tier === 'pro'
+  }));
+  res.json({ slots });
+});
 
 clarifyRouter.post('/clarify', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const body = req.body as Record<string, unknown> | undefined;
@@ -33,12 +47,14 @@ clarifyRouter.post('/clarify', requireAuth, async (req: AuthenticatedRequest, re
   }
 
   try {
+    const outputControl = await buildOutputControlContext('clarify', ['architecture', 'general']);
     const result = await runGatewayWithFallback({
       kind: 'clarify',
       slotId,
-      messages: buildClarifyMessages(idea, projectType),
+      messages: buildClarifyMessages(idea, projectType, outputControl.promptSuffix),
       jsonMode: true,
-      temperature: 0.4,
+      temperature: outputControl.temperature,
+      maxTokens: outputControl.maxTokens,
       parse: parseClarifyResponse
     });
 

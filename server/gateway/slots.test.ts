@@ -33,8 +33,10 @@ test('assertSlotAccess allows free slots for anonymous and unauthenticated users
   const res2 = await assertSlotAccess('cepat', {
     uid: 'anon_123',
     email: null,
+    emailVerified: false,
     isAdmin: false,
-    isAnonymous: true
+    isAnonymous: true,
+    provider: 'anonymous'
   });
   assert.equal(res2.error, undefined);
   assert.equal(res2.slot?.id, 'cepat');
@@ -58,8 +60,10 @@ test('assertSlotAccess allows pro slots for admin users', async () => {
   const adminUser = {
     uid: 'admin_123',
     email: 'admin@promptin.aja',
+    emailVerified: true,
     isAdmin: true,
-    isAnonymous: false
+    isAnonymous: false,
+    provider: 'password'
   };
 
   const res = await assertSlotAccess('arsitek', adminUser);

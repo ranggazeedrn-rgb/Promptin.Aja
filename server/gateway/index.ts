@@ -213,7 +213,9 @@ export async function runGatewayWithFallback<T>(
           kind: options.kind,
           statusCode: result.statusCode,
           tokens: result.tokens,
-          latencyMs: result.latencyMs
+          latencyMs: result.latencyMs,
+          ...(options.slotId ? { slotId: options.slotId } : {}),
+          modelId: candidate.model
         });
         if (!candidate.isEnvDefault) {
           await markProviderSuccess(candidate.id);
@@ -235,7 +237,10 @@ export async function runGatewayWithFallback<T>(
         kind: options.kind,
         statusCode: 502,
         tokens: result.tokens,
-        latencyMs: result.latencyMs
+        latencyMs: result.latencyMs,
+        ...(options.slotId ? { slotId: options.slotId } : {}),
+        modelId: candidate.model,
+        errorMessage: 'Output AI tidak sesuai format JSON/skema yang diharapkan.'
       });
       if (!candidate.isEnvDefault) {
         await markProviderCooldown(candidate.id);
@@ -250,7 +255,10 @@ export async function runGatewayWithFallback<T>(
       kind: options.kind,
       statusCode: result.statusCode,
       tokens: result.tokens,
-      latencyMs: result.latencyMs
+      latencyMs: result.latencyMs,
+      ...(options.slotId ? { slotId: options.slotId } : {}),
+      modelId: candidate.model,
+      ...(result.errorMessage ? { errorMessage: result.errorMessage } : {})
     });
 
     if (!candidate.isEnvDefault && shouldCooldown(result.statusCode, result.timedOut)) {
@@ -307,7 +315,9 @@ export async function testStoredProvider(provider: ProviderRecord): Promise<{
     kind: 'test',
     statusCode: result.statusCode,
     tokens: result.tokens,
-    latencyMs: result.latencyMs
+    latencyMs: result.latencyMs,
+    modelId: provider.model,
+    ...(result.errorMessage ? { errorMessage: result.errorMessage } : {})
   });
 
   if (result.ok) {
@@ -333,6 +343,8 @@ export async function testStoredProvider(provider: ProviderRecord): Promise<{
     tokens: result.latencyMs ? result.tokens : 0,
     message: result.timedOut
       ? `Uji koneksi gagal: timeout setelah ${result.latencyMs} ms.`
-      : `Uji koneksi gagal dengan status HTTP ${result.statusCode} (${result.latencyMs} ms).`
+      : result.errorMessage
+        ? `HTTP ${result.statusCode}: ${result.errorMessage}`
+        : `Uji koneksi gagal dengan status HTTP ${result.statusCode} (${result.latencyMs} ms).`
   };
 }

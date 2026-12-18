@@ -4,18 +4,24 @@ import { testStoredProvider } from '../gateway/index.js';
 import { fetchOpenAICompatibleModels } from '../gateway/openai-client.js';
 import { decryptSecret, encryptSecret, maskApiKey } from '../lib/crypto.js';
 import {
+  DEFAULT_AI_SLOTS,
+  DEFAULT_OUTPUT_CONFIG,
   deleteProviderById,
   deleteSkillById,
+  getOutputConfig,
   getStorageMode,
   listSkills,
   readStore,
+  saveAiSlots,
   saveAllProviders,
   saveDailyLimit,
+  saveOutputConfig,
   saveProvider,
   saveSkill,
   syncAndPersistProviderCounters,
   todayKey,
-  toPublicProvider
+  toPublicProvider,
+  validateOutputConfigInput
 } from '../lib/store.js';
 import {
   requireAdmin,
@@ -32,7 +38,7 @@ import {
   validateProviderBaseUrl,
   validateSkillTextBuffer
 } from '../middleware/validate.js';
-import type { ProviderRecord, SkillCategory, SkillRecord } from '../types.js';
+import type { AiSlotRecord, AiSlotTier, ProviderRecord, SkillCategory, SkillRecord } from '../types.js';
 
 export const adminRouter = Router();
 
@@ -91,6 +97,13 @@ adminRouter.post('/admin/providers', async (req: AuthenticatedRequest, res: Resp
       ? priorityRaw
       : maxPriority + 1;
 
+  const rawAvailableModels = Array.isArray(body?.availableModels)
+    ? body.availableModels
+        .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+        .map((m) => m.trim())
+        .slice(0, 200)
+    : undefined;
+
   const now = new Date().toISOString();
   const record: ProviderRecord = {
     id: `prov-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
@@ -99,6 +112,7 @@ adminRouter.post('/admin/providers', async (req: AuthenticatedRequest, res: Resp
     apiKeyEncrypted: encryptSecret(apiKey),
     keyMask: maskApiKey(apiKey),
     model,
+    ...(rawAvailableModels && rawAvailableModels.length > 0 ? { availableModels: rawAvailableModels } : {}),
     priority,
     isActive,
     dailyLimit: dailyLimitRaw,
@@ -171,6 +185,16 @@ adminRouter.post('/admin/providers/models', async (req: AuthenticatedRequest, re
       statusCode: result.statusCode
     });
     return;
+  }
+
+  if (providerId) {
+    const store = await readStore({ forceRefresh: true });
+    const existing = store.providers.find((p) => p.id === providerId);
+    if (existing) {
+      existing.availableModels = result.models.slice(0, 200);
+      existing.updatedAt = new Date().toISOString();
+      await saveProvider(existing);
+    }
   }
 
   res.json({
@@ -252,6 +276,13 @@ adminRouter.patch('/admin/providers/:id', async (req: AuthenticatedRequest, res:
       return;
     }
     provider.model = model;
+  }
+
+  if (Array.isArray(body?.availableModels)) {
+    provider.availableModels = body.availableModels
+      .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+      .map((m) => m.trim())
+      .slice(0, 200);
   }
 
   if (typeof body?.apiKey === 'string' && body.apiKey.trim().length > 0) {
@@ -687,6 +718,57 @@ adminRouter.delete('/admin/skills/:id', async (req: AuthenticatedRequest, res: R
   res.json({
     deleted: true,
     id,
+    storageMode: getStorageMode()
+  });
+});
+
+adminRouter.get('/admin/ai-slots', async (_req: AuthenticatedRequest, res: Response) => {
+  const store = await readStore({ forceRefresh: true });
+  res.json({ slots: store.aiSlots || DEFAULT_AI_SLOTS });
+});
+
+adminRouter.put('/admin/ai-slots', async (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as Record<string, unknown> | undefined;
+  const rawSlots = body?.slots;
+  if (!Array.isArray(rawSlots)) {
+    res.status(400).json({ error: 'Data slots harus berupa array.' });
+    return;
+  }
+  const slots: AiSlotRecord[] = rawSlots.map((item: any, idx: number) => ({
+    id: String(item.id || `slot-${idx}`),
+    label: cleanInputString(item.label, 80),
+    description: cleanInputString(item.description, 200),
+    tier: (item.tier === 'pro' ? 'pro' : 'free') as AiSlotTier,
+    providerId: String(item.providerId || ''),
+    modelId: String(item.modelId || ''),
+    enabled: item.enabled !== false,
+    order: Number.isInteger(Number(item.order)) ? Number(item.order) : idx + 1
+  }));
+
+  await saveAiSlots(slots);
+  res.json({ slots, ok: true, storageMode: getStorageMode() });
+});
+
+adminRouter.get('/admin/output-config', async (_req: AuthenticatedRequest, res: Response) => {
+  const outputConfig = await getOutputConfig({ forceRefresh: true });
+  res.json({
+    outputConfig,
+    defaultConfig: DEFAULT_OUTPUT_CONFIG,
+    storageMode: getStorageMode()
+  });
+});
+
+adminRouter.put('/admin/output-config', async (req: AuthenticatedRequest, res: Response) => {
+  const checked = validateOutputConfigInput(req.body);
+  if (!checked.ok) {
+    res.status(400).json({ error: checked.error });
+    return;
+  }
+
+  const saved = await saveOutputConfig(checked.value);
+  res.json({
+    outputConfig: saved,
+    ok: true,
     storageMode: getStorageMode()
   });
 });

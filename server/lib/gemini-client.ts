@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import { config } from '../config.js';
 import { decryptSecret } from './crypto.js';
-import { readStore } from './store.js';
+import { buildOutputControlContext, readStore } from './store.js';
 import type { ChatRoleId, ChatTurnMessage } from '../types.js';
 
 export type ChatThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
@@ -251,6 +251,16 @@ export async function sendGeminiChatTurn(params: {
       ? params.customSystemInstruction.trim()
       : preset.systemInstruction;
 
+  const outputControl = await buildOutputControlContext(
+    'chat',
+    ['architecture', 'copywriting', 'ui-design', 'general'],
+    2800
+  ).catch(() => ({
+    promptSuffix: '',
+    temperature: 0.5,
+    maxTokens: 2048
+  }));
+
   const contextBlock = params.prdContext
     ? `\n\nKonteks PRD aktif yang sedang dibahas pengguna:\n` +
       `- Judul: ${params.prdContext.title}\n` +
@@ -258,7 +268,7 @@ export async function sendGeminiChatTurn(params: {
       `- Ringkasan:\n${params.prdContext.summary}`
     : '';
 
-  const systemInstruction = `${baseInstruction}${contextBlock}`;
+  const systemInstruction = `${baseInstruction}${outputControl.promptSuffix}${contextBlock}`;
   const cacheKey = `${params.uid}:${params.sessionId}`;
   const initialInput = buildInputSteps(
     cacheKey,
@@ -287,7 +297,11 @@ export async function sendGeminiChatTurn(params: {
           model: preset.model,
           input: stepsToSend as Parameters<typeof ai.interactions.create>[0]['input'],
           system_instruction: systemInstruction,
-          generation_config: { thinking_level: preset.thinkingLevel },
+          generation_config: {
+            thinking_level: preset.thinkingLevel,
+            temperature: outputControl.temperature,
+            max_output_tokens: outputControl.maxTokens
+          },
           store: false
         });
 

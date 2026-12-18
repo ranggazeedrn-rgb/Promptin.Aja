@@ -19,8 +19,7 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type PointerEvent as ReactPointerEvent,
-  type TouchEvent as ReactTouchEvent
+  type PointerEvent as ReactPointerEvent
 } from 'react';
 import { createPortal } from 'react-dom';
 import { DESIGN_STYLE_PRESETS, type DesignPresetMeta } from '../lib/export-builders';
@@ -45,8 +44,8 @@ interface SpatialDesignCanvasProps {
   onClose: () => void;
   prd: PrdDocument;
   sections: PrdSection[];
-  presetId: DesignStylePreset;
-  onSelectPreset: (preset: DesignStylePreset) => void;
+  presetId: DesignStylePreset | null;
+  onSelectPreset: (preset: DesignStylePreset | null) => void;
   direction: string;
   designMd: string;
   canvasHtml: string;
@@ -102,6 +101,10 @@ export function SpatialDesignCanvas({
 
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const [exportPos, setExportPos] = useState<{ top: number; right: number }>({ top: 64, right: 16 });
+  const [stylePos, setStylePos] = useState<{ bottom: number; left: number }>({ bottom: 84, left: 16 });
+  const exportBtnRef = useRef<HTMLButtonElement | null>(null);
+  const styleBtnRef = useRef<HTMLButtonElement | null>(null);
 
   // Staged live reveal progress (1..4 frames revealed sequentially during/after generation)
   const [stageIdx, setStageIdx] = useState(0);
@@ -125,12 +128,18 @@ export function SpatialDesignCanvas({
     camY: number;
     zoom: number;
   } | null>(null);
+  const activeTouchIdsRef = useRef<Set<number>>(new Set());
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
 
-  const activePresetMeta: DesignPresetMeta = useMemo(
-    () => DESIGN_STYLE_PRESETS.find((item) => item.id === presetId) ?? DESIGN_STYLE_PRESETS[2],
+  const selectedPresetMeta: DesignPresetMeta | null = useMemo(
+    () => (presetId ? DESIGN_STYLE_PRESETS.find((item) => item.id === presetId) ?? null : null),
     [presetId]
+  );
+
+  const activePresetMeta: DesignPresetMeta = useMemo(
+    () => selectedPresetMeta ?? DESIGN_STYLE_PRESETS[2],
+    [selectedPresetMeta]
   );
 
   const tokens = useMemo(
@@ -143,14 +152,14 @@ export function SpatialDesignCanvas({
     [prd, sections, canvasRevision, direction]
   );
 
-  const fitCanvas = useCallback(
-    (customPositions?: ArtboardPositions) => {
-      const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
-      const h = typeof window !== 'undefined' ? window.innerHeight : 800;
-      setCamera(computeFitCamera(customPositions ?? positions, w, h));
-    },
-    [positions]
-  );
+  const positionsRef = useRef(positions);
+  positionsRef.current = positions;
+
+  const fitCanvas = useCallback((customPositions?: ArtboardPositions) => {
+    const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const h = typeof window !== 'undefined' ? window.innerHeight : 800;
+    setCamera(computeFitCamera(customPositions ?? positionsRef.current, w, h));
+  }, []);
 
   // Fit artboards cleanly whenever canvas opens or PRD switches
   useEffect(() => {
@@ -160,8 +169,7 @@ export function SpatialDesignCanvas({
     setExportMenuOpen(false);
     setStyleMenuOpen(false);
     fitCanvas(defaults);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, prd.id]);
+  }, [open, prd.id, fitCanvas]);
 
   // Lock body scroll and listen for Escape
   useEffect(() => {
@@ -188,6 +196,29 @@ export function SpatialDesignCanvas({
       window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [open, onClose, exportMenuOpen, styleMenuOpen]);
+
+  useEffect(() => {
+    if (!exportMenuOpen && !styleMenuOpen) return;
+    const syncMenuPositions = () => {
+      if (exportMenuOpen && exportBtnRef.current) {
+        const rect = exportBtnRef.current.getBoundingClientRect();
+        setExportPos({
+          top: rect.bottom + 8,
+          right: Math.max(12, window.innerWidth - rect.right)
+        });
+      }
+      if (styleMenuOpen && styleBtnRef.current) {
+        const rect = styleBtnRef.current.getBoundingClientRect();
+        setStylePos({
+          bottom: window.innerHeight - rect.top + 10,
+          left: Math.max(12, Math.min(rect.left, window.innerWidth - 248))
+        });
+      }
+    };
+    syncMenuPositions();
+    window.addEventListener('resize', syncMenuPositions);
+    return () => window.removeEventListener('resize', syncMenuPositions);
+  }, [exportMenuOpen, styleMenuOpen]);
 
   // Staged live progress & frame-by-frame reveal when generating
   useEffect(() => {
@@ -227,7 +258,7 @@ export function SpatialDesignCanvas({
     };
   }, [canvasLoading]);
 
-  // Mouse wheel zoom centered on cursor (non-passive so browser zoom/scroll doesn't interfere)
+  // Mouse wheel zoom + native 2-finger pinch-to-zoom (non-passive so browser zoom/scroll never hijacks)
   useEffect(() => {
     if (!open) return;
     const el = viewportRef.current;
@@ -256,9 +287,92 @@ export function SpatialDesignCanvas({
       });
     };
 
+    const startPinch = (t0: Touch, t1: Touch) => {
+      const rect = el.getBoundingClientRect();
+      const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+      const midX = (t0.clientX + t1.clientX) / 2 - rect.left;
+      const midY = (t0.clientY + t1.clientY) / 2 - rect.top;
+
+      panStartRef.current = null;
+      dragStartRef.current = null;
+      setIsPanning(false);
+      setDraggingId(null);
+
+      pinchRef.current = {
+        dist,
+        midX,
+        midY,
+        camX: cameraRef.current.x,
+        camY: cameraRef.current.y,
+        zoom: cameraRef.current.zoom
+      };
+    };
+
+    const handleTouchStart = (event: TouchEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest('.spatial-toolbar, .spatial-popover')) {
+        return;
+      }
+      if (event.touches.length === 2) {
+        event.preventDefault();
+        startPinch(event.touches[0], event.touches[1]);
+      }
+    };
+
+    const handleTouchMove = (event: TouchEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest('.spatial-toolbar, .spatial-popover')) {
+        return;
+      }
+      if (event.touches.length === 2) {
+        event.preventDefault();
+        const t0 = event.touches[0];
+        const t1 = event.touches[1];
+        if (!pinchRef.current) {
+          startPinch(t0, t1);
+          return;
+        }
+        const rect = el.getBoundingClientRect();
+        const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+        const midX = (t0.clientX + t1.clientX) / 2 - rect.left;
+        const midY = (t0.clientY + t1.clientY) / 2 - rect.top;
+
+        const base = pinchRef.current;
+        const nextZoom = clampCanvasZoom(base.zoom * (dist / base.dist));
+        const scale = nextZoom / base.zoom;
+
+        setCamera({
+          x: midX - (base.midX - base.camX) * scale,
+          y: midY - (base.midY - base.camY) * scale,
+          zoom: nextZoom
+        });
+      } else if (event.touches.length === 1 && (panStartRef.current || dragStartRef.current)) {
+        event.preventDefault();
+      }
+    };
+
+    const handleTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length === 0) {
+        activeTouchIdsRef.current.clear();
+      }
+      if (event.touches.length < 2 && pinchRef.current) {
+        pinchRef.current = null;
+        panStartRef.current = null;
+        setIsPanning(false);
+      }
+    };
+
     el.addEventListener('wheel', handleWheel, { passive: false });
+    el.addEventListener('touchstart', handleTouchStart, { passive: false });
+    el.addEventListener('touchmove', handleTouchMove, { passive: false });
+    el.addEventListener('touchend', handleTouchEnd, { passive: false });
+    el.addEventListener('touchcancel', handleTouchEnd, { passive: false });
     return () => {
       el.removeEventListener('wheel', handleWheel);
+      el.removeEventListener('touchstart', handleTouchStart);
+      el.removeEventListener('touchmove', handleTouchMove);
+      el.removeEventListener('touchend', handleTouchEnd);
+      el.removeEventListener('touchcancel', handleTouchEnd);
     };
   }, [open]);
 
@@ -281,6 +395,16 @@ export function SpatialDesignCanvas({
 
   // Canvas background pan handlers
   const handleViewportPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') {
+      activeTouchIdsRef.current.add(event.pointerId);
+      if (activeTouchIdsRef.current.size >= 2) {
+        panStartRef.current = null;
+        dragStartRef.current = null;
+        setIsPanning(false);
+        setDraggingId(null);
+        return;
+      }
+    }
     if (pinchRef.current) return;
     const target = event.target as HTMLElement | null;
     if (
@@ -293,7 +417,7 @@ export function SpatialDesignCanvas({
     setExportMenuOpen(false);
     setStyleMenuOpen(false);
 
-    if (event.button !== 0 && event.button !== 1) return;
+    if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 1) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     panStartRef.current = {
       pointerId: event.pointerId,
@@ -306,7 +430,9 @@ export function SpatialDesignCanvas({
   };
 
   const handleViewportPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (pinchRef.current) return;
+    if (pinchRef.current || (event.pointerType === 'touch' && activeTouchIdsRef.current.size >= 2)) {
+      return;
+    }
 
     if (dragStartRef.current && dragStartRef.current.pointerId === event.pointerId) {
       const drag = dragStartRef.current;
@@ -335,6 +461,9 @@ export function SpatialDesignCanvas({
   };
 
   const handleViewportPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') {
+      activeTouchIdsRef.current.delete(event.pointerId);
+    }
     if (dragStartRef.current && dragStartRef.current.pointerId === event.pointerId) {
       dragStartRef.current = null;
       setDraggingId(null);
@@ -359,6 +488,10 @@ export function SpatialDesignCanvas({
   ) => {
     const target = event.target as HTMLElement | null;
     if (target && target.closest('button')) return;
+    if (event.pointerType === 'touch') {
+      activeTouchIdsRef.current.add(event.pointerId);
+      if (activeTouchIdsRef.current.size >= 2) return;
+    }
     if (pinchRef.current) return;
 
     event.stopPropagation();
@@ -379,62 +512,6 @@ export function SpatialDesignCanvas({
     viewportRef.current?.setPointerCapture(event.pointerId);
   };
 
-  // Mobile 2-finger pinch-to-zoom + 2-finger pan
-  const handleTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
-    if (event.touches.length === 2) {
-      panStartRef.current = null;
-      dragStartRef.current = null;
-      setIsPanning(false);
-      setDraggingId(null);
-
-      const t1 = event.touches[0];
-      const t2 = event.touches[1];
-      const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY) || 1;
-      const rect = viewportRef.current?.getBoundingClientRect();
-      const midX = (t1.clientX + t2.clientX) / 2 - (rect?.left ?? 0);
-      const midY = (t1.clientY + t2.clientY) / 2 - (rect?.top ?? 0);
-
-      pinchRef.current = {
-        dist,
-        midX,
-        midY,
-        camX: cameraRef.current.x,
-        camY: cameraRef.current.y,
-        zoom: cameraRef.current.zoom
-      };
-    }
-  };
-
-  const handleTouchMove = (event: ReactTouchEvent<HTMLDivElement>) => {
-    if (event.touches.length === 2 && pinchRef.current) {
-      const t1 = event.touches[0];
-      const t2 = event.touches[1];
-      const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY) || 1;
-      const rect = viewportRef.current?.getBoundingClientRect();
-      const midX = (t1.clientX + t2.clientX) / 2 - (rect?.left ?? 0);
-      const midY = (t1.clientY + t2.clientY) / 2 - (rect?.top ?? 0);
-
-      const base = pinchRef.current;
-      const nextZoom = clampCanvasZoom(base.zoom * (dist / base.dist));
-      const scale = nextZoom / base.zoom;
-
-      const worldX = (base.midX - base.camX);
-      const worldY = (base.midY - base.camY);
-
-      setCamera({
-        x: midX - worldX * scale,
-        y: midY - worldY * scale,
-        zoom: nextZoom
-      });
-    }
-  };
-
-  const handleTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
-    if (event.touches.length < 2) {
-      pinchRef.current = null;
-    }
-  };
-
   if (!open || typeof document === 'undefined') return null;
 
   const zoomPct = Math.round(camera.zoom * 100);
@@ -445,7 +522,7 @@ export function SpatialDesignCanvas({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 spatial-canvas-overlay"
+      className="fixed inset-0 z-[70] overscroll-none spatial-canvas-overlay"
       role="dialog"
       aria-modal="true"
       aria-label={`Infinite Spatial Design Canvas untuk ${prd.title}`}
@@ -453,7 +530,7 @@ export function SpatialDesignCanvas({
       {/* Infinite Viewport with Dynamic Dot Grid */}
       <div
         ref={viewportRef}
-        className={`spatial-viewport${isPanning ? ' is-panning' : ''}${
+        className={`touch-none select-none overscroll-none spatial-viewport${isPanning ? ' is-panning' : ''}${
           isInteracting ? ' is-interacting' : ''
         }`}
         style={{
@@ -464,9 +541,6 @@ export function SpatialDesignCanvas({
         onPointerMove={handleViewportPointerMove}
         onPointerUp={handleViewportPointerUp}
         onPointerCancel={handleViewportPointerUp}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
       >
         {/* World Transform Layer */}
         <div
@@ -896,6 +970,7 @@ export function SpatialDesignCanvas({
 
         <div className="spatial-menu-anchor">
           <button
+            ref={exportBtnRef}
             type="button"
             className="spatial-float-btn"
             aria-expanded={exportMenuOpen}
@@ -909,61 +984,75 @@ export function SpatialDesignCanvas({
             <ChevronDown size={14} aria-hidden="true" />
           </button>
 
-          {exportMenuOpen ? (
-            <div className="spatial-popover spatial-popover--export" role="menu">
-              <button
-                type="button"
-                className="spatial-popover__item"
-                role="menuitem"
-                onClick={() => {
-                  onCopyDesignMd();
-                  setExportMenuOpen(false);
-                }}
-              >
-                <Copy size={14} aria-hidden="true" />
-                <span>Salin DESIGN.md</span>
-              </button>
-              <button
-                type="button"
-                className="spatial-popover__item"
-                role="menuitem"
-                onClick={() => {
-                  onDownloadDesignMd();
-                  setExportMenuOpen(false);
-                }}
-              >
-                <Download size={14} aria-hidden="true" />
-                <span>Unduh DESIGN.md</span>
-              </button>
-              <div className="spatial-popover__rule" aria-hidden="true" />
-              <button
-                type="button"
-                className="spatial-popover__item"
-                role="menuitem"
-                disabled={!canvasHtml}
-                onClick={() => {
-                  onCopyHtml();
-                  setExportMenuOpen(false);
-                }}
-              >
-                <Copy size={14} aria-hidden="true" />
-                <span>Salin HTML Canvas</span>
-              </button>
-              <button
-                type="button"
-                className="spatial-popover__item"
-                role="menuitem"
-                disabled={!canvasHtml}
-                onClick={() => {
-                  onDownloadHtml();
-                  setExportMenuOpen(false);
-                }}
-              >
-                <Download size={14} aria-hidden="true" />
-                <span>Unduh HTML Canvas</span>
-              </button>
-            </div>
-          ) : null}
+          {exportMenuOpen
+            ? createPortal(
+                <>
+                  <div
+                    className="spatial-popover__backdrop"
+                    aria-hidden="true"
+                    onClick={() => setExportMenuOpen(false)}
+                  />
+                  <div
+                    className="spatial-popover"
+                    style={{ top: `${exportPos.top}px`, right: `${exportPos.right}px` }}
+                    role="menu"
+                  >
+                    <button
+                      type="button"
+                      className="spatial-popover__item"
+                      role="menuitem"
+                      onClick={() => {
+                        onCopyDesignMd();
+                        setExportMenuOpen(false);
+                      }}
+                    >
+                      <Copy size={14} aria-hidden="true" />
+                      <span>Salin DESIGN.md</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="spatial-popover__item"
+                      role="menuitem"
+                      onClick={() => {
+                        onDownloadDesignMd();
+                        setExportMenuOpen(false);
+                      }}
+                    >
+                      <Download size={14} aria-hidden="true" />
+                      <span>Unduh DESIGN.md</span>
+                    </button>
+                    <div className="spatial-popover__rule" aria-hidden="true" />
+                    <button
+                      type="button"
+                      className="spatial-popover__item"
+                      role="menuitem"
+                      disabled={!canvasHtml}
+                      onClick={() => {
+                        onCopyHtml();
+                        setExportMenuOpen(false);
+                      }}
+                    >
+                      <Copy size={14} aria-hidden="true" />
+                      <span>Salin HTML Canvas</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="spatial-popover__item"
+                      role="menuitem"
+                      disabled={!canvasHtml}
+                      onClick={() => {
+                        onDownloadHtml();
+                        setExportMenuOpen(false);
+                      }}
+                    >
+                      <Download size={14} aria-hidden="true" />
+                      <span>Unduh HTML Canvas</span>
+                    </button>
+                  </div>
+                </>,
+                document.body
+              )
+            : null}
         </div>
       </div>
 
@@ -979,7 +1068,51 @@ export function SpatialDesignCanvas({
         </div>
       ) : null}
 
-      {/* Bottom-Center Floating Revision + Zoom/Fit Pill Bar */}
+      {/* Mobile Compact Floating Zoom & Fit Pill */}
+      <div
+        className="spatial-toolbar spatial-zoom-mobile"
+        role="group"
+        aria-label="Kontrol zoom canvas"
+      >
+        <button
+          type="button"
+          className="spatial-zoom-btn"
+          aria-label="Perkecil canvas"
+          disabled={camera.zoom <= MIN_CANVAS_ZOOM}
+          onClick={() => zoomAtCenter(camera.zoom - 0.15)}
+        >
+          <Minus size={13} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="spatial-zoom-readout mono"
+          title="Reset zoom ke 100%"
+          onClick={() => zoomAtCenter(1)}
+        >
+          {zoomPct}%
+        </button>
+        <button
+          type="button"
+          className="spatial-zoom-btn"
+          aria-label="Perbesar canvas"
+          disabled={camera.zoom >= MAX_CANVAS_ZOOM}
+          onClick={() => zoomAtCenter(camera.zoom + 0.15)}
+        >
+          <Plus size={13} aria-hidden="true" />
+        </button>
+        <span className="spatial-zoom-mobile__sep" aria-hidden="true" />
+        <button
+          type="button"
+          className="spatial-fit-btn"
+          onClick={() => fitCanvas()}
+          title="Pusatkan & sesuaikan semua artboard ke layar"
+        >
+          <Maximize2 size={12} aria-hidden="true" />
+          <span>Fit</span>
+        </button>
+      </div>
+
+      {/* Bottom-Center Floating Revision + Desktop Zoom/Fit Pill Bar */}
       <div className="spatial-toolbar spatial-toolbar--bc">
         <form
           className="spatial-dock-pill"
@@ -992,6 +1125,7 @@ export function SpatialDesignCanvas({
           {/* Compact Style Preset Switcher */}
           <div className="spatial-menu-anchor">
             <button
+              ref={styleBtnRef}
               type="button"
               className="spatial-dock-style-btn"
               title="Ubah preset gaya visual"
@@ -1002,33 +1136,50 @@ export function SpatialDesignCanvas({
               }}
             >
               <Palette size={14} aria-hidden="true" />
-              <span className="spatial-dock-style-label">{activePresetMeta.label}</span>
+              <span className="spatial-dock-style-label">
+                {selectedPresetMeta ? selectedPresetMeta.label : 'Gaya Bebas'}
+              </span>
             </button>
 
-            {styleMenuOpen ? (
-              <div className="spatial-popover spatial-popover--style" role="listbox" aria-label="Pilih gaya visual">
-                {DESIGN_STYLE_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    role="option"
-                    aria-selected={preset.id === presetId}
-                    className={`spatial-popover__item${preset.id === presetId ? ' is-active' : ''}`}
-                    onClick={() => {
-                      onSelectPreset(preset.id);
-                      setStyleMenuOpen(false);
-                    }}
-                  >
-                    <span
-                      className="spatial-preset-dot"
-                      style={{ backgroundColor: preset.palette.accent }}
+            {styleMenuOpen
+              ? createPortal(
+                  <>
+                    <div
+                      className="spatial-popover__backdrop"
                       aria-hidden="true"
+                      onClick={() => setStyleMenuOpen(false)}
                     />
-                    <span>{preset.label}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
+                    <div
+                      className="spatial-popover"
+                      style={{ bottom: `${stylePos.bottom}px`, left: `${stylePos.left}px` }}
+                      role="listbox"
+                      aria-label="Pilih gaya visual"
+                    >
+                      {DESIGN_STYLE_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          role="option"
+                          aria-selected={preset.id === presetId}
+                          className={`spatial-popover__item${preset.id === presetId ? ' is-active' : ''}`}
+                          onClick={() => {
+                            onSelectPreset(preset.id === presetId ? null : preset.id);
+                            setStyleMenuOpen(false);
+                          }}
+                        >
+                          <span
+                            className="spatial-preset-dot"
+                            style={{ backgroundColor: preset.palette.accent }}
+                            aria-hidden="true"
+                          />
+                          <span>{preset.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </>,
+                  document.body
+                )
+              : null}
           </div>
 
           <input

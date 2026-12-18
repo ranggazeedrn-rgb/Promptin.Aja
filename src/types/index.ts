@@ -107,6 +107,7 @@ export interface ProviderDto {
   baseUrl: string;
   keyMask: string;
   model: string;
+  availableModels?: string[];
   priority: number;
   isActive: boolean;
   dailyLimit: number;
@@ -120,9 +121,11 @@ export interface ProviderFormInput {
   name: string;
   baseUrl: string;
   model: string;
+  availableModels?: string[];
   apiKey?: string;
   isActive: boolean;
   dailyLimit: number;
+  resetCooldown?: boolean;
 }
 
 export type SkillCategory = 'ui-design' | 'copywriting' | 'architecture' | 'general';
@@ -146,6 +149,9 @@ export interface UsageLogDto {
   tokens: number;
   latencyMs: number;
   createdAt: string;
+  slotId?: string;
+  modelId?: string;
+  errorMessage?: string;
 }
 
 export interface LogSummaryDto {
@@ -283,5 +289,27 @@ export interface AdminAiSlotRecord {
   modelId: string;
   enabled: boolean;
   order: number;
+}
+
+export type OutputTaskId =
+  | 'clarify'
+  | 'prd'
+  | 'design'
+  | 'canvas'
+  | 'agents'
+  | 'claude'
+  | 'chat';
+
+export interface OutputTaskConfig {
+  systemPrompt: string;
+  temperature: number;
+  maxTokens: number;
+}
+
+export interface OutputConfigDto {
+  globalStyleRules: string;
+  bannedPhrases: string[];
+  tasks: Record<OutputTaskId, OutputTaskConfig>;
+  updatedAt?: string;
 }
 

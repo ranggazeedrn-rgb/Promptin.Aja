@@ -67,6 +67,8 @@ export function Footer() {
             <Link to="/cara-kerja">Cara Kerja</Link>
             <Link to="/harga">Harga</Link>
             <Link to="/faq">Tanya Jawab</Link>
+            <Link to="/privasi">Privasi</Link>
+            <Link to="/syarat">Syarat</Link>
             <a
               href="#beranda"
               onClick={(event) => {

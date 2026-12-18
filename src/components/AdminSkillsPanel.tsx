@@ -1,5 +1,6 @@
-import { ExternalLink, FileUp, GitBranch, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { ExternalLink, Eye, FileUp, GitBranch, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { formatDate } from '../lib/formatters';
 import {
   createAdminSkill,
@@ -12,18 +13,26 @@ import type { SkillCategory, SkillDto, StorageMode } from '../types';
 const MAX_SKILL_BYTES = 20 * 1024;
 
 const SKILL_CATEGORY_LABELS: Record<SkillCategory, string> = {
-  'ui-design': 'UI / Desain',
-  copywriting: 'Copywriting',
-  architecture: 'Arsitektur',
-  general: 'Umum'
+  'ui-design': 'ui-design',
+  copywriting: 'copywriting',
+  architecture: 'architecture',
+  general: 'general'
 };
 
 const SKILL_CATEGORY_OPTIONS: Array<{ value: SkillCategory; label: string }> = [
-  { value: 'ui-design', label: 'UI / Desain (DESIGN.md & Canvas)' },
-  { value: 'copywriting', label: 'Copywriting (PRD & Teks UI)' },
-  { value: 'architecture', label: 'Arsitektur (PRD, AGENTS & CLAUDE)' },
-  { value: 'general', label: 'Umum (Semua output blueprint)' }
+  { value: 'ui-design', label: 'ui-design (DESIGN.md & Live Canvas)' },
+  { value: 'copywriting', label: 'copywriting (PRD & Teks UI)' },
+  { value: 'architecture', label: 'architecture (PRD, AGENTS & CLAUDE)' },
+  { value: 'general', label: 'general (Semua output blueprint)' }
 ];
+
+type CategoryFilter = 'all' | SkillCategory;
+type SkillModalState =
+  | { type: 'closed' }
+  | { type: 'github' }
+  | { type: 'manual' }
+  | { type: 'view'; skill: SkillDto }
+  | { type: 'edit'; skill: SkillDto };
 
 interface AdminSkillsPanelProps {
   skills: SkillDto[];
@@ -38,24 +47,26 @@ export function AdminSkillsPanel({
   onStorageMode,
   onToast
 }: AdminSkillsPanelProps) {
-  // Form 1: GitHub import
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [modal, setModal] = useState<SkillModalState>({ type: 'closed' });
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // GitHub import form
   const [ghUrl, setGhUrl] = useState('');
   const [ghName, setGhName] = useState('');
   const [ghCategory, setGhCategory] = useState<SkillCategory>('ui-design');
   const [ghSubmitting, setGhSubmitting] = useState(false);
   const [ghError, setGhError] = useState<string | null>(null);
 
-  // Form 2: Manual / Upload .md
+  // Manual / Upload .md form
   const [manualName, setManualName] = useState('');
   const [manualCategory, setManualCategory] = useState<SkillCategory>('general');
   const [manualContent, setManualContent] = useState('');
   const [manualSubmitting, setManualSubmitting] = useState(false);
   const [manualError, setManualError] = useState<string | null>(null);
 
-  // List states
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  // Edit form
   const [editName, setEditName] = useState('');
   const [editCategory, setEditCategory] = useState<SkillCategory>('general');
   const [editContent, setEditContent] = useState('');
@@ -63,6 +74,49 @@ export function AdminSkillsPanel({
   const [editError, setEditError] = useState<string | null>(null);
 
   const manualBytes = new TextEncoder().encode(manualContent).length;
+
+  useEffect(() => {
+    if (modal.type === 'closed') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setModal({ type: 'closed' });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modal.type]);
+
+  const filteredSkills = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return skills.filter((skill) => {
+      if (categoryFilter !== 'all' && skill.category !== categoryFilter) return false;
+      if (q) {
+        const hay = `${skill.name} ${skill.category} ${skill.content}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [skills, categoryFilter, searchQuery]);
+
+  const activeSkillsCount = skills.filter((s) => s.active).length;
+
+  const openGitHubModal = () => {
+    setGhError(null);
+    setModal({ type: 'github' });
+  };
+
+  const openManualModal = () => {
+    setManualError(null);
+    setModal({ type: 'manual' });
+  };
+
+  const openEditModal = (skill: SkillDto) => {
+    setEditName(skill.name);
+    setEditCategory(skill.category);
+    setEditContent(skill.content);
+    setEditError(null);
+    setModal({ type: 'edit', skill });
+  };
 
   const handleImportGitHub = async (event: FormEvent) => {
     event.preventDefault();
@@ -86,6 +140,7 @@ export function AdminSkillsPanel({
       if (res.storageMode && onStorageMode) onStorageMode(res.storageMode);
       setGhUrl('');
       setGhName('');
+      setModal({ type: 'closed' });
       onToast(`Skill "${res.skill.name}" berhasil diimpor dari GitHub.`);
     } catch (error) {
       setGhError(error instanceof Error ? error.message : 'Gagal mengimpor skill dari GitHub.');
@@ -123,7 +178,8 @@ export function AdminSkillsPanel({
           setManualName(cleaned.slice(0, 120));
         }
       }
-      onToast(`Isi "${file.name}" dimuat. Klik Simpan Skill untuk menambahkan.`);
+      setModal({ type: 'manual' });
+      onToast(`File "${file.name}" dimuat. Klik Simpan Skill untuk menambahkan.`);
     } catch {
       setManualError('Gagal membaca file teks Markdown.');
     }
@@ -159,6 +215,7 @@ export function AdminSkillsPanel({
       if (res.storageMode && onStorageMode) onStorageMode(res.storageMode);
       setManualName('');
       setManualContent('');
+      setModal({ type: 'closed' });
       onToast(`Skill "${res.skill.name}" tersimpan.`);
     } catch (error) {
       setManualError(error instanceof Error ? error.message : 'Gagal menyimpan skill.');
@@ -182,14 +239,6 @@ export function AdminSkillsPanel({
     }
   };
 
-  const handleStartEdit = (skill: SkillDto) => {
-    setEditingId(skill.id);
-    setEditName(skill.name);
-    setEditCategory(skill.category);
-    setEditContent(skill.content);
-    setEditError(null);
-  };
-
   const handleSaveEdit = async (event: FormEvent, skillId: string) => {
     event.preventDefault();
     if (editSaving) return;
@@ -211,7 +260,7 @@ export function AdminSkillsPanel({
       });
       onSkillsChange((prev) => prev.map((s) => (s.id === skillId ? res.skill : s)));
       if (res.storageMode && onStorageMode) onStorageMode(res.storageMode);
-      setEditingId(null);
+      setModal({ type: 'closed' });
       onToast(`Skill "${res.skill.name}" diperbarui.`);
     } catch (error) {
       setEditError(error instanceof Error ? error.message : 'Gagal memperbarui skill.');
@@ -232,316 +281,336 @@ export function AdminSkillsPanel({
     }
   };
 
-  const activeSkillsCount = skills.filter((s) => s.active).length;
-
   return (
     <section
       key="tab-skills"
       id="tab-panel-skills"
       role="tabpanel"
       aria-labelledby="tab-btn-skills"
-      className="admin-tab-panel tab-panel-enter"
+      className="space-y-5"
     >
-      <div className="admin-panel-head">
+      {/* Top Action Header */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h2 className="admin-h2">
-            Skill AI <em>Anti-Slop</em> dari GitHub.
+          <h2 className="font-serif text-xl sm:text-2xl font-normal text-[#171717]">
+            Skill AI Anti-Slop
           </h2>
-          <p className="admin-copy">
-            Skill berstatus aktif otomatis disuntikkan sebagai panduan read-only ke system prompt
-            saat menghasilkan PRD, DESIGN.md, Live Design Canvas, AGENTS.md, dan CLAUDE.md.{' '}
-            <strong>
-              ({activeSkillsCount} aktif dari {skills.length} skill)
-            </strong>
+          <p className="text-xs sm:text-sm text-[#666666] mt-1 max-w-2xl">
+            Panduan Markdown aktif disisipkan ke system prompt saat menyusun PRD, DESIGN.md, dan Live Canvas.{' '}
+            <span className="font-mono text-[#171717] tabular-nums">
+              ({activeSkillsCount} aktif / {skills.length} total)
+            </span>
           </p>
         </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={openGitHubModal}
+            className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition whitespace-nowrap"
+          >
+            <GitBranch size={14} aria-hidden="true" />
+            <span>Import GitHub URL</span>
+          </button>
+
+          <label className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition cursor-pointer whitespace-nowrap">
+            <FileUp size={14} aria-hidden="true" />
+            <span>Upload .md</span>
+            <input
+              type="file"
+              accept=".md,.markdown,.txt,text/markdown,text/plain"
+              className="sr-only"
+              onChange={handleFileUpload}
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={openManualModal}
+            className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition whitespace-nowrap"
+          >
+            <Plus size={14} aria-hidden="true" />
+            <span>Tempel Manual</span>
+          </button>
+        </div>
       </div>
 
-      <div className="skills-forms-grid">
-        {/* Import from GitHub */}
-        <form className="skill-form-card" onSubmit={handleImportGitHub} noValidate>
-          <div className="skill-form-card__head">
-            <span className="mono skill-form-card__eyebrow">
-              <GitBranch size={13} aria-hidden="true" />
-              IMPORT DARI GITHUB
-            </span>
-            <h3 className="skill-form-card__title">Ambil file Markdown publik</h3>
-            <p className="skill-form-card__desc">
-              Mendukung tautan <code>github.com/.../blob/...</code> atau{' '}
-              <code>raw.githubusercontent.com</code> (maks. 20 KB, non-biner).
-            </p>
-          </div>
-
-          <div className="skill-form-card__fields">
-            <div className="field">
-              <label className="field__label" htmlFor="skill-gh-url">
-                URL File GitHub (.md)
-              </label>
-              <input
-                id="skill-gh-url"
-                className="input"
-                type="url"
-                placeholder="https://github.com/owner/repo/blob/main/SKILL.md"
-                value={ghUrl}
-                onChange={(e) => setGhUrl(e.target.value)}
-              />
-            </div>
-
-            <div className="skill-form-card__row">
-              <div className="field">
-                <label className="field__label" htmlFor="skill-gh-name">
-                  Nama Skill (opsional)
-                </label>
-                <input
-                  id="skill-gh-name"
-                  className="input"
-                  type="text"
-                  maxLength={120}
-                  placeholder="Otomatis dari nama file"
-                  value={ghName}
-                  onChange={(e) => setGhName(e.target.value)}
-                />
-              </div>
-
-              <div className="field">
-                <label className="field__label" htmlFor="skill-gh-category">
-                  Kategori
-                </label>
-                <select
-                  id="skill-gh-category"
-                  className="select"
-                  value={ghCategory}
-                  onChange={(e) => setGhCategory(e.target.value as SkillCategory)}
-                >
-                  {SKILL_CATEGORY_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {ghError ? (
-              <p className="skill-form-card__error" role="alert">
-                {ghError}
-              </p>
-            ) : null}
-
-            <div className="skill-form-card__foot">
+      {/* Category Filters & Search */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="group" aria-label="Filter kategori skill">
+          {(
+            [
+              { id: 'all', label: 'Semua' },
+              { id: 'ui-design', label: 'ui-design' },
+              { id: 'copywriting', label: 'copywriting' },
+              { id: 'architecture', label: 'architecture' },
+              { id: 'general', label: 'general' }
+            ] as const
+          ).map((item) => {
+            const active = categoryFilter === item.id;
+            return (
               <button
-                type="submit"
-                className="btn btn--primary btn--sm"
-                disabled={ghSubmitting}
+                key={item.id}
+                type="button"
+                onClick={() => setCategoryFilter(item.id)}
+                className={`min-h-[40px] px-3.5 rounded-full text-xs font-medium border transition whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-[#171717] text-white border-[#171717]'
+                    : 'bg-white text-[#525252] border-[#e5e5e5] hover:border-[#171717] hover:text-[#171717]'
+                }`}
               >
-                <GitBranch size={14} aria-hidden="true" />
-                {ghSubmitting ? 'Mengimpor...' : 'Impor dari GitHub'}
+                {item.label}
               </button>
-            </div>
-          </div>
-        </form>
-
-        {/* Manual / Upload .md */}
-        <form className="skill-form-card" onSubmit={handleCreateManual} noValidate>
-          <div className="skill-form-card__head">
-            <span className="mono skill-form-card__eyebrow">
-              <FileUp size={13} aria-hidden="true" />
-              UPLOAD .MD / MANUAL
-            </span>
-            <h3 className="skill-form-card__title">Tambah panduan Markdown</h3>
-            <p className="skill-form-card__desc">
-              Unggah file <code>.md</code> dari komputer atau tempel langsung aturan desain dan
-              arsitektur Anda.
-            </p>
-          </div>
-
-          <div className="skill-form-card__fields">
-            <div className="skill-form-card__row">
-              <div className="field">
-                <label className="field__label" htmlFor="skill-manual-name">
-                  Nama Skill
-                </label>
-                <input
-                  id="skill-manual-name"
-                  className="input"
-                  type="text"
-                  maxLength={120}
-                  placeholder="Mis. Editorial UI Anti-Slop"
-                  value={manualName}
-                  onChange={(e) => setManualName(e.target.value)}
-                />
-              </div>
-
-              <div className="field">
-                <label className="field__label" htmlFor="skill-manual-category">
-                  Kategori
-                </label>
-                <select
-                  id="skill-manual-category"
-                  className="select"
-                  value={manualCategory}
-                  onChange={(e) => setManualCategory(e.target.value as SkillCategory)}
-                >
-                  {SKILL_CATEGORY_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="field">
-              <div className="skill-form-card__label-row">
-                <label className="field__label" htmlFor="skill-manual-content">
-                  Isi Markdown ({Math.round((manualBytes / 1024) * 10) / 10} / 20 KB)
-                </label>
-                <label className="btn btn--outline btn--xs skill-upload-btn">
-                  <FileUp size={13} aria-hidden="true" />
-                  Pilih File .md
-                  <input
-                    type="file"
-                    accept=".md,.markdown,.txt,text/markdown,text/plain"
-                    className="sr-only"
-                    onChange={handleFileUpload}
-                  />
-                </label>
-              </div>
-              <textarea
-                id="skill-manual-content"
-                className="textarea skill-form-card__textarea"
-                rows={5}
-                placeholder="# Aturan Kualitas&#10;- Gunakan tipografi editorial yang kontras..."
-                value={manualContent}
-                onChange={(e) => setManualContent(e.target.value)}
-              />
-            </div>
-
-            {manualError ? (
-              <p className="skill-form-card__error" role="alert">
-                {manualError}
-              </p>
-            ) : null}
-
-            <div className="skill-form-card__foot">
-              <button
-                type="submit"
-                className="btn btn--primary btn--sm"
-                disabled={manualSubmitting}
-              >
-                <Plus size={14} aria-hidden="true" />
-                {manualSubmitting ? 'Menyimpan...' : 'Simpan Skill'}
-              </button>
-            </div>
-          </div>
-        </form>
-      </div>
-
-      {/* Saved Skills List */}
-      <div className="skills-list-wrap">
-        <div className="skills-list-head">
-          <h3 className="skills-list-head__title">Daftar Skill Tersimpan ({skills.length})</h3>
+            );
+          })}
         </div>
 
-        {skills.length === 0 ? (
-          <div className="provider-empty-card">
-            <p className="provider-empty-card__title">Belum ada skill AI tersimpan.</p>
-            <p className="provider-empty-card__copy">
-              Impor file <code>SKILL.md</code> dari GitHub atau tambahkan aturan Markdown manual di
-              atas untuk menjaga kualitas dan konsistensi output AI.
-            </p>
-          </div>
-        ) : (
-          <ul className="skills-list" aria-label="Daftar skill AI">
-            {skills.map((skill) => {
-              const isExpanded = expandedId === skill.id;
-              const isEditing = editingId === skill.id;
-              const isDeleting = confirmDeleteId === skill.id;
-              const previewText =
-                !isExpanded && skill.content.length > 320
-                  ? `${skill.content.slice(0, 320).trim()}...`
-                  : skill.content;
+        <label className="flex items-center gap-2 min-h-[40px] px-3.5 rounded-full border border-[#e5e5e5] bg-white w-full sm:w-64 focus-within:border-[#4338ca]" htmlFor="skill-search-input">
+          <Search size={14} className="text-[#737373] shrink-0" aria-hidden="true" />
+          <input
+            id="skill-search-input"
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari skill..."
+            className="w-full text-xs bg-transparent text-[#171717] focus:outline-none placeholder:text-[#8c8c8c]"
+          />
+        </label>
+      </div>
 
-              return (
-                <li
-                  key={skill.id}
-                  className={`skill-card${!skill.active ? ' is-inactive' : ''}`}
-                >
-                  <div className="skill-card__head">
-                    <div className="skill-card__identity">
-                      <div className="skill-card__badges">
-                        <span className="mono skill-category-badge">
+      {/* Skills List */}
+      {skills.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[#d4d4d4] bg-white p-6 sm:p-8 text-center space-y-2.5">
+          <p className="font-serif text-xl text-[#171717]">Belum ada skill AI tersimpan</p>
+          <p className="text-xs sm:text-sm text-[#666666] max-w-md mx-auto">
+            Impor file Markdown dari GitHub, unggah file <code className="font-mono">.md</code>, atau tempel panduan desain &amp; arsitektur secara manual.
+          </p>
+        </div>
+      ) : filteredSkills.length === 0 ? (
+        <div className="rounded-2xl border border-[#e5e5e5] bg-white p-6 text-center space-y-2">
+          <p className="font-serif text-lg text-[#171717]">Tidak ada skill yang cocok</p>
+          <p className="text-xs text-[#666666]">
+            Ubah filter kategori atau kata kunci pencarian.
+          </p>
+        </div>
+      ) : (
+        <ul className="grid grid-cols-1 md:grid-cols-2 gap-3.5" aria-label="Daftar skill AI">
+          {filteredSkills.map((skill) => {
+            const isDeleting = confirmDeleteId === skill.id;
+            return (
+              <li
+                key={skill.id}
+                className={`rounded-2xl border border-[#e5e5e5] bg-white p-4 flex flex-col justify-between gap-3 transition ${
+                  !skill.active ? 'opacity-75 bg-[#fcfbf9]' : ''
+                }`}
+              >
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-[#666666]">
+                        <span className="text-[#4338ca] font-medium">
                           {SKILL_CATEGORY_LABELS[skill.category] || skill.category}
                         </span>
-                        <span className={`status status--${skill.active ? 'active' : 'inactive'}`}>
-                          {skill.active ? 'AKTIF' : 'NONAKTIF'}
+                        <span aria-hidden="true">·</span>
+                        <span className={skill.active ? 'text-[#166534]' : 'text-[#737373]'}>
+                          {skill.active ? 'Aktif' : 'Nonaktif'}
                         </span>
-                        <span className="mono skill-card__date">
-                          Diperbarui {formatDate(skill.updatedAt)}
-                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatDate(skill.updatedAt)}</span>
                       </div>
-                      <h4 className="skill-card__name">{skill.name}</h4>
-                      {skill.sourceUrl ? (
-                        <a
-                          className="skill-card__source"
-                          href={skill.sourceUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          <ExternalLink size={12} aria-hidden="true" />
-                          <span>{skill.sourceUrl}</span>
-                        </a>
-                      ) : null}
+                      <h3 className="text-sm sm:text-base font-semibold text-[#171717] mt-1 truncate">
+                        {skill.name}
+                      </h3>
                     </div>
 
                     <button
                       type="button"
                       role="switch"
                       aria-checked={skill.active}
-                      className={`provider-switch${skill.active ? ' is-on' : ''}`}
+                      aria-label={`Aktifkan skill ${skill.name}`}
                       onClick={() => {
                         void handleToggleSkill(skill);
                       }}
+                      className={`shrink-0 inline-flex items-center gap-2 min-h-[36px] px-2.5 rounded-full border text-xs font-medium transition ${
+                        skill.active
+                          ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                          : 'bg-[#f5f5f5] border-[#e5e5e5] text-[#525252]'
+                      }`}
                     >
-                      <span className="provider-switch__track" aria-hidden="true">
-                        <span className="provider-switch__thumb" />
-                      </span>
-                      <span className="provider-switch__label">
-                        {skill.active ? 'Aktif' : 'Nonaktif'}
-                      </span>
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          skill.active ? 'bg-[#16a34a]' : 'bg-[#a3a3a3]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>{skill.active ? 'Aktif' : 'Off'}</span>
                     </button>
                   </div>
 
-                  {isEditing ? (
-                    <form
-                      className="skill-edit-form"
-                      onSubmit={(e) => {
-                        void handleSaveEdit(e, skill.id);
-                      }}
+                  {skill.sourceUrl ? (
+                    <a
+                      className="inline-flex items-center gap-1 font-mono text-[11px] text-[#4338ca] hover:underline max-w-full truncate"
+                      href={skill.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
                     >
-                      <div className="skill-form-card__row">
-                        <div className="field">
-                          <label className="field__label" htmlFor={`edit-name-${skill.id}`}>
-                            Nama Skill
+                      <ExternalLink size={11} className="shrink-0" aria-hidden="true" />
+                      <span className="truncate">{skill.sourceUrl}</span>
+                    </a>
+                  ) : null}
+
+                  <p className="text-xs text-[#525252] line-clamp-2 font-mono leading-relaxed bg-[#fcfbf9] border border-[#f0ede6] rounded-xl px-3 py-2">
+                    {skill.content.slice(0, 180)}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#f0ede6]">
+                  <button
+                    type="button"
+                    onClick={() => setModal({ type: 'view', skill })}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] text-xs font-medium text-[#171717] hover:border-[#171717] transition"
+                  >
+                    <Eye size={13} aria-hidden="true" />
+                    <span>Lihat Isi</span>
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(skill)}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition"
+                    >
+                      <Pencil size={13} aria-hidden="true" />
+                      <span>Edit</span>
+                    </button>
+
+                    {isDeleting ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleDeleteSkill(skill);
+                          }}
+                          className="min-h-[40px] px-3 rounded-xl bg-[#dc2626] text-white text-xs font-medium hover:bg-[#b91c1c] transition"
+                        >
+                          Ya, Hapus
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="min-h-[40px] px-2.5 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#525252]"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(skill.id)}
+                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#e5e5e5] bg-white text-xs font-medium text-[#b91c1c] hover:border-[#fca5a5] transition"
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                        <span>Hapus</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {/* Portal Modal / Mobile Bottom Sheet for GitHub Import, Manual Paste/Upload, View, and Edit */}
+      {modal.type !== 'closed' && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center sm:p-4 bg-[#171717]/45 backdrop-blur-xs"
+              role="presentation"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setModal({ type: 'closed' });
+              }}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                className="z-[100] w-full sm:max-w-xl h-auto max-h-[90dvh] flex flex-col bg-white border border-[#e5e5e5] rounded-t-3xl sm:rounded-3xl shadow-[0_24px_64px_rgba(23,23,23,0.18)] overflow-hidden"
+              >
+                <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4 border-b border-[#e5e5e5]">
+                  <div className="min-w-0">
+                    <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#4338ca]">
+                      {modal.type === 'github'
+                        ? 'IMPORT GITHUB'
+                        : modal.type === 'manual'
+                          ? 'SKILL BARU'
+                          : modal.type === 'edit'
+                            ? 'UBAH SKILL'
+                            : SKILL_CATEGORY_LABELS[modal.skill.category]}
+                    </p>
+                    <h3 className="font-serif text-2xl font-normal text-[#171717] mt-0.5 truncate">
+                      {modal.type === 'github'
+                        ? 'Import Skill dari GitHub URL'
+                        : modal.type === 'manual'
+                          ? 'Tambah atau Upload Markdown'
+                          : modal.type === 'edit'
+                            ? modal.skill.name
+                            : modal.skill.name}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setModal({ type: 'closed' })}
+                    aria-label="Tutup modal"
+                    className="w-10 h-10 shrink-0 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] text-[#171717] flex items-center justify-center hover:border-[#171717] transition"
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                </div>
+
+                {modal.type === 'github' ? (
+                  <form onSubmit={handleImportGitHub} noValidate className="flex flex-col min-h-0 flex-1">
+                    <div className="overflow-y-auto px-5 py-4 space-y-3.5">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="skill-gh-url">
+                          URL File GitHub (.md)
+                        </label>
+                        <input
+                          id="skill-gh-url"
+                          type="url"
+                          placeholder="https://github.com/owner/repo/blob/main/SKILL.md"
+                          value={ghUrl}
+                          onChange={(e) => setGhUrl(e.target.value)}
+                          className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white font-mono text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
+                        />
+                        <p className="text-[11px] text-[#666666] mt-1">
+                          Mendukung tautan github.com atau raw.githubusercontent.com (maks. 20 KB).
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="skill-gh-name">
+                            Nama Skill (opsional)
                           </label>
                           <input
-                            id={`edit-name-${skill.id}`}
-                            className="input"
+                            id="skill-gh-name"
                             type="text"
                             maxLength={120}
-                            value={editName}
-                            onChange={(e) => setEditName(e.target.value)}
+                            placeholder="Otomatis dari nama file"
+                            value={ghName}
+                            onChange={(e) => setGhName(e.target.value)}
+                            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
                           />
                         </div>
-                        <div className="field">
-                          <label className="field__label" htmlFor={`edit-cat-${skill.id}`}>
+                        <div>
+                          <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="skill-gh-category">
                             Kategori
                           </label>
                           <select
-                            id={`edit-cat-${skill.id}`}
-                            className="select"
-                            value={editCategory}
-                            onChange={(e) => setEditCategory(e.target.value as SkillCategory)}
+                            id="skill-gh-category"
+                            value={ghCategory}
+                            onChange={(e) => setGhCategory(e.target.value as SkillCategory)}
+                            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
                           >
                             {SKILL_CATEGORY_OPTIONS.map((opt) => (
                               <option key={opt.value} value={opt.value}>
@@ -551,105 +620,231 @@ export function AdminSkillsPanel({
                           </select>
                         </div>
                       </div>
-                      <div className="field">
-                        <label className="field__label" htmlFor={`edit-content-${skill.id}`}>
+
+                      {ghError ? (
+                        <p className="text-xs text-[#b91c1c] bg-[#fef2f2] border border-[#fecaca] rounded-xl px-3.5 py-2.5" role="alert">
+                          {ghError}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-[#e5e5e5] bg-[#fcfbf9]">
+                      <button
+                        type="button"
+                        onClick={() => setModal({ type: 'closed' })}
+                        className="min-h-[42px] px-4 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717]"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={ghSubmitting}
+                        className="min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition disabled:opacity-50"
+                      >
+                        {ghSubmitting ? 'Mengimpor...' : 'Impor Skill'}
+                      </button>
+                    </div>
+                  </form>
+                ) : modal.type === 'manual' ? (
+                  <form onSubmit={handleCreateManual} noValidate className="flex flex-col min-h-0 flex-1">
+                    <div className="overflow-y-auto px-5 py-4 space-y-3.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="skill-manual-name">
+                            Nama Skill
+                          </label>
+                          <input
+                            id="skill-manual-name"
+                            type="text"
+                            maxLength={120}
+                            placeholder="Mis. Editorial UI Anti-Slop"
+                            value={manualName}
+                            onChange={(e) => setManualName(e.target.value)}
+                            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="skill-manual-category">
+                            Kategori
+                          </label>
+                          <select
+                            id="skill-manual-category"
+                            value={manualCategory}
+                            onChange={(e) => setManualCategory(e.target.value as SkillCategory)}
+                            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
+                          >
+                            {SKILL_CATEGORY_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <label className="text-xs font-semibold text-[#171717]" htmlFor="skill-manual-content">
+                            Isi Markdown ({Math.round((manualBytes / 1024) * 10) / 10} / 20 KB)
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] text-xs font-medium text-[#171717] cursor-pointer hover:border-[#171717] transition">
+                            <FileUp size={12} aria-hidden="true" />
+                            <span>Pilih File .md</span>
+                            <input
+                              type="file"
+                              accept=".md,.markdown,.txt,text/markdown,text/plain"
+                              className="sr-only"
+                              onChange={handleFileUpload}
+                            />
+                          </label>
+                        </div>
+                        <textarea
+                          id="skill-manual-content"
+                          rows={7}
+                          placeholder="# Aturan Kualitas&#10;- Gunakan tipografi editorial yang kontras..."
+                          value={manualContent}
+                          onChange={(e) => setManualContent(e.target.value)}
+                          className="w-full p-3.5 rounded-xl border border-[#e5e5e5] bg-white font-mono text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
+                        />
+                      </div>
+
+                      {manualError ? (
+                        <p className="text-xs text-[#b91c1c] bg-[#fef2f2] border border-[#fecaca] rounded-xl px-3.5 py-2.5" role="alert">
+                          {manualError}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-[#e5e5e5] bg-[#fcfbf9]">
+                      <button
+                        type="button"
+                        onClick={() => setModal({ type: 'closed' })}
+                        className="min-h-[42px] px-4 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717]"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={manualSubmitting}
+                        className="min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition disabled:opacity-50"
+                      >
+                        {manualSubmitting ? 'Menyimpan...' : 'Simpan Skill'}
+                      </button>
+                    </div>
+                  </form>
+                ) : modal.type === 'edit' ? (
+                  <form
+                    onSubmit={(e) => {
+                      void handleSaveEdit(e, modal.skill.id);
+                    }}
+                    className="flex flex-col min-h-0 flex-1"
+                  >
+                    <div className="overflow-y-auto px-5 py-4 space-y-3.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="edit-skill-name">
+                            Nama Skill
+                          </label>
+                          <input
+                            id="edit-skill-name"
+                            type="text"
+                            maxLength={120}
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="edit-skill-cat">
+                            Kategori
+                          </label>
+                          <select
+                            id="edit-skill-cat"
+                            value={editCategory}
+                            onChange={(e) => setEditCategory(e.target.value as SkillCategory)}
+                            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
+                          >
+                            {SKILL_CATEGORY_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="edit-skill-content">
                           Isi Markdown
                         </label>
                         <textarea
-                          id={`edit-content-${skill.id}`}
-                          className="textarea skill-form-card__textarea"
-                          rows={7}
+                          id="edit-skill-content"
+                          rows={9}
                           value={editContent}
                           onChange={(e) => setEditContent(e.target.value)}
+                          className="w-full p-3.5 rounded-xl border border-[#e5e5e5] bg-white font-mono text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
                         />
                       </div>
+
                       {editError ? (
-                        <p className="skill-form-card__error" role="alert">
+                        <p className="text-xs text-[#b91c1c] bg-[#fef2f2] border border-[#fecaca] rounded-xl px-3.5 py-2.5" role="alert">
                           {editError}
                         </p>
                       ) : null}
-                      <div className="skill-edit-form__actions">
-                        <button
-                          type="submit"
-                          className="btn btn--primary btn--xs"
-                          disabled={editSaving}
-                        >
-                          {editSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn--ghost btn--xs"
-                          onClick={() => setEditingId(null)}
-                        >
-                          Batal
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <>
-                      <pre className="skill-card__preview">{previewText}</pre>
-                      <div className="skill-card__actions">
-                        <div className="skill-card__actions-left">
-                          {skill.content.length > 320 ? (
-                            <button
-                              type="button"
-                              className="btn btn--ghost btn--xs"
-                              onClick={() => setExpandedId(isExpanded ? null : skill.id)}
-                            >
-                              {isExpanded ? 'Ringkas preview' : 'Lihat isi lengkap'}
-                            </button>
-                          ) : null}
-                        </div>
+                    </div>
 
-                        <div className="skill-card__actions-right">
-                          <button
-                            type="button"
-                            className="btn btn--line btn--xs"
-                            onClick={() => handleStartEdit(skill)}
-                          >
-                            <Pencil size={13} aria-hidden="true" />
-                            Edit
-                          </button>
-
-                          {isDeleting ? (
-                            <div className="provider-delete-confirm">
-                              <button
-                                type="button"
-                                className="btn btn--danger btn--xs"
-                                onClick={() => {
-                                  void handleDeleteSkill(skill);
-                                }}
-                              >
-                                Ya, Hapus
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn--ghost btn--xs"
-                                onClick={() => setConfirmDeleteId(null)}
-                              >
-                                Batal
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn--line btn--xs provider-delete-btn"
-                              onClick={() => setConfirmDeleteId(skill.id)}
-                            >
-                              <Trash2 size={13} aria-hidden="true" />
-                              Hapus
-                            </button>
-                          )}
-                        </div>
+                    <div className="flex items-center justify-end gap-2 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-[#e5e5e5] bg-[#fcfbf9]">
+                      <button
+                        type="button"
+                        onClick={() => setModal({ type: 'closed' })}
+                        className="min-h-[42px] px-4 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717]"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={editSaving}
+                        className="min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition disabled:opacity-50"
+                      >
+                        {editSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    <div className="overflow-y-auto px-5 py-4 space-y-3">
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-[#666666]">
+                        <span>{modal.skill.active ? 'Status: Aktif' : 'Status: Nonaktif'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>Diperbarui {formatDate(modal.skill.updatedAt)}</span>
                       </div>
-                    </>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+                      <pre className="p-4 rounded-2xl bg-[#fcfbf9] border border-[#e5e5e5] font-mono text-xs text-[#171717] whitespace-pre-wrap break-words leading-relaxed">
+                        {modal.skill.content}
+                      </pre>
+                    </div>
+                    <div className="flex items-center justify-end gap-2 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-[#e5e5e5] bg-[#fcfbf9]">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(modal.skill)}
+                        className="min-h-[42px] px-4 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition"
+                      >
+                        Edit Skill
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setModal({ type: 'closed' })}
+                        className="min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition"
+                      >
+                        Tutup
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
     </section>
   );
 }

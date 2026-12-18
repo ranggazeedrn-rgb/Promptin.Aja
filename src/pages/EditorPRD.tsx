@@ -323,12 +323,19 @@ export function EditorPRD() {
     const measure = () => {
       const activeEl = navEl.querySelector<HTMLElement>('.prd-tab.is-active');
       if (!activeEl) return;
-      setTabIndicator({
-        left: activeEl.offsetLeft,
-        top: activeEl.offsetTop + activeEl.offsetHeight - 2,
-        width: activeEl.offsetWidth,
-        ready: true
-      });
+      const nextLeft = activeEl.offsetLeft;
+      const nextTop = activeEl.offsetTop + activeEl.offsetHeight - 2;
+      const nextWidth = activeEl.offsetWidth;
+      setTabIndicator((prev) =>
+        prev.ready && prev.left === nextLeft && prev.top === nextTop && prev.width === nextWidth
+          ? prev
+          : {
+              left: nextLeft,
+              top: nextTop,
+              width: nextWidth,
+              ready: true
+            }
+      );
       if (!hasPlacedIndicatorRef.current) {
         hasPlacedIndicatorRef.current = true;
         window.requestAnimationFrame(() => {

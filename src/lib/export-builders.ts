@@ -693,9 +693,9 @@ export const DESIGN_STYLE_PRESETS: ReadonlyArray<DesignPresetMeta> = [
       accentHover: '#312E81'
     },
     typography: {
-      heading: 'Playfair Display (400/700, italic untuk penekanan)',
-      body: 'Inter',
-      mono: 'JetBrains Mono (uppercase, tracking lebar)'
+      heading: 'Newsreader (400/500, italic untuk penekanan)',
+      body: 'Instrument Sans',
+      mono: 'IBM Plex Mono (blocks, kuota, & kode)'
     },
     radius: '16px (kartu), 999px (aksi utama)'
   },
@@ -768,13 +768,15 @@ export function buildDesignMarkdown(
   prd: PrdDocument,
   sections: PrdSection[],
   versionNumber: number,
-  stylePreset: DesignStylePreset = 'otomatis',
+  stylePreset: DesignStylePreset | null = null,
   direction = ''
 ): string {
   const info = describePrd(prd, sections);
   const raw = sectionMap(info.sections);
-  const preset =
-    DESIGN_STYLE_PRESETS.find((item) => item.id === stylePreset) ?? DESIGN_STYLE_PRESETS[0];
+  const selectedPreset = stylePreset
+    ? DESIGN_STYLE_PRESETS.find((item) => item.id === stylePreset) ?? null
+    : null;
+  const preset = selectedPreset ?? DESIGN_STYLE_PRESETS[0];
   const layoutNotes = PROJECT_LAYOUT_GUIDANCE[info.type.id] ?? PROJECT_LAYOUT_GUIDANCE['web-crud'];
   const summaryText = truncate(
     (raw.ringkasan?.content || prd.idea || '').replace(/[#*_`>-]/g, ' ').replace(/\s+/g, ' ').trim(),
@@ -789,10 +791,12 @@ export function buildDesignMarkdown(
   return (
     `# DESIGN.md · ${prd.title}\n\n` +
     `> Panduan sistem desain antarmuka untuk **${prd.title}** (${info.type.label}, PRD versi ${versionNumber}).\n` +
-    `> Preset gaya: **${preset.label}** · Dibuat dengan Promptin.Aja.\n\n` +
+    `> ${selectedPreset ? `Preset gaya: **${selectedPreset.label}**` : 'Arah visual: **Sesuai deskripsi & PRD**'} · Dibuat dengan Promptin.Aja.\n\n` +
     `## 1. Ringkasan Gaya & Prinsip Visual\n\n` +
     `- **Konteks produk:** ${summaryText || prd.title}\n` +
-    `- **Arah visual (${preset.label}):** ${preset.summary}\n` +
+    (selectedPreset
+      ? `- **Arah visual (${selectedPreset.label}):** ${selectedPreset.summary}\n`
+      : `- **Arah visual:** Diturunkan langsung dari deskripsi pengguna dan konteks PRD.\n`) +
     (cleanedDirection ? `- **Arahan khusus:** ${cleanedDirection}\n` : '') +
     `- **Prinsip utama:** Utamakan kejelasan alur inti sebelum ornamen visual. Setiap layar harus punya satu fokus utama yang mudah dipindai dalam 3 detik.\n\n` +
     `## 2. Palet Warna\n\n` +
@@ -841,7 +845,7 @@ export function buildExportDoc(
   prd: PrdDocument,
   sections: PrdSection[],
   versionNumber: number,
-  designOptions?: { stylePreset?: DesignStylePreset; direction?: string }
+  designOptions?: { stylePreset?: DesignStylePreset | null; direction?: string }
 ): ExportDocument {
   const type = PROJECT_TYPES[prd.projectType] || PROJECT_TYPES['web-crud'];
   const version = Number(versionNumber) || prd.currentVersion || 1;
@@ -1014,12 +1018,14 @@ function escapeHtmlText(value: string): string {
 
 export function buildSampleDesignCanvasHtml(
   prd: PrdDocument,
-  stylePreset: DesignStylePreset = 'editorial',
+  stylePreset: DesignStylePreset | null = null,
   direction = '',
   revisionPrompt = ''
 ): string {
-  const preset =
-    DESIGN_STYLE_PRESETS.find((item) => item.id === stylePreset) ?? DESIGN_STYLE_PRESETS[2];
+  const selectedPreset = stylePreset
+    ? DESIGN_STYLE_PRESETS.find((item) => item.id === stylePreset) ?? null
+    : null;
+  const preset = selectedPreset ?? DESIGN_STYLE_PRESETS[2];
   const safeTitle = escapeHtmlText(prd.title || 'Produk Contoh');
   const safeSubtitle = escapeHtmlText(
     revisionPrompt.trim() ||
@@ -1048,7 +1054,7 @@ export function buildSampleDesignCanvasHtml(
     margin: 0;
     background: var(--bg);
     color: var(--ink);
-    font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     line-height: 1.5;
   }
   .shell {

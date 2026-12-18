@@ -19,7 +19,8 @@ import type {
   TaskPromptItem,
   UsageLogDto,
   PublicAiSlotDto,
-  AdminAiSlotRecord
+  AdminAiSlotRecord,
+  OutputConfigDto
 } from '../types';
 
 export interface ApiErrorPayload {
@@ -115,6 +116,36 @@ export async function updateAdminAiSlots(slots: AdminAiSlotRecord[]): Promise<{
   });
 }
 
+export async function fetchAdminOutputConfig(): Promise<{
+  outputConfig: OutputConfigDto;
+  defaultConfig: OutputConfigDto;
+  storageMode?: StorageMode;
+}> {
+  return apiFetch<{
+    outputConfig: OutputConfigDto;
+    defaultConfig: OutputConfigDto;
+    storageMode?: StorageMode;
+  }>('/api/admin/output-config', {
+    allowAnonymous: false
+  });
+}
+
+export async function updateAdminOutputConfig(config: OutputConfigDto): Promise<{
+  outputConfig: OutputConfigDto;
+  ok: boolean;
+  storageMode?: StorageMode;
+}> {
+  return apiFetch<{
+    outputConfig: OutputConfigDto;
+    ok: boolean;
+    storageMode?: StorageMode;
+  }>('/api/admin/output-config', {
+    method: 'PUT',
+    allowAnonymous: false,
+    body: config
+  });
+}
+
 export async function requestClarifyQuestions(
   idea: string,
   projectType: ProjectTypeId,
@@ -201,14 +232,19 @@ export async function requestDesignExport(payload: {
   title: string;
   projectType: ProjectTypeId;
   sections: PrdSection[];
-  stylePreset: DesignStylePreset;
+  stylePreset?: DesignStylePreset | null;
   direction?: string;
   slotId?: string;
-}): Promise<{ format: 'design'; filename: string; stylePreset: DesignStylePreset; content: string }> {
+}): Promise<{
+  format: 'design';
+  filename: string;
+  stylePreset: DesignStylePreset | null;
+  content: string;
+}> {
   return apiFetch<{
     format: 'design';
     filename: string;
-    stylePreset: DesignStylePreset;
+    stylePreset: DesignStylePreset | null;
     content: string;
   }>('/api/export/design', {
     method: 'POST',
@@ -366,20 +402,20 @@ export async function requestDesignCanvas(payload: {
   title: string;
   projectType: ProjectTypeId;
   sections: PrdSection[];
-  stylePreset: DesignStylePreset;
+  stylePreset?: DesignStylePreset | null;
   direction?: string;
   designMd?: string;
   revisionPrompt?: string;
   slotId?: string;
 }): Promise<{
   html: string;
-  stylePreset: DesignStylePreset;
+  stylePreset: DesignStylePreset | null;
   quota?: QuotaStatus;
   meta?: { latencyMs: number };
 }> {
   return apiFetch<{
     html: string;
-    stylePreset: DesignStylePreset;
+    stylePreset: DesignStylePreset | null;
     quota?: QuotaStatus;
     meta?: { latencyMs: number };
   }>('/api/design/canvas', {
@@ -465,7 +501,7 @@ export async function requestCanvasDesign(payload: {
   title: string;
   projectType: ProjectTypeId;
   sections: PrdSection[];
-  presetId: DesignStylePreset;
+  presetId?: DesignStylePreset | null;
   instruction?: string;
   slotId?: string;
 }): Promise<{ html: string; designMarkdown: string }> {
@@ -476,22 +512,25 @@ export async function requestCanvasDesign(payload: {
         title: payload.title,
         projectType: payload.projectType,
         sections: payload.sections,
-        stylePreset: payload.presetId,
+        ...(payload.presetId ? { stylePreset: payload.presetId } : {}),
         direction: payload.instruction,
         slotId: payload.slotId
       }
     });
   } catch {
-    const md = `# DESIGN.md · ${payload.title}\n\n> Panduan sistem desain untuk **${payload.title}** (${payload.projectType}).\n\n## 1. Arahan Visual\nPreset gaya: **${payload.presetId}**.\n${payload.instruction ? `Catatan revisi: ${payload.instruction}` : ''}\n`;
+    const presetLine = payload.presetId
+      ? `Preset gaya: **${payload.presetId}**.`
+      : 'Arah visual ditentukan langsung dari deskripsi produk.';
+    const md = `# DESIGN.md · ${payload.title}\n\n> Panduan sistem desain untuk **${payload.title}** (${payload.projectType}).\n\n## 1. Arahan Visual\n${presetLine}\n${payload.instruction ? `Catatan revisi: ${payload.instruction}` : ''}\n`;
     const html = `<!DOCTYPE html>
 <html lang="id">
 <head>
 <meta charset="UTF-8">
 <title>${payload.title}</title>
 <style>
-body { font-family: Inter, sans-serif; background: #fcfbf9; color: #171717; padding: 32px; margin: 0; }
+body { font-family: 'Instrument Sans', sans-serif; background: #fcfbf9; color: #171717; padding: 32px; margin: 0; }
 .card { background: #fff; border: 1px solid #e5e5e5; border-radius: 16px; padding: 24px; max-width: 600px; margin: 0 auto; box-shadow: 0 4px 12px rgba(0,0,0,0.03); }
-h1 { font-family: 'Playfair Display', serif; font-style: italic; font-size: 28px; margin-bottom: 12px; }
+h1 { font-family: 'Newsreader', serif; font-style: italic; font-size: 28px; margin-bottom: 12px; }
 p { color: #666; line-height: 1.6; }
 .btn { display: inline-block; background: #4338ca; color: #fff; padding: 10px 20px; border-radius: 999px; text-decoration: none; font-weight: 500; margin-top: 16px; }
 </style>
@@ -500,7 +539,7 @@ p { color: #666; line-height: 1.6; }
 <div class="card">
   <span style="font-family: monospace; font-size: 11px; color: #4338ca; letter-spacing: 0.2em; text-transform: uppercase;">PROTOTIPE LIVE CANVAS</span>
   <h1>${payload.title}</h1>
-  <p>Prototipe antarmuka langsung untuk jenis proyek <strong>${payload.projectType}</strong> dengan preset gaya <strong>${payload.presetId}</strong>. ${payload.instruction ? `Catatan revisi: "${payload.instruction}"` : ''}</p>
+  <p>Prototipe antarmuka langsung untuk jenis proyek <strong>${payload.projectType}</strong>${payload.presetId ? ` dengan preset gaya <strong>${payload.presetId}</strong>` : ''}. ${payload.instruction ? `Catatan revisi: "${payload.instruction}"` : ''}</p>
   <a class="btn" href="#mulai">Mulai Eksplorasi</a>
 </div>
 </body>

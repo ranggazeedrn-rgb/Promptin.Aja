@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { Check, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useAiSlot } from '../hooks/useAiSlot';
 import type { PublicAiSlotDto } from '../types';
-import { Dialog } from './Dialog';
 
 interface ModelSelectorProps {
   value?: string;
@@ -9,6 +10,13 @@ interface ModelSelectorProps {
   className?: string;
   compact?: boolean;
   align?: 'left' | 'right';
+}
+
+interface PopoverCoords {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
 }
 
 export function ModelSelector({
@@ -21,8 +29,15 @@ export function ModelSelector({
   const { slots, activeSlot: hookActiveSlot, selectedSlotId, setSelectedSlotId } = useAiSlot();
   const [isOpen, setIsOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
-  const [attemptedSlot, setAttemptedSlot] = useState<PublicAiSlotDto | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 639px)').matches
+      : false
+  );
+  const [coords, setCoords] = useState<PopoverCoords>({});
+
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   const currentSlotId = value ?? selectedSlotId;
   const currentSlot = slots.find((s) => s.id === currentSlotId) ?? hookActiveSlot;
@@ -32,22 +47,101 @@ export function ModelSelector({
   const proSlots = slots.filter((s) => s.tier === 'pro');
 
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const onChangeMedia = () => setIsMobile(mq.matches);
+    onChangeMedia();
+    mq.addEventListener('change', onChangeMedia);
+    return () => mq.removeEventListener('change', onChangeMedia);
+  }, []);
+
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger || isMobile) return;
+    const rect = trigger.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const menuWidth = Math.min(340, vw - 16);
+    const spaceBelow = vh - rect.bottom;
+    const spaceAbove = rect.top;
+
+    const next: PopoverCoords = {};
+    if (spaceBelow < 320 && spaceAbove > spaceBelow) {
+      next.bottom = Math.max(8, vh - rect.top + 8);
+    } else {
+      next.top = Math.min(vh - 48, rect.bottom + 8);
+    }
+
+    if (align === 'right') {
+      const rightEdge = Math.max(8, vw - rect.right);
+      const maxLeft = vw - rightEdge - menuWidth;
+      if (maxLeft < 8) {
+        next.left = 8;
+      } else {
+        next.right = rightEdge;
       }
+    } else {
+      next.left = Math.max(8, Math.min(rect.left, vw - menuWidth - 8));
     }
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
+
+    setCoords(next);
+  }, [align, isMobile]);
+
+  useLayoutEffect(() => {
+    if (!isOpen || isMobile) return;
+    updatePosition();
+  }, [isOpen, isMobile, updatePosition]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) {
+        return;
+      }
+      setIsOpen(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleReposition = () => {
+      updatePosition();
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
     };
-  }, [isOpen]);
+  }, [isOpen, updatePosition]);
+
+  useEffect(() => {
+    if (!upgradeModalOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setUpgradeModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [upgradeModalOpen]);
 
   const handleSelectSlot = (slot: PublicAiSlotDto) => {
     if (slot.locked) {
-      setAttemptedSlot(slot);
       setUpgradeModalOpen(true);
       setIsOpen(false);
       return;
@@ -60,32 +154,212 @@ export function ModelSelector({
     setIsOpen(false);
   };
 
+  const popoverPortal =
+    isOpen && typeof document !== 'undefined'
+      ? createPortal(
+          <>
+            <div
+              className={`fixed inset-0 z-[90] ${
+                isMobile ? 'bg-[#171717]/42 backdrop-blur-[4px]' : 'bg-transparent'
+              }`}
+              aria-hidden="true"
+              onClick={() => setIsOpen(false)}
+            />
+            <div
+              ref={menuRef}
+              style={
+                isMobile
+                  ? undefined
+                  : {
+                      top: coords.top !== undefined ? `${coords.top}px` : undefined,
+                      bottom: coords.bottom !== undefined ? `${coords.bottom}px` : undefined,
+                      left: coords.left !== undefined ? `${coords.left}px` : undefined,
+                      right: coords.right !== undefined ? `${coords.right}px` : undefined
+                    }
+              }
+              className={
+                isMobile
+                  ? 'fixed inset-x-0 bottom-0 z-[100] flex max-h-[80dvh] flex-col rounded-t-2xl border border-b-0 border-[#e5e5e5] bg-[#ffffff] p-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] shadow-2xl'
+                  : 'fixed z-[100] w-[340px] max-w-[calc(100vw-16px)] rounded-xl border border-[#e5e5e5] bg-[#ffffff] p-2 shadow-xl ring-1 ring-black/5'
+              }
+              role="menu"
+              aria-orientation="vertical"
+              aria-label="Pemilih Model AI"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-[#f0f0f0] px-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="font-sans text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4338ca]">
+                    Pemilih Model AI
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#666666]">
+                    Pilih kecerdasan sesuai kebutuhan alur kerja Anda.
+                  </p>
+                </div>
+                {isMobile ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsOpen(false)}
+                    aria-label="Tutup pemilih model"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#e5e5e5] bg-[#fcfbf9] text-[#171717]"
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="flex-1 overflow-y-auto overscroll-contain py-1.5">
+                {/* Free Slots Group */}
+                <div className="px-3 pt-2 pb-1">
+                  <span className="font-sans text-[10px] font-semibold uppercase tracking-[0.06em] text-[#666666]">
+                    Paket Gratis
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {freeSlots.map((slot) => {
+                    const isSelected = slot.id === currentSlotId;
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        onClick={() => handleSelectSlot(slot)}
+                        className={`flex min-h-[44px] w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors ${
+                          isSelected
+                            ? 'bg-[#eef2ff] text-[#171717]'
+                            : 'hover:bg-[#fafaf9] text-[#333333]'
+                        }`}
+                        role="menuitem"
+                      >
+                        <div className="pt-0.5">
+                          <div
+                            className={`flex h-4 w-4 items-center justify-center rounded-full border transition-colors ${
+                              isSelected
+                                ? 'border-[#4338ca] bg-[#4338ca]'
+                                : 'border-[#cccccc] bg-white'
+                            }`}
+                          >
+                            {isSelected && <div className="h-1.5 w-1.5 rounded-full bg-white" />}
+                          </div>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[13px] font-semibold text-[#171717]">
+                              {slot.label}
+                            </span>
+                          </div>
+                          <p className="text-xs leading-snug text-[#666666]">{slot.description}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Pro Slots Group */}
+                <div className="mt-2 flex items-center justify-between border-t border-[#f0f0f0] px-3 pt-2.5 pb-1">
+                  <span className="font-sans text-[10px] font-semibold uppercase tracking-[0.06em] text-[#4338ca]">
+                    Model Pro &amp; Frontier
+                  </span>
+                  <span className="font-sans text-[10px] font-semibold tracking-[0.05em] text-[#666666]">
+                    Upgrade
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {proSlots.map((slot) => {
+                    const isSelected = slot.id === currentSlotId;
+                    const isLocked = slot.locked;
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        onClick={() => handleSelectSlot(slot)}
+                        className={`flex min-h-[44px] w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors ${
+                          isSelected
+                            ? 'bg-[#eef2ff] text-[#171717]'
+                            : 'hover:bg-[#fafaf9] text-[#333333]'
+                        } ${isLocked ? 'cursor-pointer' : ''}`}
+                        role="menuitem"
+                      >
+                        <div className="pt-0.5">
+                          {isLocked ? (
+                            <svg
+                              className="h-4 w-4 text-[#999999]"
+                              fill="none"
+                              viewBox="0 0 24 24"
+                              stroke="currentColor"
+                              strokeWidth={2}
+                              aria-label="Terkunci"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                              />
+                            </svg>
+                          ) : (
+                            <div
+                              className={`flex h-4 w-4 items-center justify-center rounded-full border transition-colors ${
+                                isSelected
+                                  ? 'border-[#4338ca] bg-[#4338ca]'
+                                  : 'border-[#cccccc] bg-white'
+                              }`}
+                            >
+                              {isSelected && <div className="h-1.5 w-1.5 rounded-full bg-white" />}
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[13px] font-semibold text-[#171717]">
+                              {slot.label}
+                            </span>
+                            <span className="rounded bg-[#e0e7ff] px-1.5 py-0.5 font-sans text-[10px] font-bold tracking-[0.05em] text-[#4338ca]">
+                              PRO
+                            </span>
+                            {isLocked && (
+                              <span className="ml-auto font-sans text-[10px] font-medium tracking-[0.04em] text-[#888888]">
+                                Terkunci
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs leading-snug text-[#666666]">{slot.description}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </>,
+          document.body
+        )
+      : null;
+
   return (
-    <div ref={containerRef} className={`relative inline-block text-left ${className}`}>
+    <div className={`relative inline-block max-w-full text-left ${className}`}>
       {/* Trigger Button */}
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`inline-flex items-center gap-1.5 rounded-lg border border-[#e5e5e5] bg-white text-[#171717] transition-all hover:border-[#4338ca] hover:bg-[#fafaf9] focus:outline-none focus:ring-2 focus:ring-[#4338ca]/30 ${
+        className={`inline-flex min-h-[40px] max-w-full items-center gap-1.5 rounded-full border border-[#d4d4d4] bg-[#fcfbf9] text-[#171717] transition-all hover:border-[#4338ca] hover:bg-[#eef2ff] focus:outline-none focus:ring-2 focus:ring-[#4338ca]/30 ${
           compact
-            ? 'px-2 py-1 text-xs'
-            : 'px-2.5 py-1.5 text-xs sm:text-sm font-medium shadow-xs'
+            ? 'px-3 py-1.5 text-xs font-medium'
+            : 'px-3.5 py-2 text-xs sm:text-sm font-medium shadow-xs'
         }`}
         aria-haspopup="true"
         aria-expanded={isOpen}
         title={`Model saat ini: ${currentSlot.label} (${currentSlot.tier === 'pro' ? 'Pro' : 'Gratis'})`}
       >
-        <span className="font-mono text-[10px] uppercase tracking-wider text-[#666666]">
+        <span className="hidden sm:inline font-sans text-[11px] font-medium uppercase tracking-[0.05em] text-[#666666]">
           Model:
         </span>
-        <span className="font-semibold text-[#171717]">{currentSlot.label}</span>
+        <span className="truncate font-semibold text-[#171717]">{currentSlot.label}</span>
         {currentSlot.tier === 'pro' && (
-          <span className="rounded bg-[#e0e7ff] px-1 py-0.2 font-mono text-[9px] font-bold text-[#4338ca]">
+          <span className="rounded bg-[#e0e7ff] px-1.5 py-0.5 font-sans text-[10px] font-bold tracking-[0.05em] text-[#4338ca]">
             PRO
           </span>
         )}
         <svg
-          className={`h-3.5 w-3.5 text-[#666666] transition-transform duration-150 ${
+          className={`h-3.5 w-3.5 shrink-0 text-[#666666] transition-transform duration-150 ${
             isOpen ? 'rotate-180' : ''
           }`}
           fill="none"
@@ -98,199 +372,93 @@ export function ModelSelector({
         </svg>
       </button>
 
-      {/* Popover Menu */}
-      {isOpen && (
-        <div
-          className={`absolute z-50 mt-1.5 w-76 sm:w-84 max-w-[90vw] rounded-xl border border-[#e5e5e5] bg-[#ffffff] p-2 shadow-xl ring-1 ring-black/5 animate-in fade-in zoom-in-95 duration-150 ${
-            align === 'right' ? 'right-0' : 'left-0'
-          }`}
-          role="menu"
-          aria-orientation="vertical"
-        >
-          <div className="border-b border-[#f0f0f0] px-3 py-2">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-[#666666]">
-              Pemilih Model AI
-            </p>
-            <p className="text-xs text-[#888888]">
-              Pilih kecerdasan sesuai kebutuhan alur kerja Anda.
-            </p>
-          </div>
+      {popoverPortal}
 
-          <div className="max-h-80 overflow-y-auto py-1">
-            {/* Free Slots Group */}
-            <div className="px-3 pt-2 pb-1">
-              <span className="font-mono text-[9px] font-semibold tracking-wider text-[#888888] uppercase">
-                Paket Gratis
-              </span>
-            </div>
-            <div className="space-y-1">
-              {freeSlots.map((slot) => {
-                const isSelected = slot.id === currentSlotId;
-                return (
-                  <button
-                    key={slot.id}
-                    type="button"
-                    onClick={() => handleSelectSlot(slot)}
-                    className={`flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors ${
-                      isSelected
-                        ? 'bg-[#eef2ff] text-[#171717]'
-                        : 'hover:bg-[#fafaf9] text-[#333333]'
-                    }`}
-                    role="menuitem"
-                  >
-                    <div className="pt-0.5">
-                      <div
-                        className={`h-3.5 w-3.5 rounded-full border flex items-center justify-center transition-colors ${
-                          isSelected
-                            ? 'border-[#4338ca] bg-[#4338ca]'
-                            : 'border-[#cccccc] bg-white'
-                        }`}
-                      >
-                        {isSelected && <div className="h-1.5 w-1.5 rounded-full bg-white" />}
-                      </div>
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-semibold text-[#171717]">{slot.label}</span>
-                      </div>
-                      <p className="text-[11px] leading-snug text-[#666666]">{slot.description}</p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Pro Slots Group */}
-            <div className="mt-2 border-t border-[#f0f0f0] px-3 pt-2.5 pb-1 flex items-center justify-between">
-              <span className="font-mono text-[9px] font-semibold tracking-wider text-[#4338ca] uppercase">
-                Model Pro & Frontier
-              </span>
-              <span className="font-mono text-[9px] text-[#666666]">Upgrade</span>
-            </div>
-            <div className="space-y-1">
-              {proSlots.map((slot) => {
-                const isSelected = slot.id === currentSlotId;
-                const isLocked = slot.locked;
-                return (
-                  <button
-                    key={slot.id}
-                    type="button"
-                    onClick={() => handleSelectSlot(slot)}
-                    className={`flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors ${
-                      isSelected
-                        ? 'bg-[#eef2ff] text-[#171717]'
-                        : 'hover:bg-[#fafaf9] text-[#333333]'
-                    } ${isLocked ? 'cursor-pointer' : ''}`}
-                    role="menuitem"
-                  >
-                    <div className="pt-0.5">
-                      {isLocked ? (
-                        <svg
-                          className="h-3.5 w-3.5 text-[#999999]"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                          strokeWidth={2}
-                          aria-label="Terkunci"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                          />
-                        </svg>
-                      ) : (
-                        <div
-                          className={`h-3.5 w-3.5 rounded-full border flex items-center justify-center transition-colors ${
-                            isSelected
-                              ? 'border-[#4338ca] bg-[#4338ca]'
-                              : 'border-[#cccccc] bg-white'
-                          }`}
-                        >
-                          {isSelected && <div className="h-1.5 w-1.5 rounded-full bg-white" />}
-                        </div>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-semibold text-[#171717]">{slot.label}</span>
-                        <span className="rounded bg-[#e0e7ff] px-1 py-0.2 font-mono text-[9px] font-bold text-[#4338ca]">
-                          PRO
-                        </span>
-                        {isLocked && (
-                          <span className="ml-auto font-mono text-[9px] text-[#999999]">
-                            Terkunci
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] leading-snug text-[#666666]">{slot.description}</p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Upgrade Invitation Dialog */}
-      <Dialog
-        open={upgradeModalOpen}
-        onClose={() => setUpgradeModalOpen(false)}
-        eyebrow="AKSES MODEL PRO"
-        title="Buka Potensi Penuh dengan Paket Pro"
-        narrow
-      >
-        <div className="space-y-4 py-2 text-sm text-[#333333]">
-          <p className="leading-relaxed">
-            Model <strong className="text-[#171717]">{attemptedSlot?.label || 'Pro'}</strong> dirancang khusus untuk kedalaman arsitektur tingkat lanjut, visual Live Spatial Canvas multi-artboard, dan ekspor presisi tinggi tanpa batasan.
-          </p>
-
-          <div className="rounded-xl border border-[#e5e5e5] bg-[#fafaf9] p-3.5 space-y-2">
-            <div className="flex items-center gap-2">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#e0e7ff] text-[#4338ca] text-xs font-bold">
-                ✓
-              </span>
-              <span className="text-xs font-medium text-[#171717]">
-                Model Arsitek & Frontier tercanggih
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#e0e7ff] text-[#4338ca] text-xs font-bold">
-                ✓
-              </span>
-              <span className="text-xs font-medium text-[#171717]">
-                Live Spatial Canvas tanpa batas generasi
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#e0e7ff] text-[#4338ca] text-xs font-bold">
-                ✓
-              </span>
-              <span className="text-xs font-medium text-[#171717]">
-                Ekspor lengkap: PRD, DESIGN.md, AGENTS.md & CLAUDE.md
-              </span>
-            </div>
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-center gap-2 pt-2">
-            <a
-              href="#/harga"
-              onClick={() => setUpgradeModalOpen(false)}
-              className="inline-flex w-full sm:w-auto flex-1 items-center justify-center rounded-lg bg-[#4338ca] px-4 py-2.5 text-center text-xs sm:text-sm font-semibold text-white shadow-xs transition hover:bg-[#3730a3]"
+      {/* Upgrade Invitation Modal / Bottom Sheet */}
+      {upgradeModalOpen && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-[90] flex items-end justify-center sm:items-center sm:p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="pro-access-title"
             >
-              Lihat Paket Pro & Upgrade →
-            </a>
-            <button
-              type="button"
-              onClick={() => setUpgradeModalOpen(false)}
-              className="inline-flex w-full sm:w-auto items-center justify-center rounded-lg border border-[#e5e5e5] bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-[#666666] transition hover:bg-[#fafaf9]"
-            >
-              Nanti Saja
-            </button>
-          </div>
-        </div>
-      </Dialog>
+              <div
+                className="fixed inset-0 z-[90] bg-[#171717]/45 backdrop-blur-[4px]"
+                aria-hidden="true"
+                onClick={() => setUpgradeModalOpen(false)}
+              />
+
+              <div className="relative z-[100] h-auto max-h-[90dvh] w-full overflow-y-auto overscroll-contain rounded-t-3xl border border-b-0 border-[#e5e5e5] bg-[#fcfbf9] p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] shadow-2xl sm:max-w-md sm:rounded-3xl sm:border sm:p-6">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-sans text-[0.6875rem] font-semibold uppercase tracking-[0.06em] text-[#4338ca]">
+                      PAKET PRO
+                    </p>
+                    <h2
+                      id="pro-access-title"
+                      className="mt-1 font-serif text-2xl font-normal leading-tight text-[#171717]"
+                    >
+                      Akses model Pro
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setUpgradeModalOpen(false)}
+                    aria-label="Tutup modal akses model Pro"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#e5e5e5] bg-white text-[#666666] transition hover:border-[#171717] hover:text-[#171717]"
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                </div>
+
+                <p className="mt-3 text-sm leading-relaxed text-[#4b5563]">
+                  Model Arsitek &amp; Frontier tersedia di paket Pro untuk perancangan PRD,
+                  DESIGN.md, dan Live Canvas yang lebih mendalam.
+                </p>
+
+                <ul className="mt-4 space-y-2.5 rounded-2xl border border-[#e5e5e5] bg-[#ffffff] p-4">
+                  <li className="flex items-start gap-2.5 text-xs font-medium text-[#171717] sm:text-[13px]">
+                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[#4338ca]">
+                      <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                    </span>
+                    <span>Akses model Arsitek &amp; Frontier</span>
+                  </li>
+                  <li className="flex items-start gap-2.5 text-xs font-medium text-[#171717] sm:text-[13px]">
+                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[#4338ca]">
+                      <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                    </span>
+                    <span>Kuota generasi Live Canvas lebih besar</span>
+                  </li>
+                  <li className="flex items-start gap-2.5 text-xs font-medium text-[#171717] sm:text-[13px]">
+                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[#4338ca]">
+                      <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                    </span>
+                    <span>Ekspor lengkap: PRD.md, DESIGN.md, AGENTS.md, CLAUDE.md</span>
+                  </li>
+                </ul>
+
+                <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                  <a
+                    href="#/harga"
+                    onClick={() => setUpgradeModalOpen(false)}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-[#4338ca] px-5 py-2.5 text-center text-sm font-medium text-white shadow-xs transition hover:bg-[#3730a3]"
+                  >
+                    Lihat Paket Pro →
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setUpgradeModalOpen(false)}
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#e5e5e5] bg-white px-5 py-2.5 text-sm font-medium text-[#171717] transition hover:bg-[#f5f2eb]"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
     </div>
   );
 }

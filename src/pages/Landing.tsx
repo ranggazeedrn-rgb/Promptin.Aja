@@ -67,7 +67,11 @@ export function Landing() {
 
   return (
     <div className="landing" ref={rootRef}>
-      <section className="hero" id="beranda" aria-labelledby="hero-title">
+      <section
+        className="hero flex flex-col justify-between min-h-[100dvh]"
+        id="beranda"
+        aria-labelledby="hero-title"
+      >
         <div className="hero__mesh" aria-hidden="true">
           <span className="mesh--a" />
           <span className="mesh--b" />
@@ -76,18 +80,18 @@ export function Landing() {
         <div className="landing-arch-grid hero__arch-grid" aria-hidden="true" />
         <div className="hero__grain" aria-hidden="true" />
         <div className="hero__inner container">
-          <h1 className="hero__title" id="hero-title" data-reveal>
+          <h1 className="hero__title font-serif" id="hero-title" data-reveal>
             <span className="hero__line">Tulis ide,</span>
             <span className="hero__line">
-              jadi <em>blueprint.</em>
+              jadi <em className="font-serif italic">blueprint.</em>
             </span>
           </h1>
           <p
-            className="hero__lede"
+            className="hero__lede font-sans"
             data-reveal
             style={{ '--reveal-delay': '80ms' } as CSSProperties}
           >
-            Dari ide mentah menjadi dokumen siap vibe coding.
+            Ubah ide mentah menjadi dokumen siap vibe coding.
           </p>
           <ul
             className="hero__tags"
@@ -98,22 +102,28 @@ export function Landing() {
             {['PRD.MD', 'DESIGN.MD', 'AGENTS.MD', 'CLAUDE.MD', 'PROMPTS'].map((tag, idx) => (
               <li key={tag} className="hero__tags-item">
                 {idx > 0 ? (
-                  <span className="hero__tag-sep" aria-hidden="true">
+                  <span className="hero__tag-sep font-mono" aria-hidden="true">
                     ·
                   </span>
                 ) : null}
-                <span className="hero__tag">{tag}</span>
+                <span className="hero__tag font-mono tracking-[0.06em]">{tag}</span>
               </li>
             ))}
           </ul>
         </div>
-        <div className="hero__wave" aria-hidden="true">
-          <div className="wave-curve" />
-        </div>
-        <div className="hero__cta">
-          <Link className="btn btn--primary hero__button" to="/buat">
+
+        <div
+          className="hero__cta"
+          data-reveal
+          style={{ '--reveal-delay': '190ms' } as CSSProperties}
+        >
+          <Link className="btn btn--primary hero__button font-sans" to="/buat">
             Mulai Promptin
           </Link>
+        </div>
+
+        <div className="hero__wave" aria-hidden="true">
+          <div className="wave-curve" />
         </div>
       </section>
 

@@ -45,7 +45,11 @@ export function extractJsonObject(raw: string): Record<string, unknown> | null {
   return null;
 }
 
-export function buildClarifyMessages(idea: string, projectType: ProjectTypeId): ChatMessage[] {
+export function buildClarifyMessages(
+  idea: string,
+  projectType: ProjectTypeId,
+  skillContext = ''
+): ChatMessage[] {
   return [
     {
       role: 'system',
@@ -53,7 +57,8 @@ export function buildClarifyMessages(idea: string, projectType: ProjectTypeId): 
         'Kamu adalah product manager senior untuk Promptin.Aja. Tugasmu mengajukan 6 pertanyaan klarifikasi spesifik dalam bahasa Indonesia untuk mempertajam ide menjadi PRD yang siap dipakai vibe coding. ' +
         'Kembalikan HANYA JSON valid tanpa teks tambahan di luar JSON dengan skema: ' +
         '{ "questions": [ { "id": "string_camelCase", "tag": "[LABEL_SINGKAT]", "question": "pertanyaan jelas", "help": "penjelasan singkat 1 kalimat", "placeholder": "contoh jawaban", "quickPicks": ["opsi 1", "opsi 2", "opsi 3"] } ] }. ' +
-        'Buat antara 5 sampai 8 pertanyaan yang mencakup pengguna sasaran, fitur wajib (MVP), alur utama, platform & autentikasi, batasan teknis/waktu/biaya, dan out of scope.'
+        'Buat antara 5 sampai 8 pertanyaan yang mencakup pengguna sasaran, fitur wajib (MVP), alur utama, platform & autentikasi, batasan teknis/waktu/biaya, dan out of scope.' +
+        skillContext
     },
     {
       role: 'user',
@@ -177,6 +182,7 @@ export function buildRegenerateSectionMessages(params: {
   answers: Record<string, string>;
   section: PrdSection;
   instruction: string;
+  skillContext?: string;
 }): ChatMessage[] {
   const answerLines = Object.entries(params.answers)
     .map(([key, value]) => `- ${key}: ${value}`)
@@ -187,7 +193,8 @@ export function buildRegenerateSectionMessages(params: {
       role: 'system',
       content:
         'Kamu memperbarui HANYA satu bagian dari dokumen PRD Promptin.Aja dalam bahasa Indonesia dengan Markdown sederhana (### subjudul, - daftar, 1. bernomor, **tebal**). ' +
-        'Kembalikan HANYA JSON valid: { "content": "isi markdown baru" }. Jangan ubah ruang lingkup bagian lain.'
+        'Kembalikan HANYA JSON valid: { "content": "isi markdown baru" }. Jangan ubah ruang lingkup bagian lain.' +
+        (params.skillContext || '')
     },
     {
       role: 'user',
@@ -218,7 +225,8 @@ export function parseRegenerateResponse(raw: string): string | null {
 export function buildTasksMessages(
   title: string,
   projectType: ProjectTypeId,
-  sections: PrdSection[]
+  sections: PrdSection[],
+  skillContext = ''
 ): ChatMessage[] {
   const prdSummary = sections
     .map((s) => `## ${s.title}\n${s.content}`)
@@ -231,7 +239,8 @@ export function buildTasksMessages(
       content:
         'Kamu memecah PRD menjadi urutan task prompt kecil berurutan untuk AI coding tools (vibe coding) dalam bahasa Indonesia. ' +
         'Setiap task harus fokus pada satu tahap kecil, mencantumkan Lingkup, Batasan (Out of scope), dan Kriteria selesai agar AI tidak mengarang fitur tambahan, serta menyertakan 2 sampai 4 sub-task konkret yang bisa dicentang satu per satu. ' +
-        'Kembalikan HANYA JSON valid: { "tasks": [ { "n": 1, "title": "judul singkat", "tag": "[TAHAP]", "text": "prompt siap salin lengkap", "subtasks": [ { "id": "s1", "title": "langkah konkret kecil yang dapat diuji" } ] } ] }. Buat 6 sampai 8 task.'
+        'Kembalikan HANYA JSON valid: { "tasks": [ { "n": 1, "title": "judul singkat", "tag": "[TAHAP]", "text": "prompt siap salin lengkap", "subtasks": [ { "id": "s1", "title": "langkah konkret kecil yang dapat diuji" } ] } ] }. Buat 6 sampai 8 task.' +
+        skillContext
     },
     {
       role: 'user',
@@ -351,7 +360,7 @@ export function buildExportDesignMessages(params: {
   title: string;
   projectType: ProjectTypeId;
   sections: PrdSection[];
-  stylePreset: DesignStylePreset;
+  stylePreset?: DesignStylePreset | null;
   direction: string;
   skillContext?: string;
 }): ChatMessage[] {
@@ -359,6 +368,10 @@ export function buildExportDesignMessages(params: {
     .map((s) => `## ${s.title}\n${s.content}`)
     .join('\n\n')
     .slice(0, 9000);
+
+  const presetGuidance = params.stylePreset
+    ? DESIGN_PRESET_GUIDANCE[params.stylePreset]
+    : 'Tidak ada preset khusus yang dipilih — turunkan arah visual, palet warna HEX, tipografi, dan tata letak murni dari deskripsi pengguna, persona, serta konteks PRD.';
 
   return [
     {
@@ -381,7 +394,7 @@ export function buildExportDesignMessages(params: {
       content:
         `Judul proyek: ${params.title}\n` +
         `Jenis proyek: ${PROJECT_TYPE_LABELS[params.projectType]}\n` +
-        `Preset gaya visual: ${DESIGN_PRESET_GUIDANCE[params.stylePreset]}\n` +
+        `Preset gaya visual: ${presetGuidance}\n` +
         `Arahan tambahan pengguna: ${params.direction || 'Tidak ada arahan tambahan; sesuaikan sepenuhnya dengan persona dan alur di PRD.'}\n\n` +
         `Dokumen PRD:\n${prdSummary}`
     }
@@ -396,7 +409,7 @@ export function buildDesignCanvasMessages(params: {
   title: string;
   projectType: ProjectTypeId;
   sections: PrdSection[];
-  stylePreset: DesignStylePreset;
+  stylePreset?: DesignStylePreset | null;
   direction: string;
   designMd: string;
   revisionPrompt: string;
@@ -409,6 +422,9 @@ export function buildDesignCanvasMessages(params: {
     .slice(0, 4800);
 
   const designSummary = params.designMd ? params.designMd.slice(0, 5000) : '';
+  const presetGuidance = params.stylePreset
+    ? DESIGN_PRESET_GUIDANCE[params.stylePreset]
+    : 'Tidak ada preset khusus yang dipilih — turunkan palet warna, tipografi, dan gaya visual langsung dari deskripsi/arahan pengguna serta konteks PRD.';
 
   return [
     {
@@ -430,7 +446,7 @@ export function buildDesignCanvasMessages(params: {
       content:
         `Judul proyek: ${params.title}\n` +
         `Jenis proyek: ${PROJECT_TYPE_LABELS[params.projectType]}\n` +
-        `Preset gaya visual: ${DESIGN_PRESET_GUIDANCE[params.stylePreset]}\n` +
+        `Preset gaya visual: ${presetGuidance}\n` +
         `Arahan gaya: ${params.direction || '-'}\n` +
         `Instruksi revisi desain saat ini: ${params.revisionPrompt || 'Bangun halaman utama/workspace paling representatif sesuai PRD & DESIGN.md.'}\n\n` +
         (designSummary ? `Spesifikasi DESIGN.md:\n${designSummary}\n\n` : '') +

@@ -8,7 +8,7 @@ import {
   parseRegenerateResponse,
   parseTasksResponse
 } from '../gateway/prompts.js';
-import { getActiveSkillsPromptContext } from '../lib/store.js';
+import { buildOutputControlContext } from '../lib/store.js';
 import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import {
   consumeQuotaForRequest,
@@ -63,13 +63,14 @@ prdRouter.post(
     }
 
     try {
-      const skillContext = await getActiveSkillsPromptContext(['architecture', 'copywriting', 'general']);
+      const outputControl = await buildOutputControlContext('prd', ['architecture', 'copywriting', 'general']);
       const result = await runGatewayWithFallback({
         kind: 'generate',
         slotId,
-        messages: buildGeneratePrdMessages(idea, projectType, answers, skillContext),
+        messages: buildGeneratePrdMessages(idea, projectType, answers, outputControl.promptSuffix),
         jsonMode: true,
-        temperature: 0.35,
+        temperature: outputControl.temperature,
+        maxTokens: outputControl.maxTokens,
         parse: parseGeneratePrdResponse
       });
 
@@ -142,6 +143,7 @@ prdRouter.post(
     }
 
     try {
+      const outputControl = await buildOutputControlContext('prd', ['architecture', 'copywriting', 'general']);
       const result = await runGatewayWithFallback({
         kind: 'regenerate',
         slotId,
@@ -151,10 +153,12 @@ prdRouter.post(
           idea,
           answers,
           section: { id: def.id, title: def.title, content: currentContent },
-          instruction
+          instruction,
+          skillContext: outputControl.promptSuffix
         }),
         jsonMode: true,
-        temperature: 0.45,
+        temperature: outputControl.temperature,
+        maxTokens: outputControl.maxTokens,
         parse: parseRegenerateResponse
       });
 
@@ -209,12 +213,14 @@ prdRouter.post(
     }
 
     try {
+      const outputControl = await buildOutputControlContext('prd', ['architecture', 'general']);
       const result = await runGatewayWithFallback({
         kind: 'tasks',
         slotId,
-        messages: buildTasksMessages(title, projectType, sections),
+        messages: buildTasksMessages(title, projectType, sections, outputControl.promptSuffix),
         jsonMode: true,
-        temperature: 0.35,
+        temperature: outputControl.temperature,
+        maxTokens: outputControl.maxTokens,
         parse: parseTasksResponse
       });
 

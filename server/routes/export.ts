@@ -8,7 +8,7 @@ import {
   parseExportAgentsResponse,
   parseExportDesignResponse
 } from '../gateway/prompts.js';
-import { getActiveSkillsPromptContext } from '../lib/store.js';
+import { buildOutputControlContext } from '../lib/store.js';
 import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { consumeQuotaForRequest, requireDailyQuota } from '../middleware/quota.js';
 import {
@@ -57,13 +57,15 @@ exportRouter.post('/export/agents', requireAuth, async (req: AuthenticatedReques
   const filename = format === 'claude' ? 'CLAUDE.md' : 'AGENTS.md';
 
   try {
-    const skillContext = await getActiveSkillsPromptContext(['architecture', 'general']);
+    const taskId = format === 'claude' ? 'claude' : 'agents';
+    const outputControl = await buildOutputControlContext(taskId, ['architecture', 'general']);
     const result = await runGatewayWithFallback({
       kind: 'export',
       slotId,
-      messages: buildExportAgentsMessages(format, title, projectType, sections, skillContext),
+      messages: buildExportAgentsMessages(format, title, projectType, sections, outputControl.promptSuffix),
       jsonMode: true,
-      temperature: 0.3,
+      temperature: outputControl.temperature,
+      maxTokens: outputControl.maxTokens,
       parse: parseExportAgentsResponse
     });
 
@@ -89,7 +91,7 @@ exportRouter.post('/export/design', requireAuth, async (req: AuthenticatedReques
   const title = cleanInputString(body?.title, 160);
   const projectType = body?.projectType;
   const sections = sanitizePrdSections(body?.sections);
-  const stylePreset = isDesignStylePreset(body?.stylePreset) ? body.stylePreset : 'otomatis';
+  const stylePreset = isDesignStylePreset(body?.stylePreset) ? body.stylePreset : null;
   const direction = cleanInputString(body?.direction, 240);
   const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
 
@@ -115,7 +117,7 @@ exportRouter.post('/export/design', requireAuth, async (req: AuthenticatedReques
   }
 
   try {
-    const skillContext = await getActiveSkillsPromptContext(['ui-design', 'copywriting', 'general']);
+    const outputControl = await buildOutputControlContext('design', ['ui-design', 'copywriting', 'general']);
     const result = await runGatewayWithFallback({
       kind: 'export',
       slotId,
@@ -125,10 +127,11 @@ exportRouter.post('/export/design', requireAuth, async (req: AuthenticatedReques
         sections,
         stylePreset,
         direction,
-        skillContext
+        skillContext: outputControl.promptSuffix
       }),
       jsonMode: true,
-      temperature: 0.35,
+      temperature: outputControl.temperature,
+      maxTokens: outputControl.maxTokens,
       parse: parseExportDesignResponse
     });
 
@@ -159,7 +162,7 @@ exportRouter.post(
     const title = cleanInputString(body?.title, 160);
     const projectType = body?.projectType;
     const sections = sanitizePrdSections(body?.sections);
-    const stylePreset = isDesignStylePreset(body?.stylePreset) ? body.stylePreset : 'otomatis';
+    const stylePreset = isDesignStylePreset(body?.stylePreset) ? body.stylePreset : null;
     const direction = cleanInputString(body?.direction, 240);
     const designMd = cleanInputString(body?.designMd, 15000);
     const revisionPrompt = cleanInputString(body?.revisionPrompt, 400);
@@ -187,7 +190,7 @@ exportRouter.post(
     }
 
     try {
-      const skillContext = await getActiveSkillsPromptContext(['ui-design', 'copywriting', 'general']);
+      const outputControl = await buildOutputControlContext('canvas', ['ui-design', 'copywriting', 'general']);
       const result = await runGatewayWithFallback({
         kind: 'design',
         slotId,
@@ -199,11 +202,11 @@ exportRouter.post(
           direction,
           designMd,
           revisionPrompt,
-          skillContext
+          skillContext: outputControl.promptSuffix
         }),
         jsonMode: true,
-        temperature: 0.45,
-        maxTokens: 4096,
+        temperature: outputControl.temperature,
+        maxTokens: outputControl.maxTokens,
         parse: parseDesignCanvasHtmlResponse
       });
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
@@ -135,17 +136,92 @@ export function Header() {
     showToast('Keluar sesi berhasil.');
   };
 
+  const mobileMenuPortal =
+    typeof document !== 'undefined'
+      ? createPortal(
+          <>
+            {menuOpen ? (
+              <div
+                className="mobile-menu-backdrop z-[90]"
+                aria-hidden="true"
+                onClick={() => setMenuOpen(false)}
+              />
+            ) : null}
+            <div
+              ref={mobileMenuRef}
+              className="mobile-menu z-[100]"
+              id="mobile-menu"
+              role="dialog"
+              aria-modal={menuOpen ? 'true' : 'false'}
+              aria-label="Menu navigasi"
+              hidden={!menuOpen}
+            >
+              <nav className="mobile-menu__nav" id="mobile-nav" aria-label="Menu navigasi">
+                {MOBILE_NAV.map((item, index) => {
+                  const current = Boolean(item.key && item.key === activeKey);
+                  return (
+                    <Link
+                      key={item.to}
+                      className="mobile-nav-link"
+                      to={item.to}
+                      aria-current={current ? 'page' : undefined}
+                      onClick={() => setMenuOpen(false)}
+                    >
+                      <span>{item.label}</span>
+                      <span className="mono">{String(index + 1).padStart(2, '0')}</span>
+                    </Link>
+                  );
+                })}
+              </nav>
+
+              <div className="mobile-menu__auth">
+                {isAnon ? (
+                  <button
+                    type="button"
+                    className="btn btn--on-dark btn--sm"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setAuthOpen(true);
+                    }}
+                  >
+                    +2 Kuota Gratis · Masuk
+                  </button>
+                ) : (
+                  <div className="mobile-menu__account">
+                    <span className="mono">{user?.email || 'Akun Aktif'}</span>
+                    <button
+                      type="button"
+                      className="btn btn--outline-dark btn--xs"
+                      onClick={() => {
+                        void handleSignOut();
+                      }}
+                    >
+                      Keluar
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <p className="mono mobile-menu__note">
+                PROMPTIN.AJA · TULIS IDE, JADI PRD
+              </p>
+            </div>
+          </>,
+          document.body
+        )
+      : null;
+
   return (
     <>
       <div className="site-header__blend">
-        <Link className="brand" to="/" aria-label="Promptin.Aja Beranda">
+        <Link className="brand font-serif" to="/" aria-label="Promptin.Aja Beranda">
           Promptin.Aja
         </Link>
         <nav className="primary-nav" id="primary-nav" aria-label="Navigasi utama">
           {PRIMARY_NAV.map((item) => (
             <Link
               key={item.key}
-              className="nav-link"
+              className="nav-link font-sans"
               to={item.to}
               aria-current={item.key === activeKey ? 'page' : undefined}
             >
@@ -201,65 +277,7 @@ export function Header() {
         </div>
       </header>
 
-      <div
-        ref={mobileMenuRef}
-        className="mobile-menu"
-        id="mobile-menu"
-        role="dialog"
-        aria-modal="false"
-        aria-label="Menu navigasi"
-        hidden={!menuOpen}
-      >
-        <nav className="mobile-menu__nav" id="mobile-nav" aria-label="Menu navigasi">
-          {MOBILE_NAV.map((item, index) => {
-            const current = Boolean(item.key && item.key === activeKey);
-            return (
-              <Link
-                key={item.to}
-                className="mobile-nav-link"
-                to={item.to}
-                aria-current={current ? 'page' : undefined}
-                onClick={() => setMenuOpen(false)}
-              >
-                <span>{item.label}</span>
-                <span className="mono">{String(index + 1).padStart(2, '0')}</span>
-              </Link>
-            );
-          })}
-        </nav>
-
-        <div className="mobile-menu__auth">
-          {isAnon ? (
-            <button
-              type="button"
-              className="btn btn--on-dark btn--sm"
-              onClick={() => {
-                setMenuOpen(false);
-                setAuthOpen(true);
-              }}
-            >
-              +2 Kuota Gratis · Masuk
-            </button>
-          ) : (
-            <div className="mobile-menu__account">
-              <span className="mono">{user?.email || 'Akun Aktif'}</span>
-              <button
-                type="button"
-                className="btn btn--outline-dark btn--xs"
-                onClick={() => {
-                  void handleSignOut();
-                }}
-              >
-                Keluar
-              </button>
-            </div>
-          )}
-        </div>
-
-        <p className="mono mobile-menu__note">
-          PROMPTIN.AJA · TULIS IDE, JADI PRD
-        </p>
-      </div>
+      {mobileMenuPortal}
 
       <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} />
     </>

@@ -69,6 +69,7 @@ export interface ProviderRecord {
   apiKeyEncrypted: string;
   keyMask: string;
   model: string;
+  availableModels?: string[];
   priority: number;
   isActive: boolean;
   dailyLimit: number;
@@ -85,6 +86,7 @@ export interface PublicProviderDto {
   baseUrl: string;
   keyMask: string;
   model: string;
+  availableModels?: string[];
   priority: number;
   isActive: boolean;
   dailyLimit: number;
@@ -103,6 +105,9 @@ export interface UsageLogRecord {
   tokens: number;
   latencyMs: number;
   createdAt: string;
+  slotId?: string;
+  modelId?: string;
+  errorMessage?: string;
 }
 
 export interface QuotaEntry {
@@ -122,10 +127,47 @@ export interface QuotaStatus {
   provider: string | null;
 }
 
+export type AiSlotTier = 'free' | 'pro';
+
+export interface AiSlotRecord {
+  id: string;
+  label: string;
+  description: string;
+  tier: AiSlotTier;
+  providerId: string;
+  modelId: string;
+  enabled: boolean;
+  order: number;
+}
+
+export type OutputTaskId =
+  | 'clarify'
+  | 'prd'
+  | 'design'
+  | 'canvas'
+  | 'agents'
+  | 'claude'
+  | 'chat';
+
+export interface OutputTaskConfig {
+  systemPrompt: string;
+  temperature: number;
+  maxTokens: number;
+}
+
+export interface OutputConfig {
+  globalStyleRules: string;
+  bannedPhrases: string[];
+  tasks: Record<OutputTaskId, OutputTaskConfig>;
+  updatedAt?: string;
+}
+
 export interface ServerStoreData {
   dailyLimit: number;
   providers: ProviderRecord[];
   skills: SkillRecord[];
+  aiSlots: AiSlotRecord[];
+  outputConfig: OutputConfig;
   usageLogs: UsageLogRecord[];
   quotasByUid: Record<string, QuotaEntry>;
   quotasByIp: Record<string, QuotaEntry>;

@@ -16,7 +16,9 @@ import { Harga } from './pages/Harga';
 import { Klarifikasi } from './pages/Klarifikasi';
 import { Landing } from './pages/Landing';
 import { NotFound } from './pages/NotFound';
+import { Privasi } from './pages/Privasi';
 import { Riwayat } from './pages/Riwayat';
+import { Syarat } from './pages/Syarat';
 import { TaskPrompt } from './pages/TaskPrompt';
 import { Template } from './pages/Template';
 
@@ -50,6 +52,10 @@ function getPageTitle(pathname: string, search: string): string {
       return 'Live Design Canvas';
     case '/admin':
       return 'Admin Provider AI';
+    case '/privasi':
+      return 'Kebijakan Privasi';
+    case '/syarat':
+      return 'Syarat & Ketentuan';
     default:
       return 'Halaman tidak ditemukan';
   }
@@ -107,6 +113,8 @@ function AppShell() {
             <Route path="/desain" element={<DesignWorkspace />} />
             <Route path="/desain/:prdId" element={<DesignWorkspace />} />
             <Route path="/admin" element={<Admin />} />
+            <Route path="/privasi" element={<Privasi />} />
+            <Route path="/syarat" element={<Syarat />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </ErrorBoundary>

@@ -26,6 +26,7 @@ import {
   type FormEvent,
   type KeyboardEvent
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AuthDialog } from '../components/AuthDialog';
 import { Dialog } from '../components/Dialog';
@@ -232,10 +233,37 @@ export function ChatAI() {
 
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 960px)').matches
+  );
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [roleModalOpen, setRoleModalOpen] = useState(false);
   const [prdModalOpen, setPrdModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mql = window.matchMedia('(max-width: 960px)');
+    const syncViewport = () => {
+      setIsMobileViewport(mql.matches);
+      if (!mql.matches) setMobileDrawerOpen(false);
+    };
+    syncViewport();
+    mql.addEventListener('change', syncViewport);
+    return () => mql.removeEventListener('change', syncViewport);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMobileDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileDrawerOpen]);
 
   const threadRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -681,24 +709,11 @@ export function ChatAI() {
     (s) => s.messages.length > 0 || s.id === activeSession.id || Boolean(s.attachedPrdId)
   );
 
-  return (
-    <div className="app-main chat-workspace-page">
-      <div className={`chat-shell${desktopSidebarOpen ? '' : ' is-sidebar-collapsed'}`}>
-        {/* Mobile drawer backdrop */}
-        {mobileDrawerOpen ? (
-          <button
-            type="button"
-            className="chat-sidebar-backdrop"
-            aria-label="Tutup panel riwayat"
-            onClick={() => setMobileDrawerOpen(false)}
-          />
-        ) : null}
-
-        {/* Left History & PRD Context Sidebar */}
-        <aside
-          className={`chat-sidebar${mobileDrawerOpen ? ' is-mobile-open' : ''}`}
-          aria-label="Riwayat chat dan dokumen PRD"
-        >
+  const sidebarAside = (
+    <aside
+      className={`chat-sidebar${mobileDrawerOpen ? ' is-mobile-open' : ''}`}
+      aria-label="Riwayat chat dan dokumen PRD"
+    >
           <div className="chat-sidebar__head">
             <button
               type="button"
@@ -897,6 +912,27 @@ export function ChatAI() {
             )}
           </div>
         </aside>
+  );
+
+  return (
+    <div className="app-main chat-workspace-page">
+      <div className={`chat-shell${desktopSidebarOpen ? '' : ' is-sidebar-collapsed'}`}>
+        {isMobileViewport && typeof document !== 'undefined'
+          ? createPortal(
+              <>
+                {mobileDrawerOpen ? (
+                  <button
+                    type="button"
+                    className="chat-sidebar-backdrop"
+                    aria-label="Tutup panel riwayat"
+                    onClick={() => setMobileDrawerOpen(false)}
+                  />
+                ) : null}
+                {sidebarAside}
+              </>,
+              document.body
+            )
+          : sidebarAside}
 
         {/* Main Full-Height Conversation Pane */}
         <section className="chat-main" aria-label="Area percakapan asisten AI">
