@@ -1,4 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { Check, Download, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { buildProviderNameForModel, filterModelIds } from '../lib/model-import';
+import { fetchAdminProviderModels } from '../services/api';
 import type { ProviderDto, ProviderFormInput } from '../types';
 import { Dialog } from './Dialog';
 
@@ -7,6 +10,7 @@ interface ProviderDialogProps {
   provider: ProviderDto | null;
   onClose: () => void;
   onSubmit: (payload: ProviderFormInput, existingId: string | null) => Promise<void>;
+  onCreateBatch?: (items: ProviderFormInput[]) => Promise<void>;
 }
 
 interface FieldErrors {
@@ -62,11 +66,21 @@ function detectPreset(url: string): PresetId {
   return 'custom';
 }
 
+function isValidHttpsUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export function ProviderDialog({
   open,
   provider,
   onClose,
-  onSubmit
+  onSubmit,
+  onCreateBatch
 }: ProviderDialogProps) {
   const isEdit = Boolean(provider);
   const [name, setName] = useState('');
@@ -79,6 +93,14 @@ export function ProviderDialog({
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<PresetId>('gemini');
+
+  const [importedModels, setImportedModels] = useState<string[]>([]);
+  const [importingModels, setImportingModels] = useState(false);
+  const [modelPanelOpen, setModelPanelOpen] = useState(false);
+  const [modelFilter, setModelFilter] = useState('');
+  const [modelImportError, setModelImportError] = useState('');
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [selectedModels, setSelectedModels] = useState<string[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -102,11 +124,32 @@ export function ProviderDialog({
     setErrors({});
     setErrorMsg('');
     setSubmitting(false);
+    setImportedModels([]);
+    setImportingModels(false);
+    setModelPanelOpen(false);
+    setModelFilter('');
+    setModelImportError('');
+    setMultiSelectMode(false);
+    setSelectedModels([]);
   }, [open, provider]);
+
+  const filteredModels = useMemo(
+    () => filterModelIds(importedModels, modelFilter),
+    [importedModels, modelFilter]
+  );
 
   const clearError = (field: keyof FieldErrors) => {
     setErrors((prev) => ({ ...prev, [field]: false }));
     setErrorMsg('');
+  };
+
+  const resetImportedList = () => {
+    setImportedModels([]);
+    setModelPanelOpen(false);
+    setModelFilter('');
+    setModelImportError('');
+    setMultiSelectMode(false);
+    setSelectedModels([]);
   };
 
   const handleSelectPreset = (preset: BaseUrlPreset) => {
@@ -114,11 +157,15 @@ export function ProviderDialog({
     if (preset.id === 'custom') {
       if (detectPreset(baseUrl) !== 'custom') {
         setBaseUrl('');
+        resetImportedList();
       }
       clearError('baseUrl');
       return;
     }
 
+    if (baseUrl.trim() !== preset.baseUrl) {
+      resetImportedList();
+    }
     setBaseUrl(preset.baseUrl);
     clearError('baseUrl');
 
@@ -132,6 +179,112 @@ export function ProviderDialog({
     if (!isEdit && (!name.trim() || prevNames.includes(name.trim()))) {
       setName(preset.defaultName);
       clearError('name');
+    }
+  };
+
+  const handleImportModels = async () => {
+    if (importingModels || submitting) return;
+
+    const trimmedBaseUrl = baseUrl.trim();
+    const trimmedKey = apiKey.trim();
+
+    setModelImportError('');
+    setErrorMsg('');
+
+    if (!isValidHttpsUrl(trimmedBaseUrl)) {
+      setErrors((prev) => ({ ...prev, baseUrl: true }));
+      setModelImportError('Isi Base URL dengan alamat https:// yang valid terlebih dahulu.');
+      return;
+    }
+
+    if (!isEdit && trimmedKey.length < 4) {
+      setErrors((prev) => ({ ...prev, apiKey: true }));
+      setModelImportError('Isi API key terlebih dahulu (min. 4 karakter) untuk mengambil daftar model.');
+      return;
+    }
+
+    if (isEdit && trimmedKey && trimmedKey.length < 4) {
+      setErrors((prev) => ({ ...prev, apiKey: true }));
+      setModelImportError('API key minimal 4 karakter, atau kosongkan untuk memakai key tersimpan.');
+      return;
+    }
+
+    setImportingModels(true);
+    try {
+      const res = await fetchAdminProviderModels({
+        baseUrl: trimmedBaseUrl,
+        apiKey: trimmedKey || undefined,
+        providerId: provider?.id
+      });
+      const list = Array.isArray(res.models) ? res.models : [];
+      setImportedModels(list);
+      setModelPanelOpen(true);
+      setModelFilter('');
+      setSelectedModels([]);
+      setMultiSelectMode(false);
+    } catch (error) {
+      setModelImportError(
+        error instanceof Error ? error.message : 'Gagal mengambil daftar model dari provider.'
+      );
+    } finally {
+      setImportingModels(false);
+    }
+  };
+
+  const handleToggleMultiModel = (modelId: string) => {
+    setSelectedModels((prev) =>
+      prev.includes(modelId) ? prev.filter((item) => item !== modelId) : [...prev, modelId]
+    );
+  };
+
+  const handleBatchAddSelected = async () => {
+    if (submitting || isEdit || !onCreateBatch || selectedModels.length === 0) return;
+
+    const trimmedBaseUrl = baseUrl.trim();
+    const trimmedKey = apiKey.trim();
+    const limitRaw = dailyLimit.trim();
+    const limitNum = Number(limitRaw);
+
+    const problems: string[] = [];
+    const nextErrors: FieldErrors = {};
+
+    if (!isValidHttpsUrl(trimmedBaseUrl)) {
+      problems.push('base URL harus berupa alamat https:// yang valid');
+      nextErrors.baseUrl = true;
+    }
+    if (trimmedKey.length < 4) {
+      problems.push('API key minimal 4 karakter');
+      nextErrors.apiKey = true;
+    }
+    if (!limitRaw || !Number.isInteger(limitNum) || limitNum < 1 || limitNum > 100000) {
+      problems.push('batas harian provider harus angka bulat 1 sampai 100000');
+      nextErrors.dailyLimit = true;
+    }
+
+    if (problems.length) {
+      setErrors(nextErrors);
+      setErrorMsg(`Periksa kembali: ${problems.join('; ')}.`);
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMsg('');
+    try {
+      const payloads: ProviderFormInput[] = selectedModels.map((modelId) => ({
+        name: buildProviderNameForModel(name, trimmedBaseUrl, modelId),
+        baseUrl: trimmedBaseUrl,
+        model: modelId,
+        apiKey: trimmedKey,
+        isActive,
+        dailyLimit: limitNum
+      }));
+      await onCreateBatch(payloads);
+      setApiKey('');
+      onClose();
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : 'Gagal menambahkan model terpilih.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -154,14 +307,7 @@ export function ProviderDialog({
       nextErrors.name = true;
     }
 
-    let urlOk = false;
-    try {
-      const parsed = new URL(trimmedBaseUrl);
-      urlOk = parsed.protocol === 'https:';
-    } catch {
-      urlOk = false;
-    }
-    if (!urlOk) {
+    if (!isValidHttpsUrl(trimmedBaseUrl)) {
       problems.push('base URL harus berupa alamat https:// yang valid');
       nextErrors.baseUrl = true;
     }
@@ -273,54 +419,32 @@ export function ProviderDialog({
             />
           </div>
 
-          <div className="form-row">
-            <div className="field">
-              <label className="field__label" htmlFor="provider-base-url">
-                Base URL
-              </label>
-              <input
-                className="input"
-                id="provider-base-url"
-                name="baseUrl"
-                type="url"
-                maxLength={240}
-                required
-                autoComplete="off"
-                spellCheck={false}
-                value={baseUrl}
-                aria-invalid={errors.baseUrl ? 'true' : undefined}
-                placeholder="https://api.example.com/v1"
-                onChange={(event) => {
-                  const val = event.target.value;
-                  setBaseUrl(val);
-                  setSelectedPreset(detectPreset(val));
-                  clearError('baseUrl');
-                }}
-              />
-            </div>
-
-            <div className="field">
-              <label className="field__label" htmlFor="provider-model">
-                Model
-              </label>
-              <input
-                className="input"
-                id="provider-model"
-                name="model"
-                type="text"
-                maxLength={100}
-                required
-                autoComplete="off"
-                spellCheck={false}
-                value={model}
-                aria-invalid={errors.model ? 'true' : undefined}
-                placeholder="gemini-2.5-flash"
-                onChange={(event) => {
-                  setModel(event.target.value);
-                  clearError('model');
-                }}
-              />
-            </div>
+          <div className="field">
+            <label className="field__label" htmlFor="provider-base-url">
+              Base URL
+            </label>
+            <input
+              className="input"
+              id="provider-base-url"
+              name="baseUrl"
+              type="url"
+              maxLength={240}
+              required
+              autoComplete="off"
+              spellCheck={false}
+              value={baseUrl}
+              aria-invalid={errors.baseUrl ? 'true' : undefined}
+              placeholder="https://api.example.com/v1"
+              onChange={(event) => {
+                const val = event.target.value;
+                setBaseUrl(val);
+                setSelectedPreset(detectPreset(val));
+                clearError('baseUrl');
+                if (importedModels.length || modelPanelOpen || modelImportError) {
+                  resetImportedList();
+                }
+              }}
+            />
           </div>
 
           <div className="form-row">
@@ -347,6 +471,7 @@ export function ProviderDialog({
                 onChange={(event) => {
                   setApiKey(event.target.value);
                   clearError('apiKey');
+                  if (modelImportError) setModelImportError('');
                 }}
               />
               <p className="field__hint" id="provider-key-hint">
@@ -377,9 +502,190 @@ export function ProviderDialog({
                 }}
               />
               <p className="field__hint">
-                Jumlah request maksimum per hari sebelum provider dilewati fallback.
+                Maksimum request per hari sebelum dilewati fallback.
               </p>
             </div>
+          </div>
+
+          <div className="field">
+            <label className="field__label" htmlFor="provider-model">
+              Model
+            </label>
+            <div className="model-input-row">
+              <input
+                className="input"
+                id="provider-model"
+                name="model"
+                type="text"
+                maxLength={120}
+                required
+                autoComplete="off"
+                spellCheck={false}
+                value={model}
+                aria-invalid={errors.model ? 'true' : undefined}
+                placeholder="gemini-2.5-flash"
+                onChange={(event) => {
+                  setModel(event.target.value);
+                  clearError('model');
+                }}
+              />
+              <button
+                type="button"
+                id="import-models-btn"
+                className="btn btn--outline btn--sm model-import-btn"
+                disabled={importingModels || submitting}
+                aria-expanded={modelPanelOpen}
+                onClick={() => {
+                  void handleImportModels();
+                }}
+              >
+                <Download size={13} aria-hidden="true" />
+                {importingModels ? 'Mengambil...' : 'Impor Model'}
+              </button>
+            </div>
+            <p className="field__hint">
+              Ketik manual atau klik <strong>Impor Model</strong> untuk mengambil daftar langsung
+              dari endpoint <code>/models</code>.
+            </p>
+
+            {modelImportError ? (
+              <p className="form-error model-import-error" id="model-import-error" role="alert">
+                {modelImportError}
+              </p>
+            ) : null}
+
+            {modelPanelOpen ? (
+              <div className="model-picker" aria-label="Pilihan model dari endpoint">
+                <div className="model-picker__head">
+                  <label className="model-picker__search" htmlFor="model-picker-filter">
+                    <Search size={13} aria-hidden="true" />
+                    <input
+                      id="model-picker-filter"
+                      type="search"
+                      value={modelFilter}
+                      placeholder="Cari ID model..."
+                      autoComplete="off"
+                      spellCheck={false}
+                      onChange={(event) => setModelFilter(event.target.value)}
+                    />
+                  </label>
+
+                  <div className="model-picker__tools">
+                    <span className="mono model-picker__count tabular-nums">
+                      {filteredModels.length}/{importedModels.length}
+                    </span>
+                    {!isEdit && onCreateBatch && importedModels.length > 1 ? (
+                      <button
+                        type="button"
+                        className={`btn btn--ghost btn--xs model-picker__mode${
+                          multiSelectMode ? ' is-active' : ''
+                        }`}
+                        onClick={() => {
+                          setMultiSelectMode((prev) => !prev);
+                          setSelectedModels([]);
+                        }}
+                      >
+                        {multiSelectMode ? 'Pilih satu' : 'Pilih banyak'}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="model-picker__close"
+                      aria-label="Tutup daftar model"
+                      onClick={() => setModelPanelOpen(false)}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {importedModels.length === 0 ? (
+                  <p className="model-picker__empty">
+                    Endpoint merespons normal, tetapi tidak ada model yang terdaftar. Ketik ID model
+                    secara manual di kolom atas.
+                  </p>
+                ) : filteredModels.length === 0 ? (
+                  <p className="model-picker__empty">
+                    Tidak ada model yang cocok dengan kata kunci &ldquo;{modelFilter}&rdquo;.
+                  </p>
+                ) : multiSelectMode && !isEdit ? (
+                  <div
+                    className="model-picker__list"
+                    role="group"
+                    aria-label="Pilih beberapa model untuk ditambahkan berurutan"
+                  >
+                    {filteredModels.map((modelId) => {
+                      const checked = selectedModels.includes(modelId);
+                      return (
+                        <label
+                          key={modelId}
+                          className={`model-picker__option model-picker__option--check${
+                            checked ? ' is-selected' : ''
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => handleToggleMultiModel(modelId)}
+                          />
+                          <span className="model-picker__id">{modelId}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div
+                    className="model-picker__list"
+                    role="listbox"
+                    aria-label="Daftar model tersedia"
+                  >
+                    {filteredModels.map((modelId) => {
+                      const isCurrent = model.trim() === modelId;
+                      return (
+                        <button
+                          key={modelId}
+                          type="button"
+                          role="option"
+                          aria-selected={isCurrent}
+                          className={`model-picker__option${isCurrent ? ' is-selected' : ''}`}
+                          onClick={() => {
+                            setModel(modelId);
+                            clearError('model');
+                            setModelPanelOpen(false);
+                          }}
+                        >
+                          <span className="model-picker__id">{modelId}</span>
+                          {isCurrent ? (
+                            <Check size={14} className="model-picker__check" aria-hidden="true" />
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {multiSelectMode && !isEdit && onCreateBatch && importedModels.length > 0 ? (
+                  <div className="model-picker__foot">
+                    <span className="mono model-picker__selected-meta tabular-nums">
+                      {selectedModels.length} DIPILIH
+                    </span>
+                    <button
+                      type="button"
+                      id="batch-add-models-btn"
+                      className="btn btn--primary btn--xs"
+                      disabled={selectedModels.length === 0 || submitting}
+                      onClick={() => {
+                        void handleBatchAddSelected();
+                      }}
+                    >
+                      {submitting
+                        ? 'Menambahkan...'
+                        : `Tambahkan Model Terpilih (${selectedModels.length})`}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div className="field">

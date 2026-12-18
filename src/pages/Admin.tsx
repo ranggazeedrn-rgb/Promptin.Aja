@@ -11,7 +11,7 @@ import {
   Search,
   Trash2
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type DragEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { AdminAnalytics, type AdminTrendMode } from '../components/AdminAnalytics';
 import { AppFooter } from '../components/AppFooter';
@@ -172,6 +172,66 @@ export function Admin() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<ProviderDto | null>(null);
+
+  const adminTabsRef = useRef<HTMLElement | null>(null);
+  const adminHasPlacedIndicatorRef = useRef(false);
+  const [adminTabIndicator, setAdminTabIndicator] = useState({
+    left: 0,
+    top: 0,
+    width: 0,
+    ready: false
+  });
+  const [adminTabIndicatorAnimated, setAdminTabIndicatorAnimated] = useState(false);
+
+  useLayoutEffect(() => {
+    const navEl = adminTabsRef.current;
+    if (!navEl) {
+      adminHasPlacedIndicatorRef.current = false;
+      setAdminTabIndicatorAnimated(false);
+      return;
+    }
+
+    const measure = () => {
+      const activeEl = navEl.querySelector<HTMLElement>('.admin-tab.is-active');
+      if (!activeEl) return;
+      setAdminTabIndicator({
+        left: activeEl.offsetLeft,
+        top: activeEl.offsetTop + activeEl.offsetHeight - 2,
+        width: activeEl.offsetWidth,
+        ready: true
+      });
+      if (!adminHasPlacedIndicatorRef.current) {
+        adminHasPlacedIndicatorRef.current = true;
+        window.requestAnimationFrame(() => {
+          setAdminTabIndicatorAnimated(true);
+        });
+      }
+    };
+
+    measure();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(measure);
+      observer.observe(navEl);
+      const activeEl = navEl.querySelector<HTMLElement>('.admin-tab.is-active');
+      if (activeEl) observer.observe(activeEl);
+    }
+
+    window.addEventListener('resize', measure);
+    let cancelled = false;
+    if (document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) measure();
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('resize', measure);
+      observer?.disconnect();
+    };
+  }, [activeTab, providers.length, logs.length]);
 
   const loadAdminData = useCallback(async () => {
     setLoading(true);
@@ -540,6 +600,28 @@ export function Admin() {
     void syncHealth();
   };
 
+  const handleProviderBatchCreate = async (items: ProviderFormInput[]) => {
+    const created: ProviderDto[] = [];
+    let latestStorageMode: StorageMode | undefined;
+    for (const item of items) {
+      const res = await createAdminProvider(item);
+      if (res.provider) {
+        created.push(res.provider);
+      }
+      if (res.storageMode) {
+        latestStorageMode = res.storageMode;
+      }
+    }
+    if (created.length) {
+      setProviders((prev) => [...prev, ...created]);
+      showToast(`${created.length} provider model ditambahkan berurutan.`);
+    }
+    if (latestStorageMode) {
+      setStorageMode(latestStorageMode);
+    }
+    void syncHealth();
+  };
+
   const handleQuotaSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (savingQuota) return;
@@ -726,7 +808,16 @@ export function Admin() {
         </section>
 
         {/* Tab Navigation */}
-        <nav className="admin-tabs" role="tablist" aria-label="Navigasi dashboard admin">
+        <nav className="admin-tabs" ref={adminTabsRef} role="tablist" aria-label="Navigasi dashboard admin">
+          <span
+            className={`admin-tabs__indicator${adminTabIndicatorAnimated ? ' is-animated' : ''}`}
+            style={{
+              transform: `translate3d(${adminTabIndicator.left}px, ${adminTabIndicator.top}px, 0)`,
+              width: `${adminTabIndicator.width}px`,
+              opacity: adminTabIndicator.ready ? 1 : 0
+            }}
+            aria-hidden="true"
+          />
           <button
             type="button"
             role="tab"
@@ -1301,6 +1392,7 @@ export function Admin() {
           provider={editingProvider}
           onClose={() => setDialogOpen(false)}
           onSubmit={handleProviderDialogSubmit}
+          onCreateBatch={handleProviderBatchCreate}
         />
 
         <AppFooter />

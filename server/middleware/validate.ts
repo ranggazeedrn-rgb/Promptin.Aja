@@ -129,6 +129,7 @@ export function validateProviderBaseUrl(rawUrl: unknown): string | null {
     (config.allowLocalProviderUrl && parsed.protocol === 'http:');
 
   if (!allowedProtocol) return null;
+  if (parsed.username || parsed.password) return null;
 
   if (!config.allowLocalProviderUrl && isPrivateOrLoopbackHost(parsed.hostname)) {
     return null;

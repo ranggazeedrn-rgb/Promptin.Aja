@@ -10,13 +10,21 @@ import {
   RotateCcw,
   X
 } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent
+} from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatedHeading } from '../components/AnimatedHeading';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
 import { ExportDialog } from '../components/ExportDialog';
 import { MarkdownView } from '../components/MarkdownView';
+import { PrdCompletionChart } from '../components/PrdCompletionChart';
 import { ProcessingCard } from '../components/ProcessingCard';
 import { StatePanel } from '../components/StatePanel';
 import { usePrdStore } from '../hooks/usePrdStore';
@@ -121,6 +129,15 @@ export function EditorPRD() {
   const [chatFollowUp, setChatFollowUp] = useState('');
   const chatInputRef = useRef<HTMLInputElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const tabsRef = useRef<HTMLElement | null>(null);
+  const hasPlacedIndicatorRef = useRef(false);
+  const [tabIndicator, setTabIndicator] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    ready: boolean;
+  }>({ left: 0, top: 0, width: 0, ready: false });
+  const [tabIndicatorAnimated, setTabIndicatorAnimated] = useState(false);
 
   const storePrd = !isSample && queryId ? findPrd(queryId) : null;
   const prd = isSample ? samplePrd : storePrd;
@@ -266,6 +283,65 @@ export function EditorPRD() {
     void loadTasksForCurrentPrd();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, prd?.id, taskCacheKey]);
+
+  const tasksCountForTabs = prd
+    ? prd.sample
+      ? buildSampleTaskPrompts(prd).length
+      : tasksByKey[taskCacheKey]?.length ?? 0
+    : 0;
+  const displaySectionsLenForTabs = prd
+    ? (viewedVersionForTasks ? viewedVersionForTasks.sections : prd.sections).length
+    : 0;
+
+  useLayoutEffect(() => {
+    const navEl = tabsRef.current;
+    if (!navEl) {
+      hasPlacedIndicatorRef.current = false;
+      setTabIndicatorAnimated(false);
+      return;
+    }
+
+    const measure = () => {
+      const activeEl = navEl.querySelector<HTMLElement>('.prd-tab.is-active');
+      if (!activeEl) return;
+      setTabIndicator({
+        left: activeEl.offsetLeft,
+        top: activeEl.offsetTop + activeEl.offsetHeight - 2,
+        width: activeEl.offsetWidth,
+        ready: true
+      });
+      if (!hasPlacedIndicatorRef.current) {
+        hasPlacedIndicatorRef.current = true;
+        window.requestAnimationFrame(() => {
+          setTabIndicatorAnimated(true);
+        });
+      }
+    };
+
+    measure();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(measure);
+      observer.observe(navEl);
+      const activeEl = navEl.querySelector<HTMLElement>('.prd-tab.is-active');
+      if (activeEl) observer.observe(activeEl);
+    }
+
+    window.addEventListener('resize', measure);
+    let cancelled = false;
+    if (document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) measure();
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('resize', measure);
+      observer?.disconnect();
+    };
+  }, [activeTab, prd?.id, tasksCountForTabs, displaySectionsLenForTabs]);
 
   if (loadingById && !prd) {
     return (
@@ -695,6 +771,20 @@ export function EditorPRD() {
     showToast('Progres checklist direset.');
   };
 
+  const handleSelectSectionFromChart = (sectionId: PrdSectionId) => {
+    setActiveJumpId(sectionId);
+    setActiveTab('prd');
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        const target = rootRef.current?.querySelector<HTMLElement>(`#sec-${sectionId}`);
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          target.focus({ preventScroll: true });
+        }
+      });
+    });
+  };
+
   return (
     <div className="app-main prd-workspace-main" ref={rootRef}>
       <div className="app-wrap">
@@ -786,7 +876,13 @@ export function EditorPRD() {
             </div>
           </div>
 
-          <nav className="prd-tabs" role="tablist" aria-label="Tampilan proyek PRD">
+          <PrdCompletionChart
+            sections={displaySections}
+            baselineSections={prd.versions[0]?.sections}
+            onSelectSection={handleSelectSectionFromChart}
+          />
+
+          <nav className="prd-tabs" ref={tabsRef} role="tablist" aria-label="Tampilan proyek PRD">
             <button
               type="button"
               role="tab"
@@ -829,6 +925,16 @@ export function EditorPRD() {
                 <span className="mono prd-tab__count tabular-nums">{tasks.length}</span>
               ) : null}
             </button>
+
+            <span
+              className={`prd-tabs__indicator${tabIndicatorAnimated ? ' is-animated' : ''}`}
+              aria-hidden="true"
+              style={{
+                width: `${tabIndicator.width}px`,
+                transform: `translate3d(${tabIndicator.left}px, ${tabIndicator.top}px, 0)`,
+                opacity: tabIndicator.ready ? 1 : 0
+              }}
+            />
           </nav>
         </header>
 

@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { Router, type Response } from 'express';
 import { testStoredProvider } from '../gateway/index.js';
-import { encryptSecret, maskApiKey } from '../lib/crypto.js';
+import { fetchOpenAICompatibleModels } from '../gateway/openai-client.js';
+import { decryptSecret, encryptSecret, maskApiKey } from '../lib/crypto.js';
 import {
   deleteProviderById,
   getStorageMode,
@@ -110,6 +111,63 @@ adminRouter.post('/admin/providers', async (req: AuthenticatedRequest, res: Resp
   res.status(201).json({
     provider: toPublicProvider(record),
     storageMode: getStorageMode()
+  });
+});
+
+adminRouter.post('/admin/providers/models', async (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as Record<string, unknown> | undefined;
+  const baseUrl = validateProviderBaseUrl(body?.baseUrl);
+  if (!baseUrl) {
+    res.status(400).json({
+      error: 'Base URL harus berupa alamat https:// publik yang valid (localhost dan IP privat ditolak).'
+    });
+    return;
+  }
+
+  let apiKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : '';
+  const providerId = typeof body?.providerId === 'string' ? body.providerId.trim() : '';
+
+  if (!apiKey && providerId) {
+    const store = await readStore({ forceRefresh: true });
+    const existing = store.providers.find((p) => p.id === providerId);
+    if (!existing) {
+      res.status(404).json({ error: 'Provider tidak ditemukan.' });
+      return;
+    }
+    try {
+      apiKey = decryptSecret(existing.apiKeyEncrypted);
+    } catch {
+      res.status(500).json({
+        error: 'API key tersimpan tidak dapat didekripsi. Masukkan API key secara manual.'
+      });
+      return;
+    }
+  }
+
+  if (apiKey.length < 4 || apiKey.length > 300) {
+    res.status(400).json({
+      error: 'API key wajib diisi (4 sampai 300 karakter) untuk mengambil daftar model.'
+    });
+    return;
+  }
+
+  const result = await fetchOpenAICompatibleModels({
+    baseUrl,
+    apiKey,
+    timeoutMs: 15_000
+  });
+
+  if (!result.ok) {
+    res.status(result.statusCode).json({
+      error: result.error || `Gagal mengambil daftar model (HTTP ${result.statusCode}).`,
+      statusCode: result.statusCode
+    });
+    return;
+  }
+
+  res.json({
+    models: result.models,
+    total: result.models.length
   });
 });
 

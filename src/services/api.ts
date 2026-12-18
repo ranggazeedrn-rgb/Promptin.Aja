@@ -239,6 +239,18 @@ export async function fetchAdminLogs(): Promise<{
   });
 }
 
+export async function fetchAdminProviderModels(payload: {
+  baseUrl: string;
+  apiKey?: string;
+  providerId?: string;
+}): Promise<{ models: string[]; total: number }> {
+  return apiFetch<{ models: string[]; total: number }>('/api/admin/providers/models', {
+    method: 'POST',
+    allowAnonymous: false,
+    body: payload
+  });
+}
+
 export async function createAdminProvider(
   input: ProviderFormInput
 ): Promise<{ provider: ProviderDto; storageMode?: StorageMode }> {

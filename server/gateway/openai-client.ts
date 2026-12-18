@@ -1,3 +1,5 @@
+import { validateProviderBaseUrl } from '../middleware/validate.js';
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -31,6 +33,13 @@ export interface OpenAICompatibleResult {
   errorReason?: GatewayErrorReason;
 }
 
+export interface OpenAICompatibleModelsResult {
+  ok: boolean;
+  statusCode: number;
+  models: string[];
+  error?: string;
+}
+
 interface OpenAICompatibleResponseJson {
   choices?: Array<{
     message?: {
@@ -50,6 +59,50 @@ function resolveCompletionsUrl(baseUrl: string): string {
     return clean;
   }
   return `${clean}/chat/completions`;
+}
+
+export function resolveModelsUrl(baseUrl: string): string {
+  let clean = baseUrl.trim().replace(/\/+$/, '');
+  clean = clean.replace(/\/chat\/completions$/i, '').replace(/\/+$/, '');
+  if (/\/models$/i.test(clean)) {
+    return clean;
+  }
+  return `${clean}/models`;
+}
+
+export function normalizeModelList(rawData: unknown): string[] {
+  if (!Array.isArray(rawData)) return [];
+  const unique = new Set<string>();
+  for (const item of rawData) {
+    if (!item || typeof item !== 'object') continue;
+    const rawId = (item as { id?: unknown }).id;
+    if (typeof rawId !== 'string') continue;
+    let cleaned = rawId.trim();
+    if (!cleaned) continue;
+    if (cleaned.startsWith('models/') && cleaned.length > 'models/'.length) {
+      cleaned = cleaned.slice('models/'.length);
+    }
+    if (cleaned.length < 1 || cleaned.length > 120) continue;
+    if (!/^[a-zA-Z0-9._:/-]+$/.test(cleaned)) continue;
+    unique.add(cleaned);
+  }
+  return Array.from(unique).sort((a, b) => a.localeCompare(b, 'en'));
+}
+
+function formatModelFetchError(statusCode: number): string {
+  if (statusCode === 401 || statusCode === 403) {
+    return `API key ditolak oleh endpoint provider (HTTP ${statusCode}). Periksa API key dan izin akses.`;
+  }
+  if (statusCode === 404) {
+    return 'Endpoint /models tidak ditemukan pada Base URL ini (HTTP 404). Periksa kembali Base URL.';
+  }
+  if (statusCode === 429) {
+    return 'Batas permintaan endpoint /models tercapai (HTTP 429). Coba lagi sebentar.';
+  }
+  if (statusCode >= 500) {
+    return `Server provider sedang bermasalah saat mengambil daftar model (HTTP ${statusCode}).`;
+  }
+  return `Gagal mengambil daftar model dari provider (HTTP ${statusCode}).`;
 }
 
 function classifyUpstreamError(statusCode: number, rawText: string): GatewayErrorReason {
@@ -198,4 +251,108 @@ export async function callOpenAICompatible(
     return executeOnce(url, params, false);
   }
   return first;
+}
+
+export async function fetchOpenAICompatibleModels(params: {
+  baseUrl: string;
+  apiKey: string;
+  timeoutMs?: number;
+}): Promise<OpenAICompatibleModelsResult> {
+  const timeoutMs = params.timeoutMs ?? 15_000;
+  let targetUrl = resolveModelsUrl(params.baseUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    let response = await fetch(targetUrl, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${params.apiKey}`
+      },
+      redirect: 'manual',
+      signal: controller.signal
+    });
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      if (!location) {
+        return {
+          ok: false,
+          statusCode: 502,
+          models: [],
+          error: 'Endpoint provider mengembalikan redirect tanpa tujuan yang valid.'
+        };
+      }
+      const nextRaw = new URL(location, targetUrl).toString();
+      const validatedRedirect = validateProviderBaseUrl(nextRaw);
+      if (!validatedRedirect) {
+        return {
+          ok: false,
+          statusCode: 400,
+          models: [],
+          error: 'Redirect ke alamat URL yang tidak diizinkan ditolak demi keamanan.'
+        };
+      }
+      targetUrl = validatedRedirect;
+      response = await fetch(targetUrl, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${params.apiKey}`
+        },
+        redirect: 'error',
+        signal: controller.signal
+      });
+    }
+
+    const rawText = await response.text();
+    if (!response.ok) {
+      return {
+        ok: false,
+        statusCode: response.status,
+        models: [],
+        error: formatModelFetchError(response.status)
+      };
+    }
+
+    let parsed: { data?: unknown } | null = null;
+    try {
+      parsed = JSON.parse(rawText) as { data?: unknown };
+    } catch {
+      return {
+        ok: false,
+        statusCode: 502,
+        models: [],
+        error: 'Respons /models dari provider bukan JSON yang valid.'
+      };
+    }
+
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.data)) {
+      return {
+        ok: false,
+        statusCode: 502,
+        models: [],
+        error: 'Format respons /models tidak sesuai standar OpenAI-compatible (field data tidak ditemukan).'
+      };
+    }
+
+    return {
+      ok: true,
+      statusCode: response.status,
+      models: normalizeModelList(parsed.data)
+    };
+  } catch (error) {
+    const isAbort = error instanceof Error && error.name === 'AbortError';
+    return {
+      ok: false,
+      statusCode: isAbort ? 504 : 502,
+      models: [],
+      error: isAbort
+        ? 'Waktu tunggu habis (15 detik) saat mengambil daftar model dari provider.'
+        : 'Gagal menghubungi endpoint /models provider. Periksa Base URL dan koneksi jaringan.'
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }

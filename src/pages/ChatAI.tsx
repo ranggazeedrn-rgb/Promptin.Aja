@@ -1,8 +1,7 @@
-import { ArrowRight, Check, Copy, RotateCcw, Send, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Copy, RotateCcw, Send } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { AppFooter } from '../components/AppFooter';
-import { AppTopline } from '../components/AppTopline';
+import { Dialog } from '../components/Dialog';
 import { MarkdownView } from '../components/MarkdownView';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
@@ -91,7 +90,7 @@ const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
   }
 ] as const;
 
-const STORAGE_KEY = 'promptin-gemini-chat-v1';
+const STORAGE_KEY = 'promptin-gemini-chat-v2';
 
 interface StoredChatState {
   sessionId: string;
@@ -124,7 +123,7 @@ function loadStoredChat(): StoredChatState {
             ? parsed.customInstruction
             : ROLE_OPTIONS[4].defaultInstruction,
         selectedPrdId: typeof parsed.selectedPrdId === 'string' ? parsed.selectedPrdId : '',
-        messages: Array.isArray(parsed.messages) ? parsed.messages.slice(-40) : []
+        messages: Array.isArray(parsed.messages) ? parsed.messages.slice(-50) : []
       };
     }
   } catch {
@@ -195,7 +194,11 @@ export function ChatAI() {
   const [chatError, setChatError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const [roleModalOpen, setRoleModalOpen] = useState(false);
+  const [prdModalOpen, setPrdModalOpen] = useState(false);
+
   const threadRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const launchedFromRouteRef = useRef(false);
 
   const activeRole = ROLE_OPTIONS.find((r) => r.id === roleId) ?? ROLE_OPTIONS[0];
@@ -213,7 +216,7 @@ export function ChatAI() {
         roleId,
         customInstruction,
         selectedPrdId,
-        messages: messages.slice(-40)
+        messages: messages.slice(-50)
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
@@ -300,7 +303,6 @@ export function ChatAI() {
     if (incomingMsg) {
       void sendMessage(incomingMsg, incomingPrd);
     }
-    // Only trigger once on route handoff arrival
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeState, location.pathname, navigate]);
 
@@ -347,264 +349,325 @@ export function ChatAI() {
   };
 
   return (
-    <div className="app-main">
-      <div className="app-wrap">
-        <AppTopline label="ASISTEN AI" meta={activeRole.modeLabel.toUpperCase()} />
+    <div className="app-main chat-workspace-page">
+      <div className="chat-workspace-wrap">
+        {/* Compact Single-Row Context Top Bar */}
+        <header className="chat-topbar">
+          <div className="chat-topbar__pills">
+            <button
+              type="button"
+              className="chat-pill-btn"
+              onClick={() => setRoleModalOpen(true)}
+              aria-label="Pilih peran asisten"
+            >
+              <span className="mono chat-pill-label">PERAN</span>
+              <span className="chat-pill-val">{activeRole.label} ▾</span>
+            </button>
 
-        <header className="page-head">
-          <h1 className="page-title">
-            Diskusi ide dan PRD secara <em>bertahap.</em>
-          </h1>
-          <p className="page-lede">
-            Lampirkan PRD untuk membedah fitur, atau ubah hasil diskusi langsung menjadi rencana PRD.
-          </p>
+            <button
+              type="button"
+              className="chat-pill-btn"
+              onClick={() => setPrdModalOpen(true)}
+              aria-label="Pilih konteks PRD"
+            >
+              <span className="mono chat-pill-label">PRD</span>
+              <span className="chat-pill-val">
+                {selectedPrd ? truncate(selectedPrd.title, 22) : 'Tanpa PRD'} ▾
+              </span>
+            </button>
+          </div>
+
+          <div className="chat-topbar__actions">
+            <button
+              type="button"
+              className="btn btn--outline btn--xs chat-new-btn"
+              title="Percakapan baru"
+              disabled={sending}
+              onClick={handleResetChat}
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+              <span>Baru</span>
+            </button>
+          </div>
         </header>
 
-        <section className="chat-shell" aria-label="Asisten multi-turn">
-          <aside className="chat-controls" aria-label="Pengaturan peran dan konteks asisten">
-            <div className="chat-control-block">
-              <label className="field__label" htmlFor="chat-prd-context">
-                Konteks PRD yang dibahas
-              </label>
-              <select
-                id="chat-prd-context"
-                className="select chat-context-select"
-                value={selectedPrdId}
-                disabled={sending}
-                onChange={(event) => setSelectedPrdId(event.target.value)}
-              >
-                <option value="">Tanpa konteks PRD (diskusi bebas)</option>
-                <option value="sample">Contoh PRD · {samplePrd.title}</option>
-                {prds.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.title} (v{item.currentVersion})
-                  </option>
-                ))}
-              </select>
-            </div>
+        {/* Scrollable Message Thread */}
+        <div
+          ref={threadRef}
+          className="chat-thread"
+          role="log"
+          aria-live="polite"
+          aria-label="Riwayat percakapan asisten"
+        >
+          {messages.length === 0 ? (
+            <div className="chat-empty">
+              <span className="mono chat-empty__eyebrow">ASISTEN AI · {activeRole.tag}</span>
+              <h2 className="chat-empty__title">
+                Mulai diskusi dengan <em>{activeRole.label}.</em>
+              </h2>
+              <p className="chat-empty__copy">
+                {selectedPrd
+                  ? `Membahas PRD "${selectedPrd.title}". Tanyakan perbaikan fitur, arsitektur, atau ruang lingkup.`
+                  : activeRole.description}
+              </p>
 
-            <div className="chat-control-block">
-              <span className="mono chat-control__eyebrow">PERAN ASISTEN</span>
-              <div className="chat-roles" role="radiogroup" aria-label="Pilih peran asisten">
-                {ROLE_OPTIONS.map((role) => {
-                  const active = role.id === roleId;
-                  return (
-                    <button
-                      key={role.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active ? 'true' : 'false'}
-                      className={`chat-role-card chat-role-card--compact${
-                        active ? ' is-active' : ''
-                      }`}
-                      disabled={sending}
-                      onClick={() => setRoleId(role.id)}
-                    >
-                      <div className="chat-role-card__top">
-                        <span className="chat-role-card__title">{role.label}</span>
-                        <span className="mono chat-role-card__tag">{role.tag}</span>
-                      </div>
-                      <p className="chat-role-card__desc">{role.description}</p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {roleId === 'custom' ? (
-              <div className="chat-control-block">
-                <div className="field">
-                  <label className="field__label" htmlFor="chat-custom-system">
-                    Instruksi peran kustom
-                  </label>
-                  <textarea
-                    id="chat-custom-system"
-                    className="textarea chat-custom-textarea"
-                    rows={3}
-                    maxLength={1500}
-                    value={customInstruction}
-                    onChange={(event) => setCustomInstruction(event.target.value)}
-                    placeholder="Contoh: Kamu adalah QA engineer yang mencari celah validasi dan edge case..."
-                  />
-                </div>
-              </div>
-            ) : null}
-          </aside>
-
-          <div className="chat-panel">
-            <div className="chat-panel__head">
-              <div className="chat-panel__meta">
-                <Sparkles size={16} aria-hidden="true" />
-                <div>
-                  <strong className="chat-panel__role">{activeRole.label}</strong>
-                  <span className="mono chat-panel__model">
-                    {activeRole.modeLabel.toUpperCase()}
-                    {selectedPrd ? ` · KONTEKS: ${selectedPrd.title}` : ''}
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn--outline btn--xs"
-                id="chat-reset"
-                disabled={sending || messages.length === 0}
-                onClick={handleResetChat}
-              >
-                <RotateCcw size={14} aria-hidden="true" />
-                Percakapan baru
-              </button>
-            </div>
-
-            <div
-              ref={threadRef}
-              className="chat-thread"
-              role="log"
-              aria-live="polite"
-              aria-label="Riwayat percakapan asisten"
-            >
-              {messages.length === 0 ? (
-                <div className="chat-empty">
-                  <h2 className="chat-empty__title">
-                    Mulai diskusi dengan <em>{activeRole.label}.</em>
-                  </h2>
-                  <p className="chat-empty__copy">
-                    {selectedPrd
-                      ? `Membahas "${selectedPrd.title}". Tanyakan perbaikan fitur, risiko teknis, atau langkah eksekusi.`
-                      : 'Pilih pertanyaan cepat di bawah atau tulis pertanyaanmu sendiri.'}
-                  </p>
-                  <div className="chat-starters">
-                    {(selectedPrd
-                      ? [
-                          `Review kekurangan dan risiko tersembunyi dari PRD "${selectedPrd.title}".`,
-                          `Pecah fitur Must pada PRD "${selectedPrd.title}" menjadi target rilis minggu pertama.`
-                        ]
-                      : activeRole.starters
-                    ).map((starter) => (
-                      <button
-                        key={starter}
-                        type="button"
-                        className="chat-starter"
-                        disabled={sending}
-                        onClick={() => {
-                          void sendMessage(starter);
-                        }}
-                      >
-                        {starter}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                messages.map((item) => (
-                  <article
-                    key={item.id}
-                    className={`chat-msg chat-msg--${item.role}`}
-                    aria-label={item.role === 'user' ? 'Pesan pengguna' : 'Balasan asisten'}
+              <div className="chat-starters">
+                {(selectedPrd
+                  ? [
+                      `Review kekurangan dan risiko tersembunyi dari PRD "${selectedPrd.title}".`,
+                      `Pecah fitur Must pada PRD "${selectedPrd.title}" menjadi target rilis minggu pertama.`
+                    ]
+                  : activeRole.starters
+                ).map((starter) => (
+                  <button
+                    key={starter}
+                    type="button"
+                    className="chat-starter"
+                    disabled={sending}
+                    onClick={() => {
+                      void sendMessage(starter);
+                    }}
                   >
-                    <div className="chat-msg__head">
-                      <span className="mono chat-msg__author">
-                        {item.role === 'user'
-                          ? 'KAMU'
-                          : `ASISTEN · ${getChatModeLabel(item.thinkingLevel, roleId).toUpperCase()}`}
-                      </span>
-                      <div className="chat-msg__tools">
-                        <span className="mono chat-msg__time tabular-nums">
-                          {formatRelative(item.createdAt)}
-                          {item.latencyMs ? ` · ${item.latencyMs} ms` : ''}
-                        </span>
-                        {item.role === 'model' ? (
-                          <>
-                            <button
-                              type="button"
-                              className="chat-msg__action"
-                              title="Jadikan balasan ini sebagai bahan ide PRD"
-                              onClick={() => handleSendToPrd(item.text)}
-                            >
-                              <span>Jadikan PRD</span>
-                              <ArrowRight size={12} aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              className="chat-msg__copy"
-                              aria-label="Salin balasan asisten"
-                              onClick={() => handleCopyReply(item)}
-                            >
-                              {copiedId === item.id ? (
-                                <Check size={14} aria-hidden="true" />
-                              ) : (
-                                <Copy size={14} aria-hidden="true" />
-                              )}
-                            </button>
-                          </>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="chat-msg__body">
-                      {item.role === 'model' ? (
-                        <MarkdownView content={item.text} />
-                      ) : (
-                        <p className="chat-msg__plain">{item.text}</p>
-                      )}
-                    </div>
-                  </article>
-                ))
-              )}
-
-              {sending ? (
-                <div className="chat-msg chat-msg--model chat-msg--loading" role="status">
-                  <div className="chat-msg__head">
-                    <span className="mono chat-msg__author">
-                      ASISTEN · {activeRole.modeLabel.toUpperCase()}
+                    {starter}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((item) => (
+              <article
+                key={item.id}
+                className={`chat-msg chat-msg--${item.role}`}
+                aria-label={item.role === 'user' ? 'Pesan pengguna' : 'Balasan asisten'}
+              >
+                <div className="chat-msg__head">
+                  <span className="mono chat-msg__author">
+                    {item.role === 'user'
+                      ? 'KAMU'
+                      : `ASISTEN · ${getChatModeLabel(item.thinkingLevel, roleId).toUpperCase()}`}
+                  </span>
+                  <div className="chat-msg__tools">
+                    <span className="mono chat-msg__time tabular-nums">
+                      {formatRelative(item.createdAt)}
+                      {item.latencyMs ? ` · ${item.latencyMs} ms` : ''}
                     </span>
-                  </div>
-                  <div className="inline-loading">
-                    <span className="loading-dots" aria-hidden="true">
-                      <span />
-                      <span />
-                      <span />
-                    </span>
-                    <span className="mono">Menyusun jawaban...</span>
+                    {item.role === 'model' ? (
+                      <>
+                        <button
+                          type="button"
+                          className="chat-msg__action"
+                          title="Jadikan balasan ini sebagai bahan ide PRD"
+                          onClick={() => handleSendToPrd(item.text)}
+                        >
+                          <span>Jadikan PRD</span>
+                          <ArrowRight size={12} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className={`chat-msg__copy${copiedId === item.id ? ' is-copied' : ''}`}
+                          aria-label="Salin balasan asisten"
+                          onClick={() => handleCopyReply(item)}
+                        >
+                          {copiedId === item.id ? (
+                            <>
+                              <Check size={13} aria-hidden="true" />
+                              <span>Tersalin</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={13} aria-hidden="true" />
+                              <span>Salin</span>
+                            </>
+                          )}
+                        </button>
+                      </>
+                    ) : null}
                   </div>
                 </div>
-              ) : null}
-            </div>
+                <div className="chat-msg__body">
+                  {item.role === 'model' ? (
+                    <MarkdownView content={item.text} />
+                  ) : (
+                    <p className="chat-msg__plain">{item.text}</p>
+                  )}
+                </div>
+              </article>
+            ))
+          )}
 
-            {chatError ? (
-              <div className="chat-error" role="alert">
-                <span>{chatError}</span>
+          {sending ? (
+            <div className="chat-msg chat-msg--model chat-msg--loading" role="status">
+              <div className="chat-msg__head">
+                <span className="mono chat-msg__author">
+                  ASISTEN · {activeRole.modeLabel.toUpperCase()}
+                </span>
               </div>
-            ) : null}
+              <div className="inline-loading">
+                <span className="loading-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                <span className="mono">Menyusun jawaban...</span>
+              </div>
+            </div>
+          ) : null}
+        </div>
 
-            <form className="chat-composer" onSubmit={handleSubmit} noValidate>
-              <label className="sr-only" htmlFor="chat-input">
-                Tulis pesan untuk asisten AI
+        {chatError ? (
+          <div className="chat-error" role="alert">
+            <span>{chatError}</span>
+          </div>
+        ) : null}
+
+        {/* Streamlined Sticky Input Bar */}
+        <form className="chat-input-bar" onSubmit={handleSubmit} noValidate>
+          <label className="sr-only" htmlFor="chat-input-textarea">
+            Tulis pesan untuk asisten AI
+          </label>
+          <textarea
+            ref={textareaRef}
+            id="chat-input-textarea"
+            className="textarea chat-input-textarea"
+            rows={1}
+            maxLength={4000}
+            value={draft}
+            disabled={sending}
+            onKeyDown={handleKeyDown}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder="Tulis pertanyaan..."
+          />
+          <button
+            type="submit"
+            id="chat-send-btn"
+            className="chat-send-btn"
+            disabled={sending || !draft.trim()}
+            aria-label="Kirim pesan"
+          >
+            <Send size={18} aria-hidden="true" />
+          </button>
+        </form>
+      </div>
+
+      {/* Role Selection Dialog */}
+      <Dialog
+        open={roleModalOpen}
+        onClose={() => setRoleModalOpen(false)}
+        narrow
+        eyebrow="PILIH PERAN ASISTEN"
+        title="Sesuaikan fokus keahlian AI"
+      >
+        <div className="dialog__body dialog-form">
+          <div className="chat-roles-list" role="radiogroup" aria-label="Pilih peran asisten">
+            {ROLE_OPTIONS.map((role) => {
+              const active = role.id === roleId;
+              return (
+                <button
+                  key={role.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active ? 'true' : 'false'}
+                  className={`chat-role-opt${active ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setRoleId(role.id);
+                    setRoleModalOpen(false);
+                    showToast(`Peran diubah ke ${role.label}.`);
+                  }}
+                >
+                  <div className="chat-role-opt__top">
+                    <strong>{role.label}</strong>
+                    <span className="mono chat-role-opt__tag">{role.tag}</span>
+                  </div>
+                  <p className="chat-role-opt__desc">{role.description}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          {roleId === 'custom' ? (
+            <div className="field" style={{ marginTop: '1rem' }}>
+              <label className="field__label" htmlFor="chat-custom-modal-input">
+                Instruksi peran kustom
               </label>
               <textarea
-                id="chat-input"
-                className="textarea chat-composer__input"
-                rows={2}
-                maxLength={4000}
-                value={draft}
-                disabled={sending}
-                onKeyDown={handleKeyDown}
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder="Tulis pertanyaan atau instruksi lanjutan... (Enter untuk kirim, Shift+Enter untuk baris baru)"
+                id="chat-custom-modal-input"
+                className="textarea chat-custom-textarea"
+                rows={3}
+                maxLength={1500}
+                value={customInstruction}
+                onChange={(event) => setCustomInstruction(event.target.value)}
+                placeholder="Contoh: Kamu adalah QA engineer yang mencari celah validasi..."
               />
-              <button
-                type="submit"
-                id="chat-send"
-                className="btn btn--primary btn--sm"
-                disabled={sending || !draft.trim()}
-              >
-                <Send size={15} aria-hidden="true" />
-                {sending ? 'Mengirim...' : 'Kirim'}
-              </button>
-            </form>
-          </div>
-        </section>
+            </div>
+          ) : null}
+        </div>
+      </Dialog>
 
-        <AppFooter />
-      </div>
+      {/* PRD Context Selection Dialog */}
+      <Dialog
+        open={prdModalOpen}
+        onClose={() => setPrdModalOpen(false)}
+        narrow
+        eyebrow="KONTEKS PRD"
+        title="Pilih dokumen PRD untuk dibahas"
+      >
+        <div className="dialog__body dialog-form">
+          <div className="chat-prd-list">
+            <button
+              type="button"
+              className={`chat-prd-opt${!selectedPrdId ? ' is-active' : ''}`}
+              onClick={() => {
+                setSelectedPrdId('');
+                setPrdModalOpen(false);
+                showToast('Konteks PRD dilepas (diskusi bebas).');
+              }}
+            >
+              <div className="chat-prd-opt__main">
+                <strong>Tanpa konteks PRD</strong>
+                <span className="chat-prd-opt__sub">Diskusi umum tanpa dokumen acuan</span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              className={`chat-prd-opt${selectedPrdId === 'sample' ? ' is-active' : ''}`}
+              onClick={() => {
+                setSelectedPrdId('sample');
+                setPrdModalOpen(false);
+                showToast('Contoh PRD dipilih sebagai konteks.');
+              }}
+            >
+              <div className="chat-prd-opt__main">
+                <strong>Contoh PRD · {samplePrd.title}</strong>
+                <span className="chat-prd-opt__sub">Contoh interaktif lengkap dengan 10 bagian</span>
+              </div>
+            </button>
+
+            {prds.map((item) => {
+              const active = selectedPrdId === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`chat-prd-opt${active ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setSelectedPrdId(item.id);
+                    setPrdModalOpen(false);
+                    showToast(`PRD "${item.title}" dipilih sebagai konteks.`);
+                  }}
+                >
+                  <div className="chat-prd-opt__main">
+                    <strong>{item.title}</strong>
+                    <span className="chat-prd-opt__sub">
+                      Versi {item.currentVersion} · {formatRelative(item.updatedAt)}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }
