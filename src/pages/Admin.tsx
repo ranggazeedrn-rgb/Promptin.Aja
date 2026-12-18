@@ -188,7 +188,7 @@ const LOG_KIND_MAP: Record<UsageLogDto['kind'], string> = {
 };
 
 export function Admin() {
-  const { user, signInGoogle, signOut } = useAuth();
+  const { user, redirectPending, redirectError, clearRedirectError, signInGoogle, signOut } = useAuth();
   const { quota, syncHealth, syncQuota } = usePrdStore();
   const { showToast } = useToast();
 
@@ -317,6 +317,7 @@ export function Admin() {
 
   const handleGoogleSignIn = async () => {
     setAuthError(null);
+    clearRedirectError();
     setSigningIn(true);
     try {
       await signInGoogle();
@@ -413,19 +414,23 @@ export function Admin() {
               </>
             }
             copy="Halaman ini dilindungi oleh Firebase Auth dan daftar email admin di server. Masuk dengan akun Google terdaftar untuk mengelola provider AI dan log pemakaian."
-            errorText={authError}
+            errorText={authError || redirectError}
             actions={
               <>
                 <button
                   className="btn btn--primary"
                   type="button"
                   id="admin-google-signin"
-                  disabled={signingIn}
+                  disabled={signingIn || redirectPending}
                   onClick={() => {
                     void handleGoogleSignIn();
                   }}
                 >
-                  {signingIn ? 'Membuka Google...' : 'Masuk dengan Google'}
+                  {redirectPending
+                    ? 'Menyelesaikan proses masuk…'
+                    : signingIn
+                      ? 'Membuka Google...'
+                      : 'Masuk dengan Google'}
                 </button>
                 <Link className="btn btn--outline" to="/buat">
                   Kembali ke Buat PRD

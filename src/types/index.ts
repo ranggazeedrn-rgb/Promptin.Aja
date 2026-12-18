@@ -85,6 +85,7 @@ export interface QuotaStatus {
   remaining: number;
   resetAt: string;
   isAuthenticated?: boolean;
+  isAdmin?: boolean;
   provider?: string | null;
 }
 

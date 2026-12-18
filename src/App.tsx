@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { HashRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
-import { AuthProvider } from './hooks/useAuth';
+import { AuthProvider, useAuth } from './hooks/useAuth';
 import { PrdStoreProvider } from './hooks/usePrdStore';
 import { ToastProvider } from './hooks/useToast';
 import { Admin } from './pages/Admin';
@@ -69,6 +69,7 @@ function routeMatchDesain(pathname: string): string {
 function AppShell() {
   const location = useLocation();
   const mainRef = useRef<HTMLElement | null>(null);
+  const { redirectPending, redirectError, clearRedirectError } = useAuth();
 
   useEffect(() => {
     const title = getPageTitle(location.pathname, location.search);
@@ -95,6 +96,31 @@ function AppShell() {
       </a>
 
       <Header />
+
+      {redirectPending ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-[120] inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-white/95 backdrop-blur border border-[#4338ca]/30 shadow-md text-xs font-medium text-[#171717] max-w-[calc(100vw-2rem)]"
+        >
+          <span className="w-3.5 h-3.5 rounded-full border-2 border-[#4338ca] border-t-transparent animate-spin shrink-0" />
+          <span className="truncate">Menyelesaikan proses masuk…</span>
+        </div>
+      ) : redirectError ? (
+        <div
+          role="alert"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-[120] inline-flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-[#fef2f2] border border-[#fecaca] shadow-md text-xs text-[#991b1b] max-w-[calc(100vw-2rem)]"
+        >
+          <span>{redirectError}</span>
+          <button
+            type="button"
+            onClick={clearRedirectError}
+            className="shrink-0 font-semibold underline hover:text-[#7f1d1d]"
+          >
+            Tutup
+          </button>
+        </div>
+      ) : null}
 
       <main id="konten" tabIndex={-1} ref={mainRef}>
         <ErrorBoundary>

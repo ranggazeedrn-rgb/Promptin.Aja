@@ -631,18 +631,54 @@ adminRouter.post('/admin/skills/import-github', async (req: AuthenticatedRequest
   const customName = cleanInputString(body?.name, 120);
   const active = body?.active === undefined ? true : Boolean(body.active);
 
-  const fetched = await fetchGitHubSkillContent(parsedUrl.value.rawUrl);
-  if (!fetched.ok) {
-    res.status(fetched.statusCode).json({ error: fetched.error });
+  let textContent = '';
+  if (parsedUrl.value.rawUrl) {
+    const fetched = await fetchGitHubSkillContent(parsedUrl.value.rawUrl);
+    if (!fetched.ok) {
+      res.status(fetched.statusCode).json({ error: fetched.error });
+      return;
+    }
+    textContent = fetched.text;
+  } else if (parsedUrl.value.isRepoRoot && parsedUrl.value.owner && parsedUrl.value.repo) {
+    const owner = parsedUrl.value.owner;
+    const repo = parsedUrl.value.repo;
+    const branch = parsedUrl.value.branch || 'main';
+    const altBranch = branch === 'main' ? 'master' : 'main';
+    const candidates = [
+      `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/SKILL.md`,
+      `https://raw.githubusercontent.com/${owner}/${repo}/${altBranch}/SKILL.md`,
+      `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/README.md`,
+      `https://raw.githubusercontent.com/${owner}/${repo}/${altBranch}/README.md`
+    ];
+    let foundText: string | null = null;
+    let lastStatus = 404;
+    let lastError = 'SKILL.md atau README.md tidak ditemukan di root repository.';
+    for (const c of candidates) {
+      const resTry = await fetchGitHubSkillContent(c);
+      if (resTry.ok) {
+        foundText = resTry.text;
+        break;
+      } else {
+        lastStatus = resTry.statusCode;
+        lastError = resTry.error;
+      }
+    }
+    if (!foundText) {
+      res.status(lastStatus).json({ error: `Gagal menemukan SKILL.md / README.md di repository root: ${lastError}` });
+      return;
+    }
+    textContent = foundText;
+  } else {
+    res.status(400).json({ error: 'URL GitHub tidak menyediakan path file skill yang valid.' });
     return;
   }
 
   const skill: SkillRecord = {
     id: `skill-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
-    name: customName.length >= 2 ? customName : parsedUrl.value.suggestedName,
+    name: (customName && customName.length >= 2) ? customName : parsedUrl.value.suggestedName,
     sourceUrl: parsedUrl.value.sourceUrl,
     category: categoryRaw,
-    content: fetched.text,
+    content: textContent,
     active,
     updatedAt: new Date().toISOString()
   };

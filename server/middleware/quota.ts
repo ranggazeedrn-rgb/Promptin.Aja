@@ -13,17 +13,18 @@ function getClientIp(req: AuthenticatedRequest): string {
 }
 
 export async function getQuotaStatusForRequest(req: AuthenticatedRequest): Promise<QuotaStatus> {
+  const isAdmin = Boolean(req.authUser?.isAdmin);
   const uid = req.authUser?.uid || 'anon';
   const ipHash = hashIp(getClientIp(req));
   const snap = await getQuotaSnapshot(uid, ipHash);
   const isAuthenticated = Boolean(req.authUser && !req.authUser.isAnonymous);
-  const baseLimit = snap.limit;
-  const bonusLimit = isAuthenticated ? 2 : 0;
+  const baseLimit = isAdmin ? 999 : snap.limit;
+  const bonusLimit = isAdmin ? 0 : (isAuthenticated ? 2 : 0);
   const limit = baseLimit + bonusLimit;
-  const remaining = Math.max(0, limit - snap.used);
+  const remaining = isAdmin ? 999 : Math.max(0, limit - snap.used);
 
   return {
-    used: snap.used,
+    used: isAdmin ? 0 : snap.used,
     limit,
     baseLimit,
     bonusLimit,
@@ -31,11 +32,16 @@ export async function getQuotaStatusForRequest(req: AuthenticatedRequest): Promi
     resetAt: '00.00 WIB',
     date: snap.date,
     isAuthenticated,
+    isAdmin,
     provider: req.authUser?.provider || (isAuthenticated ? 'google.com' : 'anonymous')
   };
 }
 
 export async function consumeQuotaForRequest(req: AuthenticatedRequest): Promise<QuotaStatus> {
+  const isAdmin = Boolean(req.authUser?.isAdmin);
+  if (isAdmin) {
+    return getQuotaStatusForRequest(req);
+  }
   const uid = req.authUser?.uid || 'anon';
   const ipHash = hashIp(getClientIp(req));
   const snap = await consumeQuotaEntry(uid, ipHash);
@@ -54,6 +60,7 @@ export async function consumeQuotaForRequest(req: AuthenticatedRequest): Promise
     resetAt: '00.00 WIB',
     date: snap.date,
     isAuthenticated,
+    isAdmin: false,
     provider: req.authUser?.provider || (isAuthenticated ? 'google.com' : 'anonymous')
   };
 }
@@ -63,6 +70,9 @@ export async function requireDailyQuota(
   res: Response,
   next: NextFunction
 ): Promise<void> {
+  if (req.authUser?.isAdmin) {
+    return next();
+  }
   try {
     const status = await getQuotaStatusForRequest(req);
     if (status.remaining <= 0) {

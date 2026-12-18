@@ -8,7 +8,7 @@ import type {
   SkillCategory
 } from '../types.js';
 
-export const MAX_SKILL_BYTES = 20 * 1024;
+export const MAX_SKILL_BYTES = 50 * 1024;
 
 export const SKILL_CATEGORIES: readonly SkillCategory[] = [
   'ui-design',
@@ -166,14 +166,18 @@ export function validateModelName(rawModel: unknown): string | null {
 }
 
 export interface ParsedGitHubSkillUrl {
-  rawUrl: string;
+  rawUrl?: string;
+  isRepoRoot?: boolean;
+  owner?: string;
+  repo?: string;
+  branch?: string;
   sourceUrl: string;
   suggestedName: string;
 }
 
 export function isAllowedGitHubSkillHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
-  return lower === 'github.com' || lower === 'raw.githubusercontent.com';
+  return lower === 'github.com' || lower === 'api.github.com' || lower === 'raw.githubusercontent.com';
 }
 
 export function parseAndValidateGitHubSkillUrl(
@@ -182,7 +186,7 @@ export function parseAndValidateGitHubSkillUrl(
   if (typeof rawInput !== 'string') {
     return { ok: false, error: 'URL GitHub wajib diisi.' };
   }
-  const trimmed = rawInput.trim();
+  const trimmed = rawInput.trim().replace(/\.git$/, '');
   if (!trimmed || trimmed.length > 500) {
     return { ok: false, error: 'URL GitHub tidak valid atau terlalu panjang.' };
   }
@@ -205,7 +209,7 @@ export function parseAndValidateGitHubSkillUrl(
   if (!isAllowedGitHubSkillHost(host)) {
     return {
       ok: false,
-      error: 'Hanya URL dari github.com atau raw.githubusercontent.com yang diizinkan.'
+      error: 'Hanya URL dari github.com, api.github.com, atau raw.githubusercontent.com yang diizinkan.'
     };
   }
 
@@ -217,61 +221,136 @@ export function parseAndValidateGitHubSkillUrl(
   const ownerRe = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/;
   const repoRe = /^[a-zA-Z0-9._-]{1,100}$/;
 
-  let rawUrl = '';
-  let fileName = '';
-
   if (host === 'github.com') {
-    // Expected: /<owner>/<repo>/blob/<branch>/<path...>
-    if (segments.length < 5 || segments[2] !== 'blob') {
+    // 1. Repo root: github.com/<owner>/<repo>
+    if (segments.length === 2) {
+      const [owner, repo] = segments;
+      if (!ownerRe.test(owner) || !repoRe.test(repo)) {
+        return { ok: false, error: 'Struktur repository GitHub tidak valid.' };
+      }
       return {
-        ok: false,
-        error:
-          'Gunakan URL file GitHub dengan format github.com/<owner>/<repo>/blob/<branch>/<path>.'
+        ok: true,
+        value: {
+          isRepoRoot: true,
+          owner,
+          repo,
+          sourceUrl: parsed.origin + parsed.pathname,
+          suggestedName: repo.replace(/[-_]+/g, ' ').trim() || 'Skill GitHub'
+        }
       };
     }
-    const [owner, repo, , branch, ...fileParts] = segments;
-    if (!ownerRe.test(owner) || !repoRe.test(repo) || !branch || fileParts.length === 0) {
-      return { ok: false, error: 'Struktur URL file GitHub tidak valid.' };
+
+    // 2. Branch root: github.com/<owner>/<repo>/tree/<branch>
+    if (segments.length >= 4 && segments[2] === 'tree') {
+      const [owner, repo, , branch, ...subParts] = segments;
+      if (!ownerRe.test(owner) || !repoRe.test(repo) || !branch) {
+        return { ok: false, error: 'Struktur URL tree GitHub tidak valid.' };
+      }
+      if (subParts.length === 0) {
+        return {
+          ok: true,
+          value: {
+            isRepoRoot: true,
+            owner,
+            repo,
+            branch,
+            sourceUrl: parsed.origin + parsed.pathname,
+            suggestedName: repo.replace(/[-_]+/g, ' ').trim() || 'Skill GitHub'
+          }
+        };
+      }
+      // If points directly to a file under tree
+      const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${subParts.join('/')}`;
+      const fileName = subParts[subParts.length - 1] || 'skill';
+      let decodedName = fileName;
+      try {
+        decodedName = decodeURIComponent(fileName);
+      } catch {
+        decodedName = fileName;
+      }
+      const baseName = decodedName
+        .replace(/\.(md|markdown|txt)$/i, '')
+        .replace(/[-_]+/g, ' ')
+        .trim()
+        .slice(0, 80);
+      return {
+        ok: true,
+        value: {
+          rawUrl,
+          sourceUrl: parsed.origin + parsed.pathname,
+          suggestedName: baseName || 'Skill GitHub'
+        }
+      };
     }
-    rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${fileParts.join('/')}`;
-    fileName = fileParts[fileParts.length - 1] || 'skill';
-  } else {
-    // raw.githubusercontent.com/<owner>/<repo>/<branch-or-refs>/<path...>
+
+    // 3. Blob file: github.com/<owner>/<repo>/blob/<branch>/<path...>
+    if (segments.length >= 5 && segments[2] === 'blob') {
+      const [owner, repo, , branch, ...fileParts] = segments;
+      if (!ownerRe.test(owner) || !repoRe.test(repo) || !branch || fileParts.length === 0) {
+        return { ok: false, error: 'Struktur URL file GitHub tidak valid.' };
+      }
+      const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${fileParts.join('/')}`;
+      const fileName = fileParts[fileParts.length - 1] || 'skill';
+      let decodedName = fileName;
+      try {
+        decodedName = decodeURIComponent(fileName);
+      } catch {
+        decodedName = fileName;
+      }
+      const baseName = decodedName
+        .replace(/\.(md|markdown|txt)$/i, '')
+        .replace(/[-_]+/g, ' ')
+        .trim()
+        .slice(0, 80);
+      return {
+        ok: true,
+        value: {
+          rawUrl,
+          sourceUrl: parsed.origin + parsed.pathname,
+          suggestedName: baseName || 'Skill GitHub'
+        }
+      };
+    }
+
+    return {
+      ok: false,
+      error: 'Gunakan URL repository GitHub atau URL file Markdown (.md).'
+    };
+  }
+
+  // raw.githubusercontent.com
+  if (host === 'raw.githubusercontent.com') {
     if (segments.length < 4) {
-      return {
-        ok: false,
-        error: 'Format URL raw.githubusercontent.com tidak lengkap.'
-      };
+      return { ok: false, error: 'Format URL raw.githubusercontent.com tidak lengkap.' };
     }
     const [owner, repo, branch, ...fileParts] = segments;
     if (!ownerRe.test(owner) || !repoRe.test(repo) || !branch || fileParts.length === 0) {
       return { ok: false, error: 'Struktur URL raw.githubusercontent.com tidak valid.' };
     }
-    rawUrl = `https://raw.githubusercontent.com/${segments.join('/')}`;
-    fileName = fileParts[fileParts.length - 1] || 'skill';
-  }
-
-  let decodedName = fileName;
-  try {
-    decodedName = decodeURIComponent(fileName);
-  } catch {
-    decodedName = fileName;
-  }
-
-  const baseName = decodedName
-    .replace(/\.(md|markdown|txt)$/i, '')
-    .replace(/[-_]+/g, ' ')
-    .trim()
-    .slice(0, 80);
-
-  return {
-    ok: true,
-    value: {
-      rawUrl,
-      sourceUrl: parsed.origin + parsed.pathname,
-      suggestedName: baseName || 'Skill GitHub'
+    const rawUrl = `https://raw.githubusercontent.com/${segments.join('/')}`;
+    const fileName = fileParts[fileParts.length - 1] || 'skill';
+    let decodedName = fileName;
+    try {
+      decodedName = decodeURIComponent(fileName);
+    } catch {
+      decodedName = fileName;
     }
-  };
+    const baseName = decodedName
+      .replace(/\.(md|markdown|txt)$/i, '')
+      .replace(/[-_]+/g, ' ')
+      .trim()
+      .slice(0, 80);
+    return {
+      ok: true,
+      value: {
+        rawUrl,
+        sourceUrl: parsed.origin + parsed.pathname,
+        suggestedName: baseName || 'Skill GitHub'
+      }
+    };
+  }
+
+  return { ok: false, error: 'URL GitHub tidak dikenali.' };
 }
 
 export function validateSkillTextBuffer(

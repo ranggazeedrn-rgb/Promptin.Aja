@@ -124,6 +124,7 @@ export interface QuotaStatus {
   resetAt: string;
   date: string;
   isAuthenticated: boolean;
+  isAdmin?: boolean;
   provider: string | null;
 }
 
