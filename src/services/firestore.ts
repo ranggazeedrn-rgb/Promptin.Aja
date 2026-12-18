@@ -26,6 +26,8 @@ import {
 } from '../lib/firebase';
 import { sanitizeRoleId, sortChatSessions } from '../lib/chat-storage';
 import type {
+  BridgeDesignSyncState,
+  CanvasFeedbackItem,
   ChatMessageItem,
   ChatSessionRecord,
   HarnessCanvasFrame,
@@ -512,6 +514,11 @@ export function subscribeCanvasFrames(
           width,
           height,
           html: data.html,
+          hasPreviousVersion: Boolean(
+            typeof data.previousHtml === 'string' && data.previousHtml.trim()
+          ),
+          previousUpdatedAt:
+            typeof data.previousUpdatedAt === 'string' ? data.previousUpdatedAt : null,
           source: 'harness',
           createdAt: toIsoString(data.createdAt),
           updatedAt: toIsoString(data.updatedAt)
@@ -531,6 +538,98 @@ export function subscribeCanvasFrames(
         handleFirestoreError(error, OperationType.LIST, framesPath);
       } catch (err) {
         onError?.(err instanceof Error ? err : new Error('Gagal sinkronisasi live frame.'));
+      }
+    }
+  );
+}
+
+export function subscribeCanvasFeedback(
+  prdId: string,
+  onFeedback: (items: CanvasFeedbackItem[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  if (!db || !prdId || prdId === 'sample' || prdId === 'general') {
+    onFeedback([]);
+    return () => {};
+  }
+  const currentUser = auth?.currentUser;
+  if (!currentUser || currentUser.isAnonymous) {
+    onFeedback([]);
+    return () => {};
+  }
+
+  const feedbackPath = `prds/${prdId}/canvasFeedback`;
+  const q = query(collection(db, 'prds', prdId, 'canvasFeedback'), limit(50));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const next: CanvasFeedbackItem[] = [];
+      for (const docSnap of snap.docs) {
+        const data = docSnap.data();
+        if (typeof data.message !== 'string' || !data.message.trim()) continue;
+        next.push({
+          id: typeof data.id === 'string' && data.id ? data.id : docSnap.id,
+          frameId:
+            typeof data.frameId === 'string' && data.frameId.trim() ? data.frameId.trim() : null,
+          message: data.message.trim(),
+          status: data.status === 'resolved' ? 'resolved' : 'open',
+          createdAt: toIsoString(data.createdAt),
+          resolvedAt: typeof data.resolvedAt === 'string' ? data.resolvedAt : null
+        });
+      }
+
+      next.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onFeedback(next);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, feedbackPath);
+      } catch (err) {
+        onError?.(err instanceof Error ? err : new Error('Gagal menyinkronkan catatan revisi.'));
+      }
+    }
+  );
+}
+
+export function subscribeBridgeDesignDoc(
+  prdId: string,
+  onDesignDoc: (state: BridgeDesignSyncState | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  if (!db || !prdId || prdId === 'sample' || prdId === 'general') {
+    return () => {};
+  }
+  const currentUser = auth?.currentUser;
+  if (!currentUser || currentUser.isAnonymous) {
+    return () => {};
+  }
+
+  const designPath = `prds/${prdId}/bridgeMeta/design`;
+  const ref = doc(db, 'prds', prdId, 'bridgeMeta', 'design');
+
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onDesignDoc(null);
+        return;
+      }
+      const data = snap.data();
+      if (typeof data.designMarkdown !== 'string' || !data.designMarkdown.trim()) {
+        return;
+      }
+      onDesignDoc({
+        designMarkdown: data.designMarkdown.trim(),
+        updatedAt: toIsoString(data.updatedAt),
+        updatedBy: data.updatedBy === 'agent' ? 'agent' : 'user'
+      });
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, designPath);
+      } catch (err) {
+        onError?.(err instanceof Error ? err : new Error('Gagal menyinkronkan DESIGN.md live.'));
       }
     }
   );

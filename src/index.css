@@ -11373,7 +11373,104 @@ body:has(.spatial-canvas-overlay) .toast {
   }
 }
 
+/* ==========================================================================
+   Prompt Input Idle Rotating Glow Ring (#/buat & #/chat)
+   ========================================================================== */
 
+@property --glow-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
 
+@keyframes prompt-glow-spin {
+  from {
+    --glow-angle: 0deg;
+  }
+  to {
+    --glow-angle: 360deg;
+  }
+}
+
+.prompt-glow-ring {
+  position: relative;
+  z-index: 1;
+  overflow: visible;
+  isolation: isolate;
+}
+
+.prompt-glow-ring > .studio-card,
+.prompt-glow-ring > .chat-composer-box {
+  position: relative;
+  z-index: 0;
+}
+
+.prompt-glow-ring::before {
+  content: '';
+  position: absolute;
+  inset: -2.5px;
+  border-radius: inherit;
+  padding: 2.5px;
+  pointer-events: none;
+  z-index: 3;
+  background: conic-gradient(
+    from var(--glow-angle),
+    transparent 0deg,
+    rgba(67, 56, 202, 0.9) 65deg,
+    rgba(129, 140, 248, 0.95) 110deg,
+    rgba(192, 132, 252, 0.85) 150deg,
+    transparent 210deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  opacity: 0.9;
+  animation: prompt-glow-spin 8s linear infinite;
+  transition: opacity 0.35s var(--ease);
+}
+
+.prompt-glow-ring::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+  background: conic-gradient(
+    from var(--glow-angle),
+    transparent 0deg,
+    rgba(67, 56, 202, 0.9) 65deg,
+    rgba(129, 140, 248, 0.95) 110deg,
+    rgba(192, 132, 252, 0.85) 150deg,
+    transparent 210deg,
+    transparent 360deg
+  );
+  filter: blur(16px);
+  opacity: 0.75;
+  animation: prompt-glow-spin 8s linear infinite;
+  transition: opacity 0.35s var(--ease);
+}
+
+.prompt-glow-ring:focus-within::before {
+  opacity: 1;
+}
+
+.prompt-glow-ring:focus-within::after {
+  opacity: 0.95;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-glow-ring::before,
+  .prompt-glow-ring::after {
+    animation: none;
+    --glow-angle: 135deg;
+  }
+}
 
 

@@ -36,7 +36,13 @@ export function Syarat() {
           </p>
 
           <p className="font-mono text-xs text-[#737373]">
-            Berlaku untuk layanan Promptin.Aja · Kontak: ranggazeedrn@gmail.com
+            Berlaku untuk layanan Promptin.Aja · Kontak:{' '}
+            <a
+              href="mailto:support@promptinaja.my.id"
+              className="underline underline-offset-4 hover:text-[#4338ca]"
+            >
+              support@promptinaja.my.id
+            </a>
           </p>
         </header>
 
@@ -118,10 +124,10 @@ export function Syarat() {
                 penagihan dapat diajukan dalam 7 hari sejak tanggal transaksi dengan menyertakan
                 bukti pembayaran ke{' '}
                 <a
-                  href="mailto:ranggazeedrn@gmail.com"
+                  href="mailto:support@promptinaja.my.id"
                   className="font-mono text-xs sm:text-sm text-[#4338ca] underline underline-offset-4"
                 >
-                  ranggazeedrn@gmail.com
+                  support@promptinaja.my.id
                 </a>
                 .
               </li>
@@ -142,10 +148,10 @@ export function Syarat() {
               </a>
               , silakan hubungi pengelola melalui{' '}
               <a
-                href="mailto:ranggazeedrn@gmail.com"
+                href="mailto:support@promptinaja.my.id"
                 className="font-mono text-xs sm:text-sm text-[#4338ca] underline underline-offset-4"
               >
-                ranggazeedrn@gmail.com
+                support@promptinaja.my.id
               </a>
               .
             </p>

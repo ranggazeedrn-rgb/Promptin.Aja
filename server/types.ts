@@ -214,6 +214,8 @@ export interface CanvasFrameRecord {
   width: number;
   height: number;
   html: string;
+  previousHtml?: string | null;
+  previousUpdatedAt?: string | null;
   source: 'harness';
   createdAt: string;
   updatedAt: string;
@@ -226,9 +228,33 @@ export interface PublicCanvasFrameDto {
   width: number;
   height: number;
   html: string;
+  hasPreviousVersion?: boolean;
+  previousUpdatedAt?: string | null;
   source: 'harness';
   createdAt: string;
   updatedAt: string;
+}
+
+export type CanvasFeedbackStatus = 'open' | 'resolved';
+
+export interface CanvasFeedbackRecord {
+  id: string;
+  prdId: string;
+  ownerUid: string;
+  frameId: string | null;
+  message: string;
+  status: CanvasFeedbackStatus;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface PublicCanvasFeedbackDto {
+  id: string;
+  frameId: string | null;
+  message: string;
+  status: CanvasFeedbackStatus;
+  createdAt: string;
+  resolvedAt: string | null;
 }
 
 export interface BridgeProjectDto {
@@ -242,4 +268,10 @@ export interface BridgeProjectDto {
   prdMarkdown: string;
   designMarkdown: string;
   frames: PublicCanvasFrameDto[];
+}
+
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
 }

@@ -2,10 +2,13 @@ import { getFirebaseIdToken } from '../lib/firebase';
 import type {
   AdminAiSlotRecord,
   BridgeTokenDto,
+  CanvasFeedbackItem,
+  CanvasFeedbackStatus,
   ChatRoleId,
   ClarifyQuestion,
   DesignStylePreset,
   ExportKind,
+  HarnessCanvasFrame,
   HealthResponse,
   LogSummaryDto,
   OutputConfigDto,
@@ -611,6 +614,61 @@ export async function deleteUserBridgeFrame(
 ): Promise<{ deleted: boolean; frameId: string }> {
   return apiFetch<{ deleted: boolean; frameId: string }>(
     `/api/bridge/user/projects/${encodeURIComponent(prdId)}/frames/${encodeURIComponent(frameId)}`,
+    {
+      method: 'DELETE',
+      allowAnonymous: false
+    }
+  );
+}
+
+export async function revertUserBridgeFrame(
+  prdId: string,
+  frameId: string
+): Promise<{ frame: HarnessCanvasFrame }> {
+  return apiFetch<{ frame: HarnessCanvasFrame }>(
+    `/api/bridge/user/projects/${encodeURIComponent(prdId)}/frames/${encodeURIComponent(frameId)}/revert`,
+    {
+      method: 'POST',
+      allowAnonymous: false
+    }
+  );
+}
+
+export async function createUserCanvasFeedback(
+  prdId: string,
+  payload: { message: string; frameId?: string | null }
+): Promise<{ feedback: CanvasFeedbackItem }> {
+  return apiFetch<{ feedback: CanvasFeedbackItem }>(
+    `/api/bridge/user/projects/${encodeURIComponent(prdId)}/feedback`,
+    {
+      method: 'POST',
+      allowAnonymous: false,
+      body: payload
+    }
+  );
+}
+
+export async function updateUserCanvasFeedback(
+  prdId: string,
+  feedbackId: string,
+  status: CanvasFeedbackStatus
+): Promise<{ feedback: CanvasFeedbackItem }> {
+  return apiFetch<{ feedback: CanvasFeedbackItem }>(
+    `/api/bridge/user/projects/${encodeURIComponent(prdId)}/feedback/${encodeURIComponent(feedbackId)}`,
+    {
+      method: 'PATCH',
+      allowAnonymous: false,
+      body: { status }
+    }
+  );
+}
+
+export async function deleteUserCanvasFeedback(
+  prdId: string,
+  feedbackId: string
+): Promise<{ deleted: boolean; id: string }> {
+  return apiFetch<{ deleted: boolean; id: string }>(
+    `/api/bridge/user/projects/${encodeURIComponent(prdId)}/feedback/${encodeURIComponent(feedbackId)}`,
     {
       method: 'DELETE',
       allowAnonymous: false

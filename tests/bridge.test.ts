@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   BRIDGE_TOKEN_PREFIX,
+  MAX_COMBINED_FRAME_HTML_BYTES,
+  MAX_FEEDBACK_MESSAGE_CHARS,
   MAX_HARNESS_FRAME_HTML_BYTES,
+  MCP_TOOLS,
+  computePreviousHtmlForFrame,
   createBridgeTokenForUser,
   generateBridgeToken,
+  handleBridgeMcpJsonRpc,
   hashBridgeToken,
   listBridgeTokensForUser,
   revokeBridgeTokenForUser,
@@ -12,10 +17,15 @@ import {
   timingSafeHashMatch,
   toPublicBridgeToken,
   toPublicCanvasFrame,
+  validateCanvasFeedbackInput,
   validateCanvasFrameInput,
   validateTokenName,
   verifyBridgeToken
 } from '../server/lib/bridge-store.js';
+import {
+  computeHarnessFramePositions,
+  formatFrameLiveStatus
+} from '../src/lib/spatial-canvas.js';
 
 test('generateBridgeToken creates pa_live_ token, masked prefix, and SHA-256 hash', () => {
   const generated = generateBridgeToken();
@@ -181,4 +191,149 @@ test('bridge token create, list, verify, ownership, and revoke lifecycle works e
   } finally {
     await revokeBridgeTokenForUser(uidA, created.data.record.id).catch(() => {});
   }
+});
+
+test('validateCanvasFeedbackInput validates message bounds and optional frameId', () => {
+  const valid = validateCanvasFeedbackInput({
+    message: '  Perbaiki   kontras tombol CTA  ',
+    frameId: 'desktop-home'
+  });
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.value.message, 'Perbaiki kontras tombol CTA');
+    assert.equal(valid.value.frameId, 'desktop-home');
+  }
+
+  const noFrame = validateCanvasFeedbackInput({ message: 'Rapikan spasi header' });
+  assert.equal(noFrame.ok, true);
+  if (noFrame.ok) {
+    assert.equal(noFrame.value.frameId, null);
+  }
+
+  assert.equal(validateCanvasFeedbackInput({ message: '   ' }).ok, false);
+  assert.equal(
+    validateCanvasFeedbackInput({ message: 'x'.repeat(MAX_FEEDBACK_MESSAGE_CHARS + 1) }).ok,
+    false
+  );
+  assert.equal(
+    validateCanvasFeedbackInput({ message: 'Valid', frameId: '../invalid' }).ok,
+    false
+  );
+});
+
+test('computePreviousHtmlForFrame stores previous version only when within safe size limit', () => {
+  const saved = computePreviousHtmlForFrame(
+    '<h1>v1</h1>',
+    '2026-12-18T00:00:00.000Z',
+    null,
+    null,
+    '<h1>v2</h1>'
+  );
+  assert.equal(saved.previousHtml, '<h1>v1</h1>');
+  assert.equal(saved.previousUpdatedAt, '2026-12-18T00:00:00.000Z');
+
+  const unchanged = computePreviousHtmlForFrame(
+    '<h1>v2</h1>',
+    '2026-12-18T00:01:00.000Z',
+    '<h1>v1</h1>',
+    '2026-12-18T00:00:00.000Z',
+    '<h1>v2</h1>'
+  );
+  assert.equal(unchanged.previousHtml, '<h1>v1</h1>');
+
+  // If old + new would exceed MAX_COMBINED_FRAME_HTML_BYTES, skip storing previousHtml
+  const hugeOld = 'a'.repeat(Math.floor(MAX_COMBINED_FRAME_HTML_BYTES * 0.6));
+  const hugeNew = 'b'.repeat(Math.floor(MAX_COMBINED_FRAME_HTML_BYTES * 0.6));
+  const capped = computePreviousHtmlForFrame(hugeOld, '2026-12-18T00:00:00.000Z', null, null, hugeNew);
+  assert.equal(capped.previousHtml, null);
+});
+
+test('handleBridgeMcpJsonRpc exposes all 6 tools and dispatches tool calls safely', async () => {
+  const initRes = await handleBridgeMcpJsonRpc('uid-1', {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize'
+  });
+  assert.equal(initRes.statusCode, 200);
+  assert.ok(initRes.body && 'result' in initRes.body);
+
+  const notifRes = await handleBridgeMcpJsonRpc('uid-1', {
+    jsonrpc: '2.0',
+    method: 'notifications/initialized'
+  });
+  assert.equal(notifRes.statusCode, 202);
+  assert.equal(notifRes.body, null);
+
+  const listRes = await handleBridgeMcpJsonRpc('uid-1', {
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/list'
+  });
+  assert.equal(listRes.statusCode, 200);
+  const toolNames = MCP_TOOLS.map((t) => t.name);
+  assert.deepEqual(toolNames, [
+    'get_project_blueprint',
+    'push_canvas_frame',
+    'delete_canvas_frame',
+    'list_canvas_feedback',
+    'resolve_canvas_feedback',
+    'update_design_md'
+  ]);
+
+  let capturedCall: { uid: string; toolName: string; args: Record<string, unknown> } | null = null;
+  const callRes = await handleBridgeMcpJsonRpc(
+    'uid-1',
+    {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'resolve_canvas_feedback',
+        arguments: { prdId: 'prd-1', feedbackId: 'fb_123' }
+      }
+    },
+    async (uid, toolName, args) => {
+      capturedCall = { uid, toolName, args };
+      return { ok: true, data: { id: 'fb_123', status: 'resolved' } };
+    }
+  );
+  assert.equal(callRes.statusCode, 200);
+  assert.deepEqual(capturedCall, {
+    uid: 'uid-1',
+    toolName: 'resolve_canvas_feedback',
+    args: { prdId: 'prd-1', feedbackId: 'fb_123' }
+  });
+
+  const unknownTool = await handleBridgeMcpJsonRpc('uid-1', {
+    jsonrpc: '2.0',
+    id: 4,
+    method: 'tools/call',
+    params: { name: 'non_existent_tool', arguments: {} }
+  });
+  assert.equal(unknownTool.statusCode, 200);
+  assert.ok(unknownTool.body && 'error' in unknownTool.body);
+});
+
+test('computeHarnessFramePositions avoids overlapping existing/manual frames and formatFrameLiveStatus formats freshness', () => {
+  const manual = new Set(['frame-a']);
+  const positions = computeHarnessFramePositions(
+    [
+      { frameId: 'frame-a', width: 1280, height: 800 },
+      { frameId: 'frame-b', width: 390, height: 844 },
+      { frameId: 'frame-c', width: 720, height: 540 }
+    ],
+    { 'frame-a': { x: 100, y: 920 } },
+    manual
+  );
+
+  assert.deepEqual(positions['frame-a'], { x: 100, y: 920 });
+  assert.ok(positions['frame-b'].x >= 100 + 1280 + 70 || positions['frame-b'].x + 390 + 70 <= 100);
+  assert.ok(positions['frame-c'].x !== positions['frame-b'].x);
+
+  const now = new Date('2026-12-18T10:00:00.000Z').getTime();
+  assert.equal(
+    formatFrameLiveStatus('2026-12-18T09:59:10.000Z', now),
+    'Live · Diperbarui baru saja'
+  );
+  assert.equal(formatFrameLiveStatus('2026-12-18T09:55:00.000Z', now), 'Live · 5m lalu');
 });

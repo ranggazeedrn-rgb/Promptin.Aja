@@ -123,12 +123,30 @@
         "width": { "type": "integer" },
         "height": { "type": "integer" },
         "html": { "type": "string", "minLength": 1, "maxLength": 153600 },
+        "previousHtml": { "type": "string", "maxLength": 153600 },
+        "previousUpdatedAt": { "type": "string", "format": "date-time" },
         "byteSize": { "type": "integer" },
         "source": { "type": "string", "enum": ["harness"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["frameId", "prdId", "ownerUid", "label", "kind", "width", "height", "html", "source", "updatedAt"]
+    },
+    "CanvasFeedback": {
+      "title": "Live Canvas Revision Feedback",
+      "description": "Bidirectional revision note queued by the canvas owner and resolved by an external agent harness.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prdId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "frameId": { "type": "string", "maxLength": 64 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "resolvedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "prdId", "ownerUid", "message", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -139,6 +157,10 @@
     "/prds/{prdId}/canvasFrames/{frameId}": {
       "schema": { "$ref": "#/entities/CanvasFrame" },
       "description": "Real-time UI/UX frames pushed by external agent harnesses. Readable by PRD owner, written via Admin SDK."
+    },
+    "/prds/{prdId}/canvasFeedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/CanvasFeedback" },
+      "description": "Bidirectional canvas revision queue. Readable by PRD owner, written via Admin SDK."
     },
     "/prdVersions/{versionId}": {
       "schema": { "$ref": "#/entities/PrdVersion" },

@@ -244,7 +244,7 @@ export function Harga() {
             </ul>
 
             <div className="pricing-card__cta">
-              <a className="btn btn--outline btn--block" href="mailto:halo@promptinaja.id">
+              <a className="btn btn--outline btn--block" href="mailto:support@promptinaja.my.id">
                 <Mail size={15} aria-hidden="true" />
                 <span>Hubungi Kami</span>
               </a>
@@ -384,7 +384,7 @@ export function Harga() {
                     </button>
                   ))}
                 {recommendedTier === 'custom' && (
-                  <a className="btn btn--primary" href="mailto:halo@promptinaja.id">
+                  <a className="btn btn--primary" href="mailto:support@promptinaja.my.id">
                     <Mail size={15} aria-hidden="true" />
                     <span>Diskusikan Paket Tim</span>
                   </a>
@@ -430,7 +430,12 @@ export function Harga() {
             <div className="pricing-faq-item">
               <h3 className="pricing-faq-q">Bagaimana jika kebutuhan tim saya melampaui kuota?</h3>
               <p className="pricing-faq-a">
-                Kamu dapat menghubungi kami lewat halo@promptinaja.id. Kami siap mengatur kuota harian yang lebih besar, multi-seat, maupun integrasi API key milik timmu sendiri.
+                Kamu dapat menghubungi kami lewat{' '}
+                <a className="inline-link" href="mailto:support@promptinaja.my.id">
+                  support@promptinaja.my.id
+                </a>
+                . Kami siap mengatur kuota harian yang lebih besar, multi-seat, maupun integrasi API
+                key milik timmu sendiri.
               </p>
             </div>
           </div>

@@ -141,8 +141,23 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      match /canvasFeedback/{feedbackId} {
+        allow get: if isSignedIn()
+          && isValidId(prdId)
+          && isValidId(feedbackId)
+          && get(/databases/$(database)/documents/prds/$(prdId)).data.ownerAnonId == request.auth.uid;
+        allow list: if isSignedIn()
+          && isValidId(prdId)
+          && get(/databases/$(database)/documents/prds/$(prdId)).data.ownerAnonId == request.auth.uid;
+        allow write: if false;
+      }
+
       match /bridgeMeta/{docId} {
-        allow read, write: if false;
+        allow get: if isSignedIn()
+          && isValidId(prdId)
+          && isValidId(docId)
+          && get(/databases/$(database)/documents/prds/$(prdId)).data.ownerAnonId == request.auth.uid;
+        allow list, write: if false;
       }
     }
 

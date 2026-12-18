@@ -2,9 +2,10 @@ import { Check, Copy } from 'lucide-react';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { copyText } from '../lib/clipboard';
 
-function renderInline(text: string): ReactNode[] {
+export function renderInline(text: string): ReactNode[] {
   const parts: ReactNode[] = [];
-  const tokenRegex = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  const tokenRegex =
+    /(`[^`\n]+`|\*\*\*(?!\s)((?:(?!\*\*\*).)+?)(?<!\s)\*\*\*|\*\*(?!\s)((?:`[^`\n]+`|\*(?!\s)[^*\n]+?(?<!\s)\*|(?:(?!\*\*).))+?)(?<!\s)\*\*|\*(?!\s)((?:`[^`\n]+`|(?:(?!\*).))+?)(?<!\s)\*|(?<![\w])_([^_\n\s](?:[^_\n]*?[^_\n\s])?)_(?![\w]))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null = tokenRegex.exec(text);
   let keyCounter = 0;
@@ -13,14 +14,26 @@ function renderInline(text: string): ReactNode[] {
     if (match.index > lastIndex) {
       parts.push(<Fragment key={`t-${keyCounter++}`}>{text.slice(lastIndex, match.index)}</Fragment>);
     }
+
     const token = match[0];
     if (token.startsWith('`') && token.endsWith('`')) {
       parts.push(<code key={`c-${keyCounter++}`}>{token.slice(1, -1)}</code>);
-    } else if (token.startsWith('**') && token.endsWith('**')) {
-      parts.push(<strong key={`b-${keyCounter++}`}>{token.slice(2, -2)}</strong>);
+    } else if (match[2] !== undefined) {
+      parts.push(
+        <strong key={`bi-${keyCounter++}`}>
+          <em>{renderInline(match[2])}</em>
+        </strong>
+      );
+    } else if (match[3] !== undefined) {
+      parts.push(<strong key={`b-${keyCounter++}`}>{renderInline(match[3])}</strong>);
+    } else if (match[4] !== undefined) {
+      parts.push(<em key={`i-${keyCounter++}`}>{renderInline(match[4])}</em>);
+    } else if (match[5] !== undefined) {
+      parts.push(<em key={`ui-${keyCounter++}`}>{renderInline(match[5])}</em>);
     } else {
       parts.push(<Fragment key={`f-${keyCounter++}`}>{token}</Fragment>);
     }
+
     lastIndex = match.index + token.length;
     match = tokenRegex.exec(text);
   }

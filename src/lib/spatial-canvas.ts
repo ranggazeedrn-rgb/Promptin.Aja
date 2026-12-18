@@ -279,3 +279,83 @@ export function extractUxSummaryFromPrd(
     uxNotes: uxNotes.slice(0, 4)
   };
 }
+
+export interface HarnessLayoutInput {
+  frameId: string;
+  width: number;
+  height: number;
+}
+
+export function computeHarnessFramePositions(
+  frames: ReadonlyArray<HarnessLayoutInput>,
+  existingPositions: Record<string, ArtboardPosition>,
+  manualIds?: ReadonlySet<string>
+): Record<string, ArtboardPosition> {
+  const next: Record<string, ArtboardPosition> = {};
+  const placedBoxes: CanvasBoundingBox[] = [];
+  const gap = 70;
+  const rowY = 920;
+
+  // Keep manually dragged or already-positioned frames first
+  for (const frame of frames) {
+    const existing = existingPositions[frame.frameId];
+    if (existing && (manualIds?.has(frame.frameId) || existingPositions[frame.frameId])) {
+      next[frame.frameId] = existing;
+      placedBoxes.push({
+        x: existing.x,
+        y: existing.y,
+        width: frame.width,
+        height: frame.height
+      });
+    }
+  }
+
+  // Place new frames side-by-side without overlapping any existing/manual frame
+  for (const frame of frames) {
+    if (next[frame.frameId]) continue;
+    let candidateX = 0;
+    const candidateY = rowY;
+    let collision = true;
+    while (collision) {
+      collision = false;
+      for (const box of placedBoxes) {
+        const xOverlap =
+          candidateX < box.x + box.width + gap && candidateX + frame.width + gap > box.x;
+        const yOverlap =
+          candidateY < box.y + box.height + gap && candidateY + frame.height + gap > box.y;
+        if (xOverlap && yOverlap) {
+          candidateX = box.x + box.width + gap;
+          collision = true;
+          break;
+        }
+      }
+    }
+    const pos = { x: candidateX, y: candidateY };
+    next[frame.frameId] = pos;
+    placedBoxes.push({
+      x: pos.x,
+      y: pos.y,
+      width: frame.width,
+      height: frame.height
+    });
+  }
+
+  return next;
+}
+
+export function formatFrameLiveStatus(updatedAt: string, nowMs = Date.now()): string {
+  const ts = new Date(updatedAt).getTime();
+  if (!Number.isFinite(ts)) return 'Live';
+  const diffMs = Math.max(0, nowMs - ts);
+  if (diffMs <= 90_000) {
+    return 'Live · Diperbarui baru saja';
+  }
+  if (diffMs < 3_600_000) {
+    const mins = Math.max(1, Math.round(diffMs / 60_000));
+    return `Live · ${mins}m lalu`;
+  }
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `Live · ${hh}:${mm}`;
+}

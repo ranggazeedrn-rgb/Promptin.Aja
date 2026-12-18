@@ -1131,69 +1131,71 @@ export function ChatAI() {
                 </div>
               ) : null}
 
-              <form className="chat-composer-box" onSubmit={handleSubmit} noValidate>
-                <div className="chat-composer-box__context flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {selectedPrd ? (
-                      <div className="chat-context-pill">
-                        <FileText size={13} aria-hidden="true" />
-                        <span className="chat-context-pill__text">
-                          Konteks: <strong>{truncate(selectedPrd.title, 38)}</strong>
-                        </span>
+              <div className="prompt-glow-ring rounded-[var(--radius-lg)]">
+                <form className="chat-composer-box" onSubmit={handleSubmit} noValidate>
+                  <div className="chat-composer-box__context flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {selectedPrd ? (
+                        <div className="chat-context-pill">
+                          <FileText size={13} aria-hidden="true" />
+                          <span className="chat-context-pill__text">
+                            Konteks: <strong>{truncate(selectedPrd.title, 38)}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            className="chat-context-pill__clear"
+                            aria-label="Lepas konteks PRD"
+                            onClick={handleDetachPrd}
+                          >
+                            <X size={13} aria-hidden="true" />
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          className="chat-context-pill__clear"
-                          aria-label="Lepas konteks PRD"
-                          onClick={handleDetachPrd}
+                          className="chat-context-add"
+                          onClick={() => setPrdModalOpen(true)}
                         >
-                          <X size={13} aria-hidden="true" />
+                          <FileText size={13} aria-hidden="true" />
+                          <span>Kaitkan PRD</span>
                         </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="chat-context-add"
-                        onClick={() => setPrdModalOpen(true)}
-                      >
-                        <FileText size={13} aria-hidden="true" />
-                        <span>Kaitkan PRD</span>
-                      </button>
-                    )}
+                      )}
+                    </div>
+                    <ModelSelector compact align="right" />
                   </div>
-                  <ModelSelector compact align="right" />
-                </div>
 
-                <div className="chat-composer-box__row">
-                  <label className="sr-only" htmlFor="chat-input-textarea">
-                    Tulis pesan untuk asisten AI
-                  </label>
-                  <textarea
-                    ref={textareaRef}
-                    id="chat-input-textarea"
-                    className="chat-input-textarea"
-                    rows={1}
-                    maxLength={4000}
-                    value={draft}
-                    disabled={sending}
-                    onKeyDown={handleKeyDown}
-                    onChange={(event) => setDraft(event.target.value)}
-                    placeholder={
-                      selectedPrd
-                        ? `Tanyakan apa saja tentang "${truncate(selectedPrd.title, 30)}"...`
-                        : 'Tulis ide, pertanyaan produk, atau instruksi...'
-                    }
-                  />
-                  <button
-                    type="submit"
-                    id="chat-send-btn"
-                    className="chat-send-btn"
-                    disabled={sending || !draft.trim()}
-                    aria-label="Kirim pesan"
-                  >
-                    <Send size={17} aria-hidden="true" />
-                  </button>
-                </div>
-              </form>
+                  <div className="chat-composer-box__row">
+                    <label className="sr-only" htmlFor="chat-input-textarea">
+                      Tulis pesan untuk asisten AI
+                    </label>
+                    <textarea
+                      ref={textareaRef}
+                      id="chat-input-textarea"
+                      className="chat-input-textarea"
+                      rows={1}
+                      maxLength={4000}
+                      value={draft}
+                      disabled={sending}
+                      onKeyDown={handleKeyDown}
+                      onChange={(event) => setDraft(event.target.value)}
+                      placeholder={
+                        selectedPrd
+                          ? `Tanyakan apa saja tentang "${truncate(selectedPrd.title, 30)}"...`
+                          : 'Tulis ide, pertanyaan produk, atau instruksi...'
+                      }
+                    />
+                    <button
+                      type="submit"
+                      id="chat-send-btn"
+                      className="chat-send-btn"
+                      disabled={sending || !draft.trim()}
+                      aria-label="Kirim pesan"
+                    >
+                      <Send size={17} aria-hidden="true" />
+                    </button>
+                  </div>
+                </form>
+              </div>
             </div>
           </div>
         </section>

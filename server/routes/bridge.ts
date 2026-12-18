@@ -1,20 +1,29 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import {
+  BRIDGE_TOKEN_PREFIX,
+  createBridgeFeedback,
   createBridgeTokenForUser,
   deleteBridgeCanvasFrame,
+  deleteBridgeFeedback,
   getBridgeProject,
+  handleBridgeMcpJsonRpc,
+  listBridgeFeedback,
   listBridgeTokensForUser,
+  revertBridgeCanvasFrame,
   revokeBridgeTokenForUser,
   saveBridgeDesignDoc,
+  updateBridgeFeedbackStatus,
   upsertBridgeCanvasFrame,
   verifyBridgeToken
 } from '../lib/bridge-store.js';
+import { verifyFirebaseBearerToken } from '../lib/firebase-auth.js';
 import {
   extractBearerToken,
   requireAuth,
   requireNonAnonymousAuth,
   type AuthenticatedRequest
 } from '../middleware/auth.js';
+import type { CanvasFeedbackStatus } from '../types.js';
 
 interface BridgeAgentRequest extends Request {
   bridgeAuth?: {
@@ -125,17 +134,48 @@ bridgeRouter.delete(
 
 bridgeRouter.put(
   '/projects/:prdId/design',
-  requireAuth,
-  requireNonAnonymousAuth,
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: Request, res: Response) => {
     const prdId = String(req.params.prdId || '').trim();
-    const body = req.body as Record<string, unknown> | undefined;
+    const rawToken = extractBearerToken(req);
+    if (!rawToken) {
+      res.status(401).json({
+        error: 'Header Authorization Bearer (sesi user atau token pa_live_) wajib disertakan.'
+      });
+      return;
+    }
+
+    let uid = '';
+    let updatedBy: 'user' | 'agent' = 'user';
+
     try {
-      const result = await saveBridgeDesignDoc(
-        prdId,
-        req.authUser!.uid,
-        body?.designMarkdown
-      );
+      if (rawToken.startsWith(BRIDGE_TOKEN_PREFIX)) {
+        const verified = await verifyBridgeToken(rawToken);
+        if (!verified) {
+          res.status(401).json({ error: 'Token Harness tidak valid atau sudah dicabut.' });
+          return;
+        }
+        uid = verified.uid;
+        updatedBy = 'agent';
+      } else {
+        const authUser = await verifyFirebaseBearerToken(rawToken);
+        if (authUser.isAnonymous) {
+          res.status(403).json({
+            error: 'Silakan login dengan akun Google, GitHub, atau Email untuk menyinkronkan DESIGN.md.'
+          });
+          return;
+        }
+        uid = authUser.uid;
+        updatedBy = 'user';
+      }
+    } catch {
+      res.status(401).json({ error: 'Token otorisasi tidak valid atau kedaluwarsa.' });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown> | undefined;
+    const content = body?.designMarkdown ?? body?.content ?? body?.markdown;
+    try {
+      const result = await saveBridgeDesignDoc(prdId, uid, content, updatedBy);
       if (!result.ok) {
         res.status(result.status).json({ error: result.error });
         return;
@@ -144,6 +184,27 @@ bridgeRouter.put(
     } catch (error) {
       console.error('[Bridge Save Design Doc Error]', error instanceof Error ? error.message : 'unknown');
       res.status(503).json({ error: 'Gagal menyinkronkan DESIGN.md ke Bridge.' });
+    }
+  }
+);
+
+bridgeRouter.post(
+  '/user/projects/:prdId/frames/:frameId/revert',
+  requireAuth,
+  requireNonAnonymousAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const prdId = String(req.params.prdId || '').trim();
+    const frameId = String(req.params.frameId || '').trim();
+    try {
+      const result = await revertBridgeCanvasFrame(prdId, req.authUser!.uid, frameId);
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ frame: result.data });
+    } catch (error) {
+      console.error('[Bridge User Revert Frame Error]', error instanceof Error ? error.message : 'unknown');
+      res.status(503).json({ error: 'Gagal mengembalikan versi frame sebelumnya.' });
     }
   }
 );
@@ -165,6 +226,75 @@ bridgeRouter.delete(
     } catch (error) {
       console.error('[Bridge User Delete Frame Error]', error instanceof Error ? error.message : 'unknown');
       res.status(503).json({ error: 'Gagal menghapus frame dari canvas.' });
+    }
+  }
+);
+
+bridgeRouter.post(
+  '/user/projects/:prdId/feedback',
+  requireAuth,
+  requireNonAnonymousAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const prdId = String(req.params.prdId || '').trim();
+    try {
+      const result = await createBridgeFeedback(prdId, req.authUser!.uid, req.body);
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.status(201).json({ feedback: result.data });
+    } catch (error) {
+      console.error('[Bridge User Create Feedback Error]', error instanceof Error ? error.message : 'unknown');
+      res.status(503).json({ error: 'Gagal mengirim catatan revisi ke Harness.' });
+    }
+  }
+);
+
+bridgeRouter.patch(
+  '/user/projects/:prdId/feedback/:feedbackId',
+  requireAuth,
+  requireNonAnonymousAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const prdId = String(req.params.prdId || '').trim();
+    const feedbackId = String(req.params.feedbackId || '').trim();
+    const body = req.body as Record<string, unknown> | undefined;
+    const status: CanvasFeedbackStatus = body?.status === 'open' ? 'open' : 'resolved';
+    try {
+      const result = await updateBridgeFeedbackStatus(
+        prdId,
+        req.authUser!.uid,
+        feedbackId,
+        status
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ feedback: result.data });
+    } catch (error) {
+      console.error('[Bridge User Update Feedback Error]', error instanceof Error ? error.message : 'unknown');
+      res.status(503).json({ error: 'Gagal memperbarui status catatan revisi.' });
+    }
+  }
+);
+
+bridgeRouter.delete(
+  '/user/projects/:prdId/feedback/:feedbackId',
+  requireAuth,
+  requireNonAnonymousAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const prdId = String(req.params.prdId || '').trim();
+    const feedbackId = String(req.params.feedbackId || '').trim();
+    try {
+      const result = await deleteBridgeFeedback(prdId, req.authUser!.uid, feedbackId);
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json(result.data);
+    } catch (error) {
+      console.error('[Bridge User Delete Feedback Error]', error instanceof Error ? error.message : 'unknown');
+      res.status(503).json({ error: 'Gagal menghapus catatan revisi.' });
     }
   }
 );
@@ -227,6 +357,77 @@ bridgeRouter.delete(
     } catch (error) {
       console.error('[Bridge Delete Frame Error]', error instanceof Error ? error.message : 'unknown');
       res.status(503).json({ error: 'Gagal menghapus frame dari Live Design Canvas.' });
+    }
+  }
+);
+
+bridgeRouter.get(
+  '/projects/:prdId/feedback',
+  requireBridgeToken,
+  async (req: BridgeAgentRequest, res: Response) => {
+    const prdId = String(req.params.prdId || '').trim();
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : 'all';
+    const statusFilter: 'open' | 'resolved' | 'all' =
+      rawStatus === 'open' || rawStatus === 'resolved' ? rawStatus : 'all';
+    try {
+      const result = await listBridgeFeedback(prdId, req.bridgeAuth!.uid, statusFilter);
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ feedback: result.data });
+    } catch (error) {
+      console.error('[Bridge Agent List Feedback Error]', error instanceof Error ? error.message : 'unknown');
+      res.status(503).json({ error: 'Gagal membaca daftar catatan revisi.' });
+    }
+  }
+);
+
+bridgeRouter.patch(
+  '/projects/:prdId/feedback/:feedbackId',
+  requireBridgeToken,
+  async (req: BridgeAgentRequest, res: Response) => {
+    const prdId = String(req.params.prdId || '').trim();
+    const feedbackId = String(req.params.feedbackId || '').trim();
+    const body = req.body as Record<string, unknown> | undefined;
+    const nextStatus: CanvasFeedbackStatus = body?.status === 'open' ? 'open' : 'resolved';
+    try {
+      const result = await updateBridgeFeedbackStatus(
+        prdId,
+        req.bridgeAuth!.uid,
+        feedbackId,
+        nextStatus
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ feedback: result.data });
+    } catch (error) {
+      console.error('[Bridge Agent Update Feedback Error]', error instanceof Error ? error.message : 'unknown');
+      res.status(503).json({ error: 'Gagal memperbarui status catatan revisi.' });
+    }
+  }
+);
+
+bridgeRouter.post(
+  '/mcp',
+  requireBridgeToken,
+  async (req: BridgeAgentRequest, res: Response) => {
+    try {
+      const rpc = await handleBridgeMcpJsonRpc(req.bridgeAuth!.uid, req.body);
+      if (rpc.body === null) {
+        res.status(rpc.statusCode).end();
+        return;
+      }
+      res.status(rpc.statusCode).json(rpc.body);
+    } catch (error) {
+      console.error('[Bridge MCP Error]', error instanceof Error ? error.message : 'unknown');
+      res.status(500).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32603, message: 'Internal MCP bridge error.' }
+      });
     }
   }
 );

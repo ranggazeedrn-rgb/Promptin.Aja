@@ -1,19 +1,23 @@
 import {
   ArrowLeft,
+  Check,
   ChevronDown,
   Copy,
   Download,
   Hand,
   Link2,
   Maximize2,
+  MessageSquarePlus,
   Minus,
   MousePointerClick,
   Palette,
   Plug,
   Plus,
+  RotateCcw,
   Send,
   Sparkles,
-  Trash2
+  Trash2,
+  X
 } from 'lucide-react';
 import {
   useCallback,
@@ -34,7 +38,7 @@ import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
 import { copyText } from '../lib/clipboard';
-import { truncate } from '../lib/formatters';
+import { formatDateTime, truncate } from '../lib/formatters';
 import {
   DESIGN_STYLE_PRESETS,
   buildDesignMarkdown,
@@ -44,8 +48,10 @@ import {
   ARTBOARD_SPECS,
   clampCanvasZoom,
   computeFitCamera,
+  computeHarnessFramePositions,
   extractTokensFromCanvas,
   extractUxSummaryFromPrd,
+  formatFrameLiveStatus,
   getDefaultArtboardPositions,
   MAX_CANVAS_ZOOM,
   MIN_CANVAS_ZOOM,
@@ -56,12 +62,25 @@ import {
   type CanvasBoundingBox
 } from '../lib/spatial-canvas';
 import {
+  createUserCanvasFeedback,
   deleteUserBridgeFrame,
+  deleteUserCanvasFeedback,
   requestCanvasDesign,
-  syncBridgeDesignDoc
+  revertUserBridgeFrame,
+  syncBridgeDesignDoc,
+  updateUserCanvasFeedback
 } from '../services/api';
-import { subscribeCanvasFrames } from '../services/firestore';
-import type { DesignStylePreset, HarnessCanvasFrame, PrdDocument } from '../types';
+import {
+  subscribeBridgeDesignDoc,
+  subscribeCanvasFeedback,
+  subscribeCanvasFrames
+} from '../services/firestore';
+import type {
+  CanvasFeedbackItem,
+  DesignStylePreset,
+  HarnessCanvasFrame,
+  PrdDocument
+} from '../types';
 
 type CanvasArtboardKey = ArtboardId | `harness:${string}`;
 
@@ -153,12 +172,24 @@ export function DesignWorkspace() {
   const [canvasLoading, setCanvasLoading] = useState(false);
   const [canvasError, setCanvasError] = useState<string | null>(null);
 
-  // Harness Bridge live frames & dialogs
+  // Harness Bridge live frames, feedback queue & dialogs
+  const isAuthenticatedUser = Boolean(user && !user.isAnonymous);
   const [harnessFrames, setHarnessFrames] = useState<HarnessCanvasFrame[]>([]);
   const [harnessPositions, setHarnessPositions] = useState<Record<string, ArtboardPosition>>({});
   const [harnessInteractive, setHarnessInteractive] = useState<Record<string, boolean>>({});
   const [harnessDialogOpen, setHarnessDialogOpen] = useState(false);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
+  const [canvasFeedback, setCanvasFeedback] = useState<CanvasFeedbackItem[]>([]);
+  const [feedbackPanelOpen, setFeedbackPanelOpen] = useState(false);
+  const [feedbackTargetFrame, setFeedbackTargetFrame] = useState<{
+    frameId: string;
+    label: string;
+  } | null>(null);
+  const [feedbackDraft, setFeedbackDraft] = useState('');
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [busyFeedbackId, setBusyFeedbackId] = useState<string | null>(null);
+  const [revertingFrameId, setRevertingFrameId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Connection selector popup state
   const [selectorOpen, setSelectorOpen] = useState(false);
@@ -214,6 +245,14 @@ export function DesignWorkspace() {
   harnessFramesRef.current = harnessFrames;
   const harnessPositionsRef = useRef(harnessPositions);
   harnessPositionsRef.current = harnessPositions;
+  const manualHarnessPositionsRef = useRef<Set<string>>(new Set());
+  const lastSyncedDesignMdRef = useRef<string>('');
+  const designMdRef = useRef(designMd);
+  designMdRef.current = designMd;
+  const canvasHtmlRef = useRef(canvasHtml);
+  canvasHtmlRef.current = canvasHtml;
+  const canvasRevisionRef = useRef(canvasRevision);
+  canvasRevisionRef.current = canvasRevision;
   const presetIdRef = useRef(presetId);
   presetIdRef.current = presetId;
 
@@ -318,56 +357,100 @@ export function DesignWorkspace() {
     const defaults = getDefaultArtboardPositions();
     setPositions(defaults);
     setHarnessPositions({});
+    manualHarnessPositionsRef.current.clear();
+    lastSyncedDesignMdRef.current = '';
     fitCanvas(defaults);
   }, [activePrdId, fitCanvas]);
 
-  // Real-time Firestore onSnapshot for external Harness frames
+  // Keep relative "baru saja" freshness label accurate
   useEffect(() => {
-    if (!authReady || !user || user.isAnonymous || !hasRealPrd || !currentPrd?.id) {
+    if (harnessFrames.length === 0) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15_000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [harnessFrames.length]);
+
+  // Real-time Firestore onSnapshot for external Harness frames, feedback queue, and reverse DESIGN.md sync
+  useEffect(() => {
+    if (!authReady || !isAuthenticatedUser || !hasRealPrd || !currentPrd?.id) {
       setHarnessFrames([]);
+      setCanvasFeedback([]);
       return;
     }
 
-    const unsubscribe = subscribeCanvasFrames(
-      currentPrd.id,
+    const prdKey = currentPrd.id;
+    const unsubFrames = subscribeCanvasFrames(
+      prdKey,
       (frames) => {
         setHarnessFrames(frames);
-        setHarnessPositions((prev) => {
-          let cursorX = 0;
-          const next: Record<string, ArtboardPosition> = { ...prev };
-          let changed = false;
-          for (const frame of frames) {
-            if (next[frame.frameId]) {
-              cursorX = Math.max(cursorX, next[frame.frameId].x + frame.width + 70);
-            }
-          }
-          for (const frame of frames) {
-            if (!next[frame.frameId]) {
-              next[frame.frameId] = { x: cursorX, y: 920 };
-              cursorX += frame.width + 70;
-              changed = true;
-            }
-          }
-          return changed ? next : prev;
-        });
+        setHarnessPositions((prev) =>
+          computeHarnessFramePositions(frames, prev, manualHarnessPositionsRef.current)
+        );
       },
       (err) => {
         console.warn('[Harness Live Sync]', err.message);
       }
     );
 
+    const unsubFeedback = subscribeCanvasFeedback(
+      prdKey,
+      (items) => {
+        setCanvasFeedback(items);
+      },
+      (err) => {
+        console.warn('[Harness Feedback Sync]', err.message);
+      }
+    );
+
+    const unsubDesign = subscribeBridgeDesignDoc(
+      prdKey,
+      (state) => {
+        if (!state || !state.designMarkdown) return;
+        const incomingMd = state.designMarkdown.trim();
+        const currentTrimmed = designMdRef.current.trim();
+        if (incomingMd === currentTrimmed) {
+          lastSyncedDesignMdRef.current = incomingMd;
+          return;
+        }
+        if (state.updatedBy === 'agent' || incomingMd !== lastSyncedDesignMdRef.current) {
+          lastSyncedDesignMdRef.current = incomingMd;
+          setDesignMd(incomingMd);
+          saveDesignStateToStorage(prdKey, {
+            designMd: incomingMd,
+            canvasHtml: canvasHtmlRef.current,
+            presetId: presetIdRef.current,
+            canvasRevision: canvasRevisionRef.current,
+            updatedAt: state.updatedAt
+          });
+          if (state.updatedBy === 'agent') {
+            showToast('DESIGN.md diperbarui oleh agent.');
+          }
+        }
+      },
+      (err) => {
+        console.warn('[Harness DESIGN.md Sync]', err.message);
+      }
+    );
+
     return () => {
-      unsubscribe();
+      unsubFrames();
+      unsubFeedback();
+      unsubDesign();
     };
-  }, [authReady, user, hasRealPrd, currentPrd?.id]);
+  }, [authReady, isAuthenticatedUser, hasRealPrd, currentPrd?.id, showToast]);
 
   // Sync active DESIGN.md to Bridge metadata for external agents
   useEffect(() => {
-    if (!authReady || !user || user.isAnonymous || !hasRealPrd || !currentPrd?.id) return;
+    if (!authReady || !isAuthenticatedUser || !hasRealPrd || !currentPrd?.id) return;
     const trimmed = designMd.trim();
-    if (!trimmed) return;
+    if (!trimmed || trimmed === lastSyncedDesignMdRef.current) return;
 
     const timer = window.setTimeout(() => {
+      lastSyncedDesignMdRef.current = trimmed;
       void syncBridgeDesignDoc(currentPrd.id, trimmed).catch(() => {
         // Non-critical background sync
       });
@@ -376,7 +459,7 @@ export function DesignWorkspace() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [authReady, user, hasRealPrd, currentPrd?.id, designMd]);
+  }, [authReady, isAuthenticatedUser, hasRealPrd, currentPrd?.id, designMd]);
 
   // Lock body scroll
   useEffect(() => {
@@ -657,6 +740,7 @@ export function DesignWorkspace() {
       };
       if (drag.id.startsWith('harness:')) {
         const frameId = drag.id.slice('harness:'.length);
+        manualHarnessPositionsRef.current.add(frameId);
         setHarnessPositions((prev) => ({
           ...prev,
           [frameId]: nextPos
@@ -838,6 +922,112 @@ export function DesignWorkspace() {
     a.click();
     URL.revokeObjectURL(url);
     showToast('HTML Canvas diunduh.');
+  };
+
+  const openFeedbackModalForFrame = (frameId?: string, label?: string) => {
+    if (!isAuthenticatedUser) {
+      setAuthDialogOpen(true);
+      return;
+    }
+    if (!hasRealPrd || !currentPrd) {
+      showToast('Simpan atau pilih PRD terlebih dahulu untuk mengirim catatan revisi.');
+      return;
+    }
+    setFeedbackTargetFrame(frameId ? { frameId, label: label || frameId } : null);
+    setFeedbackPanelOpen(true);
+  };
+
+  const handleCreateFeedback = async (message: string, frameId?: string | null) => {
+    const cleanMsg = message.trim();
+    if (!cleanMsg) {
+      showToast('Tulis catatan revisi terlebih dahulu.');
+      return false;
+    }
+    if (!isAuthenticatedUser) {
+      setAuthDialogOpen(true);
+      return false;
+    }
+    if (!hasRealPrd || !currentPrd) {
+      showToast('Simpan atau pilih PRD terlebih dahulu.');
+      return false;
+    }
+    setSubmittingFeedback(true);
+    try {
+      await createUserCanvasFeedback(currentPrd.id, {
+        message: cleanMsg,
+        ...(frameId ? { frameId } : {})
+      });
+      showToast('Catatan revisi dikirim ke antrean Harness.');
+      return true;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengirim catatan revisi.');
+      return false;
+    } finally {
+      setSubmittingFeedback(false);
+    }
+  };
+
+  const handleToggleFeedbackStatus = async (item: CanvasFeedbackItem) => {
+    if (!currentPrd || busyFeedbackId) return;
+    const nextStatus = item.status === 'resolved' ? 'open' : 'resolved';
+    setBusyFeedbackId(item.id);
+    try {
+      await updateUserCanvasFeedback(currentPrd.id, item.id, nextStatus);
+      showToast(
+        nextStatus === 'resolved'
+          ? 'Catatan revisi ditandai selesai.'
+          : 'Catatan revisi dibuka kembali.'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memperbarui status catatan.');
+    } finally {
+      setBusyFeedbackId(null);
+    }
+  };
+
+  const handleDeleteFeedback = async (feedbackId: string) => {
+    if (!currentPrd || busyFeedbackId) return;
+    setBusyFeedbackId(feedbackId);
+    try {
+      await deleteUserCanvasFeedback(currentPrd.id, feedbackId);
+      showToast('Catatan revisi dihapus.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menghapus catatan.');
+    } finally {
+      setBusyFeedbackId(null);
+    }
+  };
+
+  const handleRevertHarnessFrame = async (frame: HarnessCanvasFrame) => {
+    if (!currentPrd || revertingFrameId) return;
+    setRevertingFrameId(frame.frameId);
+    try {
+      await revertUserBridgeFrame(currentPrd.id, frame.frameId);
+      showToast(`Frame "${frame.label}" dikembalikan ke versi sebelumnya.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengembalikan versi frame.');
+    } finally {
+      setRevertingFrameId(null);
+    }
+  };
+
+  const harnessFeedbackMode = harnessFrames.length > 0 && isAuthenticatedUser && hasRealPrd;
+  const openFeedbackCount = useMemo(
+    () => canvasFeedback.filter((item) => item.status === 'open').length,
+    [canvasFeedback]
+  );
+
+  const handleBottomFormSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (harnessFeedbackMode) {
+      if (submittingFeedback) return;
+      const ok = await handleCreateFeedback(canvasRevision, null);
+      if (ok) {
+        setCanvasRevision('');
+      }
+      return;
+    }
+    await handleGenerateDesign(e);
   };
 
   const zoomPct = Math.round(camera.zoom * 100);
@@ -1338,6 +1528,17 @@ export function DesignWorkspace() {
                 <span className="mono spatial-frame__code">{ARTBOARD_SPECS[1].code}</span>
                 <span className="spatial-frame__title">{ARTBOARD_SPECS[1].title}</span>
                 <span className="mono spatial-frame__dim tabular-nums">{ARTBOARD_SPECS[1].dimensions}</span>
+                {isAuthenticatedUser && hasRealPrd ? (
+                  <button
+                    type="button"
+                    className="spatial-frame__interact"
+                    onClick={() => openFeedbackModalForFrame('desktop', ARTBOARD_SPECS[1].title)}
+                    title="Tambah catatan revisi untuk layar Desktop"
+                  >
+                    <MessageSquarePlus size={12} aria-hidden="true" />
+                    <span>Catatan Revisi</span>
+                  </button>
+                ) : null}
                 {canvasHtml ? (
                   <button
                     type="button"
@@ -1417,6 +1618,17 @@ export function DesignWorkspace() {
                 <span className="mono spatial-frame__code">{ARTBOARD_SPECS[2].code}</span>
                 <span className="spatial-frame__title">{ARTBOARD_SPECS[2].title}</span>
                 <span className="mono spatial-frame__dim tabular-nums">{ARTBOARD_SPECS[2].dimensions}</span>
+                {isAuthenticatedUser && hasRealPrd ? (
+                  <button
+                    type="button"
+                    className="spatial-frame__interact"
+                    onClick={() => openFeedbackModalForFrame('mobile', ARTBOARD_SPECS[2].title)}
+                    title="Tambah catatan revisi untuk layar Mobile"
+                  >
+                    <MessageSquarePlus size={12} aria-hidden="true" />
+                    <span>Catatan</span>
+                  </button>
+                ) : null}
                 {canvasHtml ? (
                   <button
                     type="button"
@@ -1552,7 +1764,11 @@ export function DesignWorkspace() {
                   >
                     <span className="mono spatial-frame__code">HARNESS</span>
                     <span className="spatial-frame__title">
-                      {`${frame.label} · ${frame.width} × ${frame.height} · live`}
+                      {`${frame.label} · ${frame.width} × ${frame.height}`}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono text-[0.65rem] px-2 py-0.5 rounded-full bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0] shrink-0 whitespace-nowrap">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#15803d]" />
+                      <span>{formatFrameLiveStatus(frame.updatedAt, nowMs)}</span>
                     </span>
                     <button
                       type="button"
@@ -1569,23 +1785,48 @@ export function DesignWorkspace() {
                       <span>{isInteractive ? 'Interaktif' : 'Mode Pan'}</span>
                     </button>
                     {hasRealPrd && currentPrd ? (
-                      <button
-                        type="button"
-                        className="inline-flex items-center justify-center w-8 h-8 rounded-full border border-[#e5e5e5] bg-white text-[#737373] hover:text-[#b91c1c] hover:border-[#fecaca] transition shrink-0"
-                        title={`Hapus frame ${frame.label}`}
-                        aria-label={`Hapus frame ${frame.label}`}
-                        onClick={() => {
-                          void deleteUserBridgeFrame(currentPrd.id, frame.frameId)
-                            .then(() => showToast(`Frame "${frame.label}" dihapus.`))
-                            .catch((err) =>
-                              showToast(
-                                err instanceof Error ? err.message : 'Gagal menghapus frame.'
-                              )
-                            );
-                        }}
-                      >
-                        <Trash2 size={12} aria-hidden="true" />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="spatial-frame__interact"
+                          onClick={() => openFeedbackModalForFrame(frame.frameId, frame.label)}
+                          title={`Tulis catatan revisi untuk frame ${frame.label}`}
+                        >
+                          <MessageSquarePlus size={12} aria-hidden="true" />
+                          <span>Catatan Revisi</span>
+                        </button>
+                        {frame.hasPreviousVersion ? (
+                          <button
+                            type="button"
+                            disabled={revertingFrameId === frame.frameId}
+                            className="spatial-frame__interact disabled:opacity-50"
+                            onClick={() => void handleRevertHarnessFrame(frame)}
+                            title="Kembalikan frame ke versi sebelum revisi agent"
+                          >
+                            <RotateCcw size={12} aria-hidden="true" />
+                            <span>
+                              {revertingFrameId === frame.frameId ? 'Memulihkan…' : 'Urungkan'}
+                            </span>
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-full border border-[#e5e5e5] bg-white text-[#737373] hover:text-[#b91c1c] hover:border-[#fecaca] transition shrink-0"
+                          title={`Hapus frame ${frame.label}`}
+                          aria-label={`Hapus frame ${frame.label}`}
+                          onClick={() => {
+                            void deleteUserBridgeFrame(currentPrd.id, frame.frameId)
+                              .then(() => showToast(`Frame "${frame.label}" dihapus.`))
+                              .catch((err) =>
+                                showToast(
+                                  err instanceof Error ? err.message : 'Gagal menghapus frame.'
+                                )
+                              );
+                          }}
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                        </button>
+                      </>
                     ) : null}
                   </div>
 
@@ -1606,6 +1847,29 @@ export function DesignWorkspace() {
           </div>
         </div>
       )}
+
+      {/* Open Revision Queue Indicator + Mobile Compact Zoom Pill */}
+      {viewMode === 'canvas' && isAuthenticatedUser && hasRealPrd && (openFeedbackCount > 0 || harnessFrames.length > 0) ? (
+        <button
+          type="button"
+          onClick={() => {
+            setFeedbackTargetFrame(null);
+            setFeedbackPanelOpen(true);
+          }}
+          className={`design-toolbar absolute bottom-[calc(4.65rem+env(safe-area-inset-bottom,0px))] left-3 md:left-1/2 md:-translate-x-1/2 md:bottom-[calc(4.85rem+env(safe-area-inset-bottom,0px))] z-40 inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-full border shadow-[0_8px_24px_rgba(23,23,23,0.08)] text-xs font-medium transition whitespace-nowrap ${
+            openFeedbackCount > 0
+              ? 'bg-[#eef2ff] border-[#c7d2fe] text-[#3730a3] hover:bg-[#e0e7ff]'
+              : 'bg-white/95 backdrop-blur-md border-[#e5e5e5] text-[#171717] hover:border-[#4338ca]'
+          }`}
+        >
+          <MessageSquarePlus size={13} className="shrink-0" aria-hidden="true" />
+          <span>
+            {openFeedbackCount > 0
+              ? `${openFeedbackCount} revisi menunggu`
+              : `Catatan Revisi (${canvasFeedback.length})`}
+          </span>
+        </button>
+      ) : null}
 
       {/* Mobile Compact Floating Zoom & Fit Pill (canvas mode only) */}
       {viewMode === 'canvas' ? (
@@ -1657,7 +1921,7 @@ export function DesignWorkspace() {
       <div className="design-toolbar absolute bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-1.5rem)] max-w-md md:max-w-2xl">
         <form
           className="bg-white/95 backdrop-blur-md border border-[#e5e5e5] rounded-full shadow-[0_12px_32px_rgba(23,23,23,0.10)] p-1 md:p-1.5 flex items-center gap-1 md:gap-1.5"
-          onSubmit={handleGenerateDesign}
+          onSubmit={handleBottomFormSubmit}
           noValidate
         >
           {/* Style Preset + Revision Input + Send */}
@@ -1726,18 +1990,26 @@ export function DesignWorkspace() {
               type="text"
               className="flex-1 min-w-0 h-10 px-2 text-xs sm:text-sm bg-transparent border-0 text-[#171717] focus:outline-none placeholder:text-[#8c8c8c]"
               maxLength={300}
-              disabled={canvasLoading}
+              disabled={canvasLoading || submittingFeedback}
               value={canvasRevision}
               onChange={(e) => setCanvasRevision(e.target.value)}
-              placeholder="Minta revisi desain…"
+              placeholder={
+                harnessFeedbackMode
+                  ? 'Kirim catatan revisi ke antrean Harness…'
+                  : 'Minta revisi desain…'
+              }
               aria-label="Instruksi revisi desain"
             />
 
             <button
               type="submit"
               className="w-10 h-10 shrink-0 rounded-full bg-[#4338ca] text-white flex items-center justify-center hover:bg-[#3730a3] transition disabled:opacity-50"
-              disabled={canvasLoading}
-              aria-label="Kirim instruksi desain"
+              disabled={canvasLoading || submittingFeedback}
+              aria-label={
+                harnessFeedbackMode
+                  ? 'Kirim catatan revisi ke Harness'
+                  : 'Kirim instruksi desain'
+              }
             >
               <Send size={14} aria-hidden="true" />
             </button>
@@ -1786,6 +2058,183 @@ export function DesignWorkspace() {
           ) : null}
         </form>
       </div>
+
+      {/* Bidirectional Revision Feedback Drawer / Modal */}
+      {feedbackPanelOpen && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-[120] flex items-end md:items-center justify-center bg-black/45 backdrop-blur-[2px] md:p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="canvas-feedback-title"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) {
+                  setFeedbackPanelOpen(false);
+                }
+              }}
+            >
+              <div className="w-full md:max-w-lg max-h-[88dvh] flex flex-col bg-[#fcfbf9] text-[#171717] border border-[#e5e5e5] rounded-t-3xl md:rounded-3xl shadow-[0_24px_60px_rgba(23,23,23,0.18)] overflow-hidden">
+                <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-4 border-b border-[#e5e5e5] bg-white">
+                  <div className="min-w-0">
+                    <span className="font-mono text-[0.6875rem] font-medium tracking-[0.06em] text-[#4338ca] uppercase">
+                      ANTREAN REVISI HARNESS
+                    </span>
+                    <h2
+                      id="canvas-feedback-title"
+                      className="font-serif text-xl font-normal text-[#171717] mt-1 leading-tight"
+                    >
+                      Catatan Revisi Kanvas
+                    </h2>
+                    <p className="font-sans text-xs text-[#666666] mt-0.5">
+                      {openFeedbackCount > 0
+                        ? `${openFeedbackCount} revisi menunggu dibaca oleh agent.`
+                        : 'Catatan yang Anda kirim dapat dibaca langsung oleh OpenCode / Claude Code.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFeedbackPanelOpen(false)}
+                    aria-label="Tutup panel catatan revisi"
+                    className="w-11 h-11 shrink-0 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] hover:border-[#171717] flex items-center justify-center text-[#171717] transition"
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))]">
+                  <form
+                    className="bg-white border border-[#e5e5e5] rounded-2xl p-3.5 space-y-2.5"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const ok = await handleCreateFeedback(
+                        feedbackDraft,
+                        feedbackTargetFrame?.frameId ?? null
+                      );
+                      if (ok) {
+                        setFeedbackDraft('');
+                        setFeedbackTargetFrame(null);
+                      }
+                    }}
+                  >
+                    {feedbackTargetFrame ? (
+                      <div className="flex items-center justify-between gap-2 bg-[#eef2ff] border border-[#c7d2fe] rounded-xl px-3 py-1.5">
+                        <span className="font-mono text-[0.6875rem] text-[#3730a3] truncate">
+                          Target frame: {feedbackTargetFrame.label} ({feedbackTargetFrame.frameId})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setFeedbackTargetFrame(null)}
+                          className="text-xs text-[#4338ca] hover:underline shrink-0"
+                        >
+                          Semua frame
+                        </button>
+                      </div>
+                    ) : null}
+
+                    <textarea
+                      rows={3}
+                      maxLength={1500}
+                      value={feedbackDraft}
+                      onChange={(e) => setFeedbackDraft(e.target.value)}
+                      disabled={submittingFeedback}
+                      placeholder="Contoh: Perbesar kontras tombol CTA utama dan rapikan jarak kartu di layar mobile."
+                      className="w-full px-3 py-2.5 rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] text-sm text-[#171717] placeholder:text-[#8c8c8c] focus:outline-none focus:border-[#4338ca] resize-y"
+                    />
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[0.65rem] text-[#737373]">
+                        {feedbackDraft.length}/1500
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={submittingFeedback || !feedbackDraft.trim()}
+                        className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full bg-[#4338ca] text-white text-xs font-medium hover:bg-[#312e81] transition disabled:opacity-50"
+                      >
+                        <Send size={12} aria-hidden="true" />
+                        <span>{submittingFeedback ? 'Mengirim…' : 'Kirim ke Agent'}</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="space-y-2">
+                    {canvasFeedback.length === 0 ? (
+                      <p className="text-xs text-[#666666] text-center py-4 bg-white border border-[#e5e5e5] rounded-2xl">
+                        Belum ada catatan revisi. Tulis catatan di atas atau dari tombol Catatan Revisi pada frame.
+                      </p>
+                    ) : (
+                      canvasFeedback.map((item) => {
+                        const isResolved = item.status === 'resolved';
+                        const isBusy = busyFeedbackId === item.id;
+                        return (
+                          <div
+                            key={item.id}
+                            className={`rounded-2xl border p-3.5 space-y-2 ${
+                              isResolved
+                                ? 'bg-[#f7f5ef] border-[#e5e5e5] opacity-80'
+                                : 'bg-white border-[#e5e5e5]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`font-mono text-[0.625rem] px-2 py-0.5 rounded-full border shrink-0 ${
+                                    isResolved
+                                      ? 'bg-[#ecfdf5] text-[#15803d] border-[#bbf7d0]'
+                                      : 'bg-[#fffbeb] text-[#92400e] border-[#fde68a]'
+                                  }`}
+                                >
+                                  {isResolved ? 'Selesai' : 'Menunggu'}
+                                </span>
+                                {item.frameId ? (
+                                  <code className="font-mono text-[0.65rem] text-[#4338ca] bg-[#eef2ff] px-1.5 py-0.5 rounded truncate">
+                                    {item.frameId}
+                                  </code>
+                                ) : null}
+                              </div>
+                              <span className="font-mono text-[0.625rem] text-[#737373] shrink-0">
+                                {formatDateTime(item.createdAt)}
+                              </span>
+                            </div>
+
+                            <p className="font-sans text-xs sm:text-sm text-[#171717] leading-relaxed select-text">
+                              {item.message}
+                            </p>
+
+                            <div className="flex items-center justify-end gap-2 pt-1">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleToggleFeedbackStatus(item)}
+                                className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#4338ca] transition disabled:opacity-50"
+                              >
+                                {isResolved ? (
+                                  <RotateCcw size={12} aria-hidden="true" />
+                                ) : (
+                                  <Check size={12} aria-hidden="true" />
+                                )}
+                                <span>{isResolved ? 'Buka lagi' : 'Selesai'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleDeleteFeedback(item.id)}
+                                className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-full border border-[#fecaca] bg-white text-xs font-medium text-[#b91c1c] hover:bg-[#fef2f2] transition disabled:opacity-50"
+                              >
+                                <Trash2 size={12} aria-hidden="true" />
+                                <span>Hapus</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
 
       <HarnessBridgeDialog
         open={harnessDialogOpen}

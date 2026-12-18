@@ -31,8 +31,8 @@ export function Footer() {
           <div className="footer-col">
             <span className="mono">KONTAK</span>
             <h3 className="footer-col__title">
-              <a className="footer-col__link" href="mailto:halo@promptinaja.id">
-                halo@promptinaja.id
+              <a className="footer-col__link" href="mailto:support@promptinaja.my.id">
+                support@promptinaja.my.id
               </a>
             </h3>
             <p>

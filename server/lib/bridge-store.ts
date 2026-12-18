@@ -5,21 +5,28 @@ import { config } from '../config.js';
 import type {
   BridgeProjectDto,
   BridgeTokenRecord,
+  CanvasFeedbackRecord,
+  CanvasFeedbackStatus,
   CanvasFrameKind,
   CanvasFrameRecord,
+  McpToolDefinition,
   PrdSection,
   PrdSectionId,
   ProjectTypeId,
   PublicBridgeTokenDto,
+  PublicCanvasFeedbackDto,
   PublicCanvasFrameDto
 } from '../types.js';
 import { getAdminFirestore } from './firebase-auth.js';
 
 export const BRIDGE_TOKEN_PREFIX = 'pa_live_';
 export const MAX_HARNESS_FRAME_HTML_BYTES = 150 * 1024; // 153,600 bytes (150 KB)
+export const MAX_COMBINED_FRAME_HTML_BYTES = 700 * 1024; // Safe ceiling under Firestore 1 MB doc limit
 export const MAX_DESIGN_DOC_BYTES = 100 * 1024;
 export const MAX_TOKENS_PER_USER = 20;
 export const MAX_FRAMES_PER_PRD = 30;
+export const MAX_FEEDBACK_ITEMS_PER_PRD = 50;
+export const MAX_FEEDBACK_MESSAGE_CHARS = 1500;
 
 const VALID_FRAME_KINDS = new Set<CanvasFrameKind>([
   'desktop',
@@ -134,10 +141,56 @@ export function toPublicCanvasFrame(record: CanvasFrameRecord): PublicCanvasFram
     width: record.width,
     height: record.height,
     html: record.html,
+    hasPreviousVersion: Boolean(typeof record.previousHtml === 'string' && record.previousHtml.trim()),
+    previousUpdatedAt: record.previousUpdatedAt ?? null,
     source: 'harness',
     createdAt: record.createdAt,
     updatedAt: record.updatedAt
   };
+}
+
+export function toPublicCanvasFeedback(record: CanvasFeedbackRecord): PublicCanvasFeedbackDto {
+  return {
+    id: record.id,
+    frameId: record.frameId ?? null,
+    message: record.message,
+    status: record.status,
+    createdAt: record.createdAt,
+    resolvedAt: record.resolvedAt ?? null
+  };
+}
+
+export function computePreviousHtmlForFrame(
+  existingHtml: string | null | undefined,
+  existingUpdatedAt: string | null | undefined,
+  existingPreviousHtml: string | null | undefined,
+  existingPreviousUpdatedAt: string | null | undefined,
+  nextHtml: string
+): { previousHtml: string | null; previousUpdatedAt: string | null } {
+  const nextBytes = Buffer.byteLength(nextHtml, 'utf8');
+  if (typeof existingHtml === 'string' && existingHtml.trim().length > 0) {
+    if (existingHtml !== nextHtml) {
+      const combinedBytes = nextBytes + Buffer.byteLength(existingHtml, 'utf8');
+      if (combinedBytes <= MAX_COMBINED_FRAME_HTML_BYTES) {
+        return {
+          previousHtml: existingHtml,
+          previousUpdatedAt: typeof existingUpdatedAt === 'string' ? existingUpdatedAt : null
+        };
+      }
+      return { previousHtml: null, previousUpdatedAt: null };
+    }
+    if (typeof existingPreviousHtml === 'string' && existingPreviousHtml.trim().length > 0) {
+      const combinedBytes = nextBytes + Buffer.byteLength(existingPreviousHtml, 'utf8');
+      if (combinedBytes <= MAX_COMBINED_FRAME_HTML_BYTES) {
+        return {
+          previousHtml: existingPreviousHtml,
+          previousUpdatedAt:
+            typeof existingPreviousUpdatedAt === 'string' ? existingPreviousUpdatedAt : null
+        };
+      }
+    }
+  }
+  return { previousHtml: null, previousUpdatedAt: null };
 }
 
 export function validateTokenName(raw: unknown):
@@ -588,6 +641,9 @@ function mapDocToCanvasFrame(id: string, prdId: string, data: Record<string, unk
     width,
     height,
     html: data.html,
+    previousHtml: typeof data.previousHtml === 'string' ? data.previousHtml : null,
+    previousUpdatedAt:
+      typeof data.previousUpdatedAt === 'string' ? data.previousUpdatedAt : null,
     source: 'harness',
     createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
     updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString()
@@ -676,8 +732,9 @@ export async function getBridgeProject(
 export async function saveBridgeDesignDoc(
   prdId: string,
   uid: string,
-  designMarkdown: unknown
-): Promise<BridgeServiceResult<{ updatedAt: string }>> {
+  designMarkdown: unknown,
+  updatedBy: 'user' | 'agent' = 'user'
+): Promise<BridgeServiceResult<{ updatedAt: string; updatedBy: 'user' | 'agent' }>> {
   if (typeof designMarkdown !== 'string' || !designMarkdown.trim()) {
     return { ok: false, status: 400, error: 'Konten DESIGN.md wajib berupa teks non-kosong.' };
   }
@@ -698,10 +755,11 @@ export async function saveBridgeDesignDoc(
     .set({
       ownerUid: uid,
       designMarkdown: designMarkdown.trim(),
-      updatedAt
+      updatedAt,
+      updatedBy
     });
 
-  return { ok: true, data: { updatedAt } };
+  return { ok: true, data: { updatedAt, updatedBy } };
 }
 
 export async function upsertBridgeCanvasFrame(
@@ -734,10 +792,17 @@ export async function upsertBridgeCanvasFrame(
   }
 
   const nowIso = new Date().toISOString();
+  const existingData = existingSnap.exists ? (existingSnap.data() ?? {}) : {};
   const existingCreatedAt =
-    existingSnap.exists && typeof existingSnap.data()?.createdAt === 'string'
-      ? (existingSnap.data()!.createdAt as string)
-      : nowIso;
+    typeof existingData.createdAt === 'string' ? existingData.createdAt : nowIso;
+
+  const prevState = computePreviousHtmlForFrame(
+    typeof existingData.html === 'string' ? existingData.html : null,
+    typeof existingData.updatedAt === 'string' ? existingData.updatedAt : null,
+    typeof existingData.previousHtml === 'string' ? existingData.previousHtml : null,
+    typeof existingData.previousUpdatedAt === 'string' ? existingData.previousUpdatedAt : null,
+    validated.value.html
+  );
 
   const record: CanvasFrameRecord = {
     id: validated.value.frameId,
@@ -748,6 +813,8 @@ export async function upsertBridgeCanvasFrame(
     width: validated.value.width,
     height: validated.value.height,
     html: validated.value.html,
+    previousHtml: prevState.previousHtml,
+    previousUpdatedAt: prevState.previousUpdatedAt,
     source: 'harness',
     createdAt: existingCreatedAt,
     updatedAt: nowIso
@@ -755,6 +822,46 @@ export async function upsertBridgeCanvasFrame(
 
   await frameRef.set(record);
   return { ok: true, data: toPublicCanvasFrame(record) };
+}
+
+export async function revertBridgeCanvasFrame(
+  prdId: string,
+  uid: string,
+  frameId: string
+): Promise<BridgeServiceResult<PublicCanvasFrameDto>> {
+  if (!isValidFrameId(frameId)) {
+    return { ok: false, status: 400, error: 'frameId tidak valid.' };
+  }
+
+  const owned = await loadOwnedPrdDoc(prdId, uid);
+  if (!owned.ok) return owned;
+
+  const db = getAdminFirestore()!;
+  const frameRef = db.collection('prds').doc(prdId).collection('canvasFrames').doc(frameId);
+  const snap = await frameRef.get();
+  if (!snap.exists) {
+    return { ok: false, status: 404, error: 'Frame tidak ditemukan.' };
+  }
+
+  const mapped = mapDocToCanvasFrame(snap.id, prdId, snap.data() ?? {});
+  if (!mapped) {
+    return { ok: false, status: 404, error: 'Data frame tidak valid.' };
+  }
+  if (!mapped.previousHtml || !mapped.previousHtml.trim()) {
+    return { ok: false, status: 400, error: 'Belum ada versi sebelumnya untuk dikembalikan.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const reverted: CanvasFrameRecord = {
+    ...mapped,
+    html: mapped.previousHtml,
+    previousHtml: null,
+    previousUpdatedAt: null,
+    updatedAt: nowIso
+  };
+
+  await frameRef.set(reverted);
+  return { ok: true, data: toPublicCanvasFrame(reverted) };
 }
 
 export async function deleteBridgeCanvasFrame(
@@ -778,4 +885,504 @@ export async function deleteBridgeCanvasFrame(
 
   await frameRef.delete();
   return { ok: true, data: { deleted: true, frameId } };
+}
+
+// ==========================================
+// Bidirectional Revision Queue (canvasFeedback)
+// ==========================================
+
+export function validateCanvasFeedbackInput(raw: unknown):
+  | { ok: true; value: { message: string; frameId: string | null } }
+  | { ok: false; status: number; error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, status: 400, error: 'Payload catatan revisi wajib berupa objek JSON.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawMessage = typeof obj.message === 'string' ? obj.message.replace(/\s+/g, ' ').trim() : '';
+  if (rawMessage.length === 0) {
+    return { ok: false, status: 400, error: 'Isi catatan revisi tidak boleh kosong.' };
+  }
+  if (rawMessage.length > MAX_FEEDBACK_MESSAGE_CHARS) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Catatan revisi maksimal ${MAX_FEEDBACK_MESSAGE_CHARS} karakter.`
+    };
+  }
+
+  let frameId: string | null = null;
+  if (obj.frameId !== undefined && obj.frameId !== null && obj.frameId !== '') {
+    if (typeof obj.frameId !== 'string' || !isValidFrameId(obj.frameId.trim())) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'frameId opsional wajib berupa 1–64 karakter alfanumerik, "-" atau "_".'
+      };
+    }
+    frameId = obj.frameId.trim();
+  }
+
+  return { ok: true, value: { message: rawMessage, frameId } };
+}
+
+function mapDocToCanvasFeedback(
+  id: string,
+  prdId: string,
+  data: Record<string, unknown>
+): CanvasFeedbackRecord | null {
+  if (typeof data.message !== 'string' || !data.message.trim()) return null;
+  const status: CanvasFeedbackStatus = data.status === 'resolved' ? 'resolved' : 'open';
+  return {
+    id,
+    prdId,
+    ownerUid: typeof data.ownerUid === 'string' ? data.ownerUid : '',
+    frameId: typeof data.frameId === 'string' && data.frameId.trim() ? data.frameId.trim() : null,
+    message: data.message.trim(),
+    status,
+    createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
+    resolvedAt: typeof data.resolvedAt === 'string' ? data.resolvedAt : null
+  };
+}
+
+export async function listBridgeFeedback(
+  prdId: string,
+  uid: string,
+  statusFilter: 'open' | 'resolved' | 'all' = 'all'
+): Promise<BridgeServiceResult<PublicCanvasFeedbackDto[]>> {
+  const owned = await loadOwnedPrdDoc(prdId, uid);
+  if (!owned.ok) return owned;
+
+  const db = getAdminFirestore()!;
+  const snap = await db
+    .collection('prds')
+    .doc(prdId)
+    .collection('canvasFeedback')
+    .limit(MAX_FEEDBACK_ITEMS_PER_PRD)
+    .get();
+
+  const items: CanvasFeedbackRecord[] = [];
+  for (const docSnap of snap.docs) {
+    const mapped = mapDocToCanvasFeedback(docSnap.id, prdId, docSnap.data());
+    if (!mapped) continue;
+    if (statusFilter === 'open' && mapped.status !== 'open') continue;
+    if (statusFilter === 'resolved' && mapped.status !== 'resolved') continue;
+    items.push(mapped);
+  }
+
+  items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return { ok: true, data: items.map(toPublicCanvasFeedback) };
+}
+
+export async function createBridgeFeedback(
+  prdId: string,
+  uid: string,
+  rawInput: unknown
+): Promise<BridgeServiceResult<PublicCanvasFeedbackDto>> {
+  const validated = validateCanvasFeedbackInput(rawInput);
+  if (!validated.ok) {
+    return { ok: false, status: validated.status, error: validated.error };
+  }
+
+  const owned = await loadOwnedPrdDoc(prdId, uid);
+  if (!owned.ok) return owned;
+
+  const db = getAdminFirestore()!;
+  const feedbackCol = db.collection('prds').doc(prdId).collection('canvasFeedback');
+  const existingSnap = await feedbackCol.limit(MAX_FEEDBACK_ITEMS_PER_PRD).get();
+
+  if (existingSnap.size >= MAX_FEEDBACK_ITEMS_PER_PRD) {
+    const resolvedDocs = existingSnap.docs
+      .map((d) => mapDocToCanvasFeedback(d.id, prdId, d.data()))
+      .filter((item): item is CanvasFeedbackRecord => Boolean(item && item.status === 'resolved'))
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+    if (resolvedDocs.length > 0) {
+      await feedbackCol.doc(resolvedDocs[0].id).delete();
+    } else {
+      return {
+        ok: false,
+        status: 400,
+        error: `Batas maksimal ${MAX_FEEDBACK_ITEMS_PER_PRD} catatan revisi terbuka tercapai. Tandai selesai atau hapus catatan lama.`
+      };
+    }
+  }
+
+  const id = `fb_${crypto.randomBytes(8).toString('hex')}`;
+  const nowIso = new Date().toISOString();
+  const record: CanvasFeedbackRecord = {
+    id,
+    prdId,
+    ownerUid: uid,
+    frameId: validated.value.frameId,
+    message: validated.value.message,
+    status: 'open',
+    createdAt: nowIso,
+    resolvedAt: null
+  };
+
+  await feedbackCol.doc(id).set(record);
+  return { ok: true, data: toPublicCanvasFeedback(record) };
+}
+
+export async function updateBridgeFeedbackStatus(
+  prdId: string,
+  uid: string,
+  feedbackId: string,
+  status: CanvasFeedbackStatus
+): Promise<BridgeServiceResult<PublicCanvasFeedbackDto>> {
+  if (!isValidBridgeDocId(feedbackId)) {
+    return { ok: false, status: 400, error: 'ID catatan revisi tidak valid.' };
+  }
+  if (status !== 'open' && status !== 'resolved') {
+    return { ok: false, status: 400, error: 'Status revisi wajib "open" atau "resolved".' };
+  }
+
+  const owned = await loadOwnedPrdDoc(prdId, uid);
+  if (!owned.ok) return owned;
+
+  const db = getAdminFirestore()!;
+  const feedbackRef = db
+    .collection('prds')
+    .doc(prdId)
+    .collection('canvasFeedback')
+    .doc(feedbackId);
+  const snap = await feedbackRef.get();
+  if (!snap.exists) {
+    return { ok: false, status: 404, error: 'Catatan revisi tidak ditemukan.' };
+  }
+
+  const existing = mapDocToCanvasFeedback(snap.id, prdId, snap.data() ?? {});
+  if (!existing) {
+    return { ok: false, status: 404, error: 'Data catatan revisi tidak valid.' };
+  }
+
+  const updated: CanvasFeedbackRecord = {
+    ...existing,
+    status,
+    resolvedAt: status === 'resolved' ? new Date().toISOString() : null
+  };
+
+  await feedbackRef.set(updated);
+  return { ok: true, data: toPublicCanvasFeedback(updated) };
+}
+
+export async function deleteBridgeFeedback(
+  prdId: string,
+  uid: string,
+  feedbackId: string
+): Promise<BridgeServiceResult<{ deleted: true; id: string }>> {
+  if (!isValidBridgeDocId(feedbackId)) {
+    return { ok: false, status: 400, error: 'ID catatan revisi tidak valid.' };
+  }
+
+  const owned = await loadOwnedPrdDoc(prdId, uid);
+  if (!owned.ok) return owned;
+
+  const db = getAdminFirestore()!;
+  const feedbackRef = db
+    .collection('prds')
+    .doc(prdId)
+    .collection('canvasFeedback')
+    .doc(feedbackId);
+  const snap = await feedbackRef.get();
+  if (!snap.exists) {
+    return { ok: false, status: 404, error: 'Catatan revisi tidak ditemukan.' };
+  }
+
+  await feedbackRef.delete();
+  return { ok: true, data: { deleted: true, id: feedbackId } };
+}
+
+// ==========================================
+// Lightweight JSON-RPC 2.0 MCP Server Handler
+// ==========================================
+
+export const MCP_TOOLS: McpToolDefinition[] = [
+  {
+    name: 'get_project_blueprint',
+    description:
+      'Ambil blueprint proyek PRD (prdMarkdown, designMarkdown, metadata, dan daftar frame canvas aktif).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prdId: { type: 'string', description: 'ID proyek PRD dari URL #/desain/:prdId' }
+      },
+      required: ['prdId'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'push_canvas_frame',
+    description:
+      'Kirim atau perbarui 1 frame UI/UX HTML (maks. 150 KB) ke Live Design Canvas secara real-time.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prdId: { type: 'string', description: 'ID proyek PRD' },
+        frameId: { type: 'string', description: 'Slug ID unik frame (alfanumerik, -, _)' },
+        label: { type: 'string', description: 'Nama tampilan frame di atas canvas' },
+        kind: {
+          type: 'string',
+          enum: ['desktop', 'mobile', 'tablet', 'component', 'custom'],
+          description: 'Kategori ukuran viewport frame'
+        },
+        width: { type: 'integer', minimum: 200, maximum: 2400 },
+        height: { type: 'integer', minimum: 200, maximum: 3200 },
+        html: { type: 'string', description: 'Dokumen HTML lengkap (maks. 150 KB)' }
+      },
+      required: ['prdId', 'frameId', 'html'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'delete_canvas_frame',
+    description: 'Hapus 1 frame UI/UX milik proyek dari Live Design Canvas.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prdId: { type: 'string', description: 'ID proyek PRD' },
+        frameId: { type: 'string', description: 'ID frame yang akan dihapus' }
+      },
+      required: ['prdId', 'frameId'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'list_canvas_feedback',
+    description: 'Baca antrean catatan revisi yang ditulis pengguna di Live Design Canvas.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prdId: { type: 'string', description: 'ID proyek PRD' },
+        status: {
+          type: 'string',
+          enum: ['open', 'resolved', 'all'],
+          description: 'Filter status catatan revisi (default: open)'
+        }
+      },
+      required: ['prdId'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'resolve_canvas_feedback',
+    description: 'Tandai catatan revisi sebagai resolved setelah frame diperbarui.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prdId: { type: 'string', description: 'ID proyek PRD' },
+        feedbackId: { type: 'string', description: 'ID catatan revisi' },
+        status: {
+          type: 'string',
+          enum: ['resolved', 'open'],
+          description: 'Status baru (default: resolved)'
+        }
+      },
+      required: ['prdId', 'feedbackId'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'update_design_md',
+    description:
+      'Simpan dan sinkronkan balik DESIGN.md yang sudah disempurnakan agent ke tab DESIGN.md proyek (maks. 100 KB).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prdId: { type: 'string', description: 'ID proyek PRD' },
+        designMarkdown: { type: 'string', description: 'Konten lengkap DESIGN.md' }
+      },
+      required: ['prdId', 'designMarkdown'],
+      additionalProperties: false
+    }
+  }
+];
+
+export type McpToolExecutor = (
+  uid: string,
+  toolName: string,
+  args: Record<string, unknown>
+) => Promise<BridgeServiceResult<unknown>>;
+
+export const defaultMcpToolExecutor: McpToolExecutor = async (uid, toolName, args) => {
+  const prdId = typeof args.prdId === 'string' ? args.prdId.trim() : '';
+  if (!prdId) {
+    return { ok: false, status: 400, error: 'Argumen prdId wajib diisi.' };
+  }
+
+  switch (toolName) {
+    case 'get_project_blueprint':
+      return getBridgeProject(prdId, uid);
+    case 'push_canvas_frame':
+      return upsertBridgeCanvasFrame(prdId, uid, args);
+    case 'delete_canvas_frame': {
+      const frameId = typeof args.frameId === 'string' ? args.frameId.trim() : '';
+      return deleteBridgeCanvasFrame(prdId, uid, frameId);
+    }
+    case 'list_canvas_feedback': {
+      const rawStatus = args.status;
+      const statusFilter: 'open' | 'resolved' | 'all' =
+        rawStatus === 'resolved' || rawStatus === 'all' ? rawStatus : 'open';
+      return listBridgeFeedback(prdId, uid, statusFilter);
+    }
+    case 'resolve_canvas_feedback': {
+      const feedbackId = typeof args.feedbackId === 'string' ? args.feedbackId.trim() : '';
+      const nextStatus: CanvasFeedbackStatus = args.status === 'open' ? 'open' : 'resolved';
+      return updateBridgeFeedbackStatus(prdId, uid, feedbackId, nextStatus);
+    }
+    case 'update_design_md': {
+      const content = args.designMarkdown ?? args.content ?? args.markdown;
+      return saveBridgeDesignDoc(prdId, uid, content, 'agent');
+    }
+    default:
+      return { ok: false, status: 404, error: `Tool MCP "${toolName}" tidak dikenali.` };
+  }
+};
+
+export interface McpJsonRpcResponse {
+  statusCode: number;
+  body: Record<string, unknown> | null;
+}
+
+export async function handleBridgeMcpJsonRpc(
+  uid: string,
+  rawPayload: unknown,
+  executor: McpToolExecutor = defaultMcpToolExecutor
+): Promise<McpJsonRpcResponse> {
+  if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+    return {
+      statusCode: 400,
+      body: {
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request object.' }
+      }
+    };
+  }
+
+  const reqObj = rawPayload as Record<string, unknown>;
+  const hasId = 'id' in reqObj && reqObj.id !== undefined && reqObj.id !== null;
+  const rpcId = hasId ? (reqObj.id as string | number) : null;
+  const method = typeof reqObj.method === 'string' ? reqObj.method.trim() : '';
+
+  if (reqObj.jsonrpc !== '2.0' || !method) {
+    return {
+      statusCode: 400,
+      body: {
+        jsonrpc: '2.0',
+        id: rpcId,
+        error: { code: -32600, message: 'Invalid JSON-RPC 2.0 envelope.' }
+      }
+    };
+  }
+
+  if (method === 'notifications/initialized' || !hasId) {
+    return { statusCode: 202, body: null };
+  }
+
+  if (method === 'initialize') {
+    return {
+      statusCode: 200,
+      body: {
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: {
+          protocolVersion: '2024-11-05',
+          capabilities: { tools: {} },
+          serverInfo: {
+            name: 'promptin-aja-bridge',
+            version: '1.0.0'
+          }
+        }
+      }
+    };
+  }
+
+  if (method === 'ping') {
+    return {
+      statusCode: 200,
+      body: { jsonrpc: '2.0', id: rpcId, result: {} }
+    };
+  }
+
+  if (method === 'tools/list') {
+    return {
+      statusCode: 200,
+      body: {
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: { tools: MCP_TOOLS }
+      }
+    };
+  }
+
+  if (method === 'tools/call') {
+    const params =
+      reqObj.params && typeof reqObj.params === 'object' && !Array.isArray(reqObj.params)
+        ? (reqObj.params as Record<string, unknown>)
+        : null;
+    const toolName = params && typeof params.name === 'string' ? params.name.trim() : '';
+    const args =
+      params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
+        ? (params.arguments as Record<string, unknown>)
+        : {};
+
+    if (!toolName) {
+      return {
+        statusCode: 200,
+        body: {
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32602, message: 'Parameter "name" wajib diisi untuk tools/call.' }
+        }
+      };
+    }
+
+    const isKnownTool = MCP_TOOLS.some((t) => t.name === toolName);
+    if (!isKnownTool) {
+      return {
+        statusCode: 200,
+        body: {
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32602, message: `Tool "${toolName}" tidak ditemukan.` }
+        }
+      };
+    }
+
+    const outcome = await executor(uid, toolName, args);
+    if (!outcome.ok) {
+      return {
+        statusCode: 200,
+        body: {
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: {
+            isError: true,
+            content: [{ type: 'text', text: outcome.error }]
+          }
+        }
+      };
+    }
+
+    return {
+      statusCode: 200,
+      body: {
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: {
+          content: [{ type: 'text', text: JSON.stringify(outcome.data, null, 2) }]
+        }
+      }
+    };
+  }
+
+  return {
+    statusCode: 200,
+    body: {
+      jsonrpc: '2.0',
+      id: rpcId,
+      error: { code: -32601, message: `Method "${method}" tidak didukung.` }
+    }
+  };
 }

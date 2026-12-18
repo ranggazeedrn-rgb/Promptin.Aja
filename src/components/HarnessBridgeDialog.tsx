@@ -51,7 +51,8 @@ export function HarnessBridgeDialog({
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [freshToken, setFreshToken] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<'token' | 'prompt' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'token' | 'rest' | 'mcp' | null>(null);
+  const [docTab, setDocTab] = useState<'rest' | 'mcp'>('rest');
 
   const loadTokens = useCallback(async () => {
     if (!isAuthenticatedUser) {
@@ -97,35 +98,71 @@ export function HarnessBridgeDialog({
   const targetPrdId = hasRealPrd ? prdId : '<PRD_ID>';
   const projectGetUrl = `${PUBLIC_ORIGIN}/api/bridge/projects/${targetPrdId}`;
   const framePostUrl = `${PUBLIC_ORIGIN}/api/bridge/projects/${targetPrdId}/frames`;
+  const feedbackGetUrl = `${PUBLIC_ORIGIN}/api/bridge/projects/${targetPrdId}/feedback?status=open`;
+  const feedbackPatchUrl = `${PUBLIC_ORIGIN}/api/bridge/projects/${targetPrdId}/feedback/<FEEDBACK_ID>`;
+  const designPutUrl = `${PUBLIC_ORIGIN}/api/bridge/projects/${targetPrdId}/design`;
+  const mcpUrl = `${PUBLIC_ORIGIN}/api/bridge/mcp`;
 
-  const harnessInstructions = useMemo(() => {
+  const restInstructions = useMemo(() => {
     const tokenPlaceholder = freshToken || 'pa_live_TOKEN_ANDA';
     return [
       `Hubungkan agent coding ke proyek Promptin.Aja "${prdTitle}" (${targetPrdId}).`,
       '',
-      '1. Ambil PRD.md, DESIGN.md, dan daftar frame yang sudah ada:',
+      '1. Ambil PRD.md, DESIGN.md, dan frame aktif:',
       `curl -s "${projectGetUrl}" \\`,
       `  -H "Authorization: Bearer ${tokenPlaceholder}"`,
       '',
-      '2. Kirim atau perbarui frame UI (desktop / mobile) secara live ke Canvas:',
+      '2. Cek antrean catatan revisi yang terbuka (status=open):',
+      `curl -s "${feedbackGetUrl}" \\`,
+      `  -H "Authorization: Bearer ${tokenPlaceholder}"`,
+      '',
+      '3. Kirim atau perbarui frame UI ke Live Canvas (maks. 150 KB):',
       `curl -s -X POST "${framePostUrl}" \\`,
       `  -H "Authorization: Bearer ${tokenPlaceholder}" \\`,
       '  -H "Content-Type: application/json" \\',
-      '  -d \'{',
-      '    "frameId": "desktop-home",',
-      '    "label": "Desktop Home",',
-      '    "kind": "desktop",',
-      '    "width": 1280,',
-      '    "height": 800,',
-      '    "html": "<!doctype html><html><body><main><h1>Preview Desktop</h1></main></body></html>"',
-      '  }\'',
+      '  -d \'{"frameId":"desktop-home","label":"Desktop Home","kind":"desktop","width":1280,"height":800,"html":"<!doctype html><html><body><main><h1>Preview</h1></main></body></html>"}\'',
       '',
-      'Aturan:',
-      '- Ikuti DESIGN.md & PRD dari endpoint GET sebelum membuat HTML.',
-      '- Kirim HTML lengkap (self-contained) dengan ukuran maksimal 150 KB per frame.',
-      '- Untuk frame mobile gunakan kind "mobile", width 390, height 844, dan frameId berbeda (mis. "mobile-home").'
+      '4. Tandai catatan revisi selesai (resolved) setelah frame diperbarui:',
+      `curl -s -X PATCH "${feedbackPatchUrl}" \\`,
+      `  -H "Authorization: Bearer ${tokenPlaceholder}" \\`,
+      '  -H "Content-Type: application/json" \\',
+      '  -d \'{"status":"resolved"}\'',
+      '',
+      '5. Sinkronkan balik DESIGN.md yang disempurnakan agent (maks. 100 KB):',
+      `curl -s -X PUT "${designPutUrl}" \\`,
+      `  -H "Authorization: Bearer ${tokenPlaceholder}" \\`,
+      '  -H "Content-Type: application/json" \\',
+      '  -d \'{"designMarkdown":"# DESIGN.md\\n\\n..."}\''
     ].join('\n');
-  }, [freshToken, framePostUrl, prdTitle, projectGetUrl, targetPrdId]);
+  }, [
+    designPutUrl,
+    feedbackGetUrl,
+    feedbackPatchUrl,
+    framePostUrl,
+    freshToken,
+    prdTitle,
+    projectGetUrl,
+    targetPrdId
+  ]);
+
+  const mcpConfigJson = useMemo(() => {
+    const tokenPlaceholder = freshToken || 'pa_live_TOKEN_ANDA';
+    return JSON.stringify(
+      {
+        mcpServers: {
+          'promptin-aja': {
+            type: 'http',
+            url: mcpUrl,
+            headers: {
+              Authorization: `Bearer ${tokenPlaceholder}`
+            }
+          }
+        }
+      },
+      null,
+      2
+    );
+  }, [freshToken, mcpUrl]);
 
   const handleCreateToken = async (e: FormEvent) => {
     e.preventDefault();
@@ -165,7 +202,11 @@ export function HarnessBridgeDialog({
     }
   };
 
-  const handleCopy = async (text: string, key: 'token' | 'prompt', successMessage: string) => {
+  const handleCopy = async (
+    text: string,
+    key: 'token' | 'rest' | 'mcp',
+    successMessage: string
+  ) => {
     try {
       await copyText(text);
       setCopiedKey(key);
@@ -358,11 +399,17 @@ export function HarnessBridgeDialog({
                             <code className="font-mono text-[0.6875rem] text-[#525252] bg-white border border-[#e5e5e5] rounded px-1.5 py-0.5 shrink-0">
                               {tok.prefix}
                             </code>
+                            {tok.lastUsedAt ? (
+                              <span className="inline-flex items-center gap-1 font-mono text-[0.625rem] px-1.5 py-0.5 rounded-full bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0] shrink-0">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#15803d]" />
+                                <span>Terhubung</span>
+                              </span>
+                            ) : null}
                           </div>
                           <p className="font-mono text-[0.65rem] text-[#737373] mt-0.5 truncate">
                             Dibuat {formatDateTime(tok.createdAt)}
                             {tok.lastUsedAt
-                              ? ` · Dipakai ${formatDateTime(tok.lastUsedAt)}`
+                              ? ` · Terakhir aktif ${formatDateTime(tok.lastUsedAt)}`
                               : ' · Belum dipakai'}
                           </p>
                         </div>
@@ -381,44 +428,126 @@ export function HarnessBridgeDialog({
                 </div>
               </section>
 
-              {/* Harness Instructions */}
+              {/* REST API | MCP Tabs */}
               <section className="bg-white border border-[#e5e5e5] rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <Terminal size={14} className="text-[#4338ca] shrink-0" aria-hidden="true" />
                     <h3 className="font-sans text-sm font-semibold text-[#171717] truncate">
-                      Instruksi untuk Agent
+                      Integrasi Agent
                     </h3>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleCopy(
-                        harnessInstructions,
-                        'prompt',
-                        'Instruksi Harness disalin. Tempel ke OpenCode / Claude Code.'
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full bg-[#4338ca] text-white text-xs font-medium hover:bg-[#312e81] transition shrink-0 whitespace-nowrap"
+
+                  <div
+                    className="inline-flex items-center bg-[#f3f0e8] p-0.5 rounded-full border border-[#e5e5e5]"
+                    role="tablist"
+                    aria-label="Mode integrasi agent"
                   >
-                    {copiedKey === 'prompt' ? (
-                      <Check size={13} aria-hidden="true" />
-                    ) : (
-                      <Copy size={13} aria-hidden="true" />
-                    )}
-                    <span>
-                      {copiedKey === 'prompt' ? 'Tersalin' : 'Salin Instruksi Harness'}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={docTab === 'rest'}
+                      onClick={() => setDocTab('rest')}
+                      className={`min-h-[34px] px-3 rounded-full text-xs font-medium transition ${
+                        docTab === 'rest'
+                          ? 'bg-white text-[#171717] shadow-xs'
+                          : 'text-[#666666] hover:text-[#171717]'
+                      }`}
+                    >
+                      REST API
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={docTab === 'mcp'}
+                      onClick={() => setDocTab('mcp')}
+                      className={`min-h-[34px] px-3 rounded-full text-xs font-medium transition ${
+                        docTab === 'mcp'
+                          ? 'bg-white text-[#171717] shadow-xs'
+                          : 'text-[#666666] hover:text-[#171717]'
+                      }`}
+                    >
+                      MCP
+                    </button>
+                  </div>
                 </div>
 
-                <p className="font-sans text-xs text-[#666666] leading-relaxed">
-                  Tempel prompt ini ke OpenCode, Claude Code, Codex, atau Anti-Gravity agar agent bisa membaca PRD &amp; <code className="font-mono text-[#171717]">DESIGN.md</code> lalu mengirim frame HTML langsung ke kanvas ini (maks. 150 KB/frame).
-                </p>
-
-                <pre className="font-mono text-[0.6875rem] leading-relaxed text-[#262626] bg-[#f7f5ef] border border-[#e5e5e5] rounded-xl p-3 overflow-x-auto max-h-48 whitespace-pre-wrap break-all select-all">
-                  {harnessInstructions}
-                </pre>
+                {docTab === 'rest' ? (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-sans text-xs text-[#666666] leading-relaxed flex-1 min-w-[200px]">
+                        Perintah <code className="font-mono text-[#171717]">curl</code> dua arah: baca blueprint &amp; revisi terbuka, kirim frame (maks. 150 KB), lalu update <code className="font-mono text-[#171717]">DESIGN.md</code>.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopy(
+                            restInstructions,
+                            'rest',
+                            'Instruksi REST API disalin.'
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full bg-[#4338ca] text-white text-xs font-medium hover:bg-[#312e81] transition shrink-0 whitespace-nowrap"
+                      >
+                        {copiedKey === 'rest' ? (
+                          <Check size={13} aria-hidden="true" />
+                        ) : (
+                          <Copy size={13} aria-hidden="true" />
+                        )}
+                        <span>
+                          {copiedKey === 'rest' ? 'Tersalin' : 'Salin Instruksi REST'}
+                        </span>
+                      </button>
+                    </div>
+                    <pre className="font-mono text-[0.6875rem] leading-relaxed text-[#262626] bg-[#f7f5ef] border border-[#e5e5e5] rounded-xl p-3 overflow-x-auto max-h-52 whitespace-pre-wrap break-all select-all">
+                      {restInstructions}
+                    </pre>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-sans text-xs text-[#666666] leading-relaxed flex-1 min-w-[200px]">
+                        Tempel konfigurasi JSON berikut ke pengaturan MCP di <strong>OpenCode</strong>, <strong>Claude Code</strong>, atau <strong>Codex</strong> (gunakan <code className="font-mono text-[#171717]">prdId: {targetPrdId}</code> saat memanggil tools).
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopy(
+                            mcpConfigJson,
+                            'mcp',
+                            'Konfigurasi MCP disalin ke papan klip.'
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full bg-[#4338ca] text-white text-xs font-medium hover:bg-[#312e81] transition shrink-0 whitespace-nowrap"
+                      >
+                        {copiedKey === 'mcp' ? (
+                          <Check size={13} aria-hidden="true" />
+                        ) : (
+                          <Copy size={13} aria-hidden="true" />
+                        )}
+                        <span>
+                          {copiedKey === 'mcp' ? 'Tersalin' : 'Salin Konfigurasi MCP'}
+                        </span>
+                      </button>
+                    </div>
+                    <pre className="font-mono text-[0.6875rem] leading-relaxed text-[#262626] bg-[#f7f5ef] border border-[#e5e5e5] rounded-xl p-3 overflow-x-auto max-h-48 whitespace-pre-wrap break-all select-all">
+                      {mcpConfigJson}
+                    </pre>
+                    <div className="bg-[#f7f5ef] border border-[#e5e5e5] rounded-xl p-3 space-y-1.5">
+                      <p className="font-mono text-[0.65rem] uppercase tracking-[0.06em] text-[#525252]">
+                        Tools MCP Tersedia (POST /api/bridge/mcp)
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 font-mono text-[0.6875rem] text-[#171717]">
+                        <span>• get_project_blueprint</span>
+                        <span>• push_canvas_frame</span>
+                        <span>• delete_canvas_frame</span>
+                        <span>• list_canvas_feedback</span>
+                        <span>• resolve_canvas_feedback</span>
+                        <span>• update_design_md</span>
+                      </div>
+                    </div>
+                  </>
+                )}
               </section>
             </>
           )}

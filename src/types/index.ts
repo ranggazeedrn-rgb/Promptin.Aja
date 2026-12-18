@@ -331,7 +331,26 @@ export interface HarnessCanvasFrame {
   width: number;
   height: number;
   html: string;
+  hasPreviousVersion?: boolean;
+  previousUpdatedAt?: string | null;
   source: 'harness';
   createdAt: string;
   updatedAt: string;
+}
+
+export type CanvasFeedbackStatus = 'open' | 'resolved';
+
+export interface CanvasFeedbackItem {
+  id: string;
+  frameId: string | null;
+  message: string;
+  status: CanvasFeedbackStatus;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface BridgeDesignSyncState {
+  designMarkdown: string;
+  updatedAt: string;
+  updatedBy: 'user' | 'agent';
 }

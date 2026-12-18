@@ -500,7 +500,8 @@ export function BuatPRD() {
             </div>
 
             {/* Unified prompt card */}
-            <div className={`studio-card${ideaError ? ' is-invalid' : ''}`}>
+            <div className="prompt-glow-ring rounded-[1.25rem]">
+              <div className={`studio-card${ideaError ? ' is-invalid' : ''}`}>
               <label className="sr-only" htmlFor="idea-input">
                 {studioMode === 'chat' ? 'Pertanyaan untuk Chat AI' : 'Ide singkat proyek'}
               </label>
@@ -711,9 +712,15 @@ export function BuatPRD() {
 
                   <span
                     className="studio-quota-inline tabular-nums"
-                    aria-label={`Kuota ${quota.remaining} dari ${quota.limit}, reset pukul 00.00`}
+                    aria-label={
+                      quota.isAdmin || quota.limit >= 999
+                        ? 'Akun admin dengan kuota tanpa batas'
+                        : `Kuota ${quota.remaining} dari ${quota.limit}, reset pukul 00.00`
+                    }
                   >
-                    Kuota {quota.remaining}/{quota.limit} · Reset 00.00
+                    {quota.isAdmin || quota.limit >= 999
+                      ? 'Admin · Tanpa batas'
+                      : `Kuota ${quota.remaining}/${quota.limit} · Reset 00.00`}
                   </span>
 
                   <button
@@ -746,6 +753,7 @@ export function BuatPRD() {
                     </span>
                   </button>
                 </div>
+              </div>
               </div>
             </div>
 
