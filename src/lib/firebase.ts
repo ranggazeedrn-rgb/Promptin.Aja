@@ -541,6 +541,5 @@ export async function signOutFirebase(): Promise<void> {
   await waitForAuthReady();
   if (!auth) return;
   await signOut(auth);
-  await ensureAnonymousSignedIn();
 }
 

@@ -145,6 +145,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     await signOutFirebase();
+    setUser(null);
+    try {
+      window.localStorage.removeItem('promptin_user_cache');
+      window.sessionStorage.removeItem('promptin_auth_redirect_pending');
+    } catch {}
   }, []);
 
   return (

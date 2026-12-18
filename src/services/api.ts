@@ -71,7 +71,19 @@ async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<
     init.body = JSON.stringify(options.body);
   }
 
-  const response = await fetch(path, init);
+  let response = await fetch(path, init);
+  if (response.status === 401 && options.auth !== false) {
+    const refreshedToken = await getFirebaseIdToken({
+      allowAnonymous: options.allowAnonymous !== false,
+      forceRefresh: true
+    });
+    if (refreshedToken) {
+      headers.Authorization = `Bearer ${refreshedToken}`;
+      init.headers = headers;
+      response = await fetch(path, init);
+    }
+  }
+
   let data: ApiErrorPayload | null = null;
   try {
     data = (await response.json()) as ApiErrorPayload;

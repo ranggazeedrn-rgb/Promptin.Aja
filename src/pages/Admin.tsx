@@ -26,7 +26,8 @@ import {
   type FormEvent
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { AuthDialog } from '../components/AuthDialog';
 import { AdminAnalytics, type AdminTrendMode } from '../components/AdminAnalytics';
 import { AdminOutputConfigPanel } from '../components/AdminOutputConfigPanel';
 import { AdminSkillsPanel } from '../components/AdminSkillsPanel';
@@ -188,11 +189,13 @@ const LOG_KIND_MAP: Record<UsageLogDto['kind'], string> = {
 };
 
 export function Admin() {
-  const { user, redirectPending, redirectError, clearRedirectError, signInGoogle, signOut } = useAuth();
+  const { user, authReady, redirectPending, redirectError, clearRedirectError, signInGoogle, signOut } = useAuth();
+  const navigate = useNavigate();
   const { quota, syncHealth, syncQuota } = usePrdStore();
   const { showToast } = useToast();
 
   const googleAdmin = user && !user.isAnonymous ? user : null;
+  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [providers, setProviders] = useState<ProviderDto[]>([]);
@@ -291,7 +294,7 @@ export function Admin() {
   }, [syncQuota]);
 
   useEffect(() => {
-    if (!googleAdmin) {
+    if (!authReady || !googleAdmin) {
       setLoaded(false);
       setForbidden(false);
       setLoadError(null);
@@ -302,7 +305,7 @@ export function Admin() {
       return;
     }
     void loadAdminData();
-  }, [googleAdmin?.uid, loadAdminData]);
+  }, [authReady, googleAdmin?.uid, loadAdminData]);
 
   useEffect(() => {
     if (!selectedLog) return;
@@ -335,6 +338,8 @@ export function Admin() {
     setProviders([]);
     setSkills([]);
     setLogs([]);
+    showToast('Keluar sesi berhasil.');
+    navigate('/');
   };
 
   // Filtered logs for Overview analytics
@@ -401,6 +406,22 @@ export function Admin() {
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [providers, logs]);
 
+  if (!authReady) {
+    return (
+      <div className="app-main">
+        <div className="app-wrap app-wrap--narrow">
+          <AppTopline label="ADMIN" meta="MEMUAT SESI" />
+          <StatePanel
+            eyebrow="MEMERIKSA SESI"
+            title={<>Memeriksa autentikasi...</>}
+            copy="Menunggu status sesi Firebase Auth..."
+          />
+          <AppFooter />
+        </div>
+      </div>
+    );
+  }
+
   if (!googleAdmin) {
     return (
       <div className="app-main">
@@ -410,10 +431,10 @@ export function Admin() {
             eyebrow="KHUSUS ADMIN"
             title={
               <>
-                Masuk dengan akun <em>Google Admin.</em>
+                Masuk sebagai <em>Admin.</em>
               </>
             }
-            copy="Halaman ini dilindungi oleh Firebase Auth dan daftar email admin di server. Masuk dengan akun Google terdaftar untuk mengelola provider AI dan log pemakaian."
+            copy="Halaman ini dilindungi oleh Firebase Auth dan daftar email admin di server. Masuk dengan akun terdaftar untuk mengelola provider AI dan log pemakaian."
             errorText={authError || redirectError}
             actions={
               <>
@@ -432,14 +453,22 @@ export function Admin() {
                       ? 'Membuka Google...'
                       : 'Masuk dengan Google'}
                 </button>
-                <Link className="btn btn--outline" to="/buat">
-                  Kembali ke Buat PRD
+                <button
+                  className="btn btn--outline"
+                  type="button"
+                  onClick={() => setAuthModalOpen(true)}
+                >
+                  Masuk sebagai Admin
+                </button>
+                <Link className="btn btn--outline" to="/">
+                  Kembali ke Beranda
                 </Link>
               </>
             }
           />
           <AppFooter />
         </div>
+        <AuthDialog open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
       </div>
     );
   }
