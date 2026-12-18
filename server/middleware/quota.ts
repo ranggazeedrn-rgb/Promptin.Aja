@@ -16,14 +16,22 @@ export async function getQuotaStatusForRequest(req: AuthenticatedRequest): Promi
   const uid = req.authUser?.uid || 'anon';
   const ipHash = hashIp(getClientIp(req));
   const snap = await getQuotaSnapshot(uid, ipHash);
-  const remaining = Math.max(0, snap.limit - snap.used);
+  const isAuthenticated = Boolean(req.authUser && !req.authUser.isAnonymous);
+  const baseLimit = snap.limit;
+  const bonusLimit = isAuthenticated ? 2 : 0;
+  const limit = baseLimit + bonusLimit;
+  const remaining = Math.max(0, limit - snap.used);
 
   return {
     used: snap.used,
-    limit: snap.limit,
+    limit,
+    baseLimit,
+    bonusLimit,
     remaining,
     resetAt: '00.00 WIB',
-    date: snap.date
+    date: snap.date,
+    isAuthenticated,
+    provider: req.authUser?.provider || (isAuthenticated ? 'google.com' : 'anonymous')
   };
 }
 
@@ -31,13 +39,22 @@ export async function consumeQuotaForRequest(req: AuthenticatedRequest): Promise
   const uid = req.authUser?.uid || 'anon';
   const ipHash = hashIp(getClientIp(req));
   const snap = await consumeQuotaEntry(uid, ipHash);
+  const isAuthenticated = Boolean(req.authUser && !req.authUser.isAnonymous);
+  const baseLimit = snap.limit;
+  const bonusLimit = isAuthenticated ? 2 : 0;
+  const limit = baseLimit + bonusLimit;
+  const remaining = Math.max(0, limit - snap.used);
 
   return {
     used: snap.used,
-    limit: snap.limit,
-    remaining: Math.max(0, snap.limit - snap.used),
+    limit,
+    baseLimit,
+    bonusLimit,
+    remaining,
     resetAt: '00.00 WIB',
-    date: snap.date
+    date: snap.date,
+    isAuthenticated,
+    provider: req.authUser?.provider || (isAuthenticated ? 'google.com' : 'anonymous')
   };
 }
 

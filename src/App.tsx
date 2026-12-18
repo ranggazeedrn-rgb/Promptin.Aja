@@ -11,6 +11,7 @@ import { CaraKerja } from './pages/CaraKerja';
 import { ChatAI } from './pages/ChatAI';
 import { EditorPRD } from './pages/EditorPRD';
 import { FAQ } from './pages/FAQ';
+import { Harga } from './pages/Harga';
 import { Klarifikasi } from './pages/Klarifikasi';
 import { Landing } from './pages/Landing';
 import { NotFound } from './pages/NotFound';
@@ -25,6 +26,8 @@ function getPageTitle(pathname: string, search: string): string {
       return '';
     case '/cara-kerja':
       return 'Cara Kerja';
+    case '/harga':
+      return 'Paket & Kuota';
     case '/template':
       return 'Template';
     case '/faq':
@@ -83,6 +86,7 @@ function AppShell() {
           <Routes>
             <Route path="/" element={<Landing />} />
             <Route path="/cara-kerja" element={<CaraKerja />} />
+            <Route path="/harga" element={<Harga />} />
             <Route path="/template" element={<Template />} />
             <Route path="/faq" element={<FAQ />} />
             <Route path="/buat" element={<BuatPRD />} />

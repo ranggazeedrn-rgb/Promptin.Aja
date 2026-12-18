@@ -26,6 +26,7 @@ const LANDING_NAV: NavItem[] = [
 const MOBILE_NAV: NavItem[] = [
   { key: '', label: 'Beranda', to: '/' },
   { key: 'cara-kerja', label: 'Cara Kerja', to: '/cara-kerja' },
+  { key: 'harga', label: 'Harga & Kuota', to: '/harga' },
   { key: 'template', label: 'Template', to: '/template' },
   { key: 'faq', label: 'Tanya Jawab', to: '/faq' },
   { key: 'chat', label: 'Asisten AI', to: '/chat' },
@@ -47,6 +48,7 @@ function getActiveKey(pathname: string): string {
   if (pathname === '/riwayat') return 'riwayat';
   if (pathname === '/admin') return 'admin';
   if (pathname === '/cara-kerja') return 'cara-kerja';
+  if (pathname === '/harga') return 'harga';
   if (pathname === '/template') return 'template';
   if (pathname === '/faq') return 'faq';
   return '';
@@ -56,6 +58,7 @@ function isInfoRoute(pathname: string): boolean {
   return (
     pathname === '/' ||
     pathname === '/cara-kerja' ||
+    pathname === '/harga' ||
     pathname === '/template' ||
     pathname === '/faq'
   );

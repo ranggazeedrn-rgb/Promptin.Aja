@@ -2,9 +2,16 @@ import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  GithubAuthProvider,
+  EmailAuthProvider,
   onAuthStateChanged,
   signInAnonymously,
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  linkWithPopup,
+  linkWithCredential,
   signOut,
   type Auth,
   type User
@@ -150,15 +157,176 @@ export async function getFirebaseIdToken(options?: {
   return user.getIdToken(Boolean(options?.forceRefresh));
 }
 
-export async function signInAdminWithGoogle(): Promise<User> {
+const githubProvider = new GithubAuthProvider();
+
+function translateAuthError(error: unknown): Error {
+  const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+  let msg = error instanceof Error ? error.message : 'Terjadi kesalahan autentikasi.';
+  if (code.includes('popup-closed-by-user') || code.includes('cancelled-popup-request')) {
+    msg = 'Proses masuk dibatalkan atau popup ditutup.';
+  } else if (
+    code.includes('wrong-password') ||
+    code.includes('invalid-credential') ||
+    code.includes('user-not-found')
+  ) {
+    msg = 'Email atau password salah.';
+  } else if (
+    code.includes('email-already-in-use') ||
+    code.includes('credential-already-in-use')
+  ) {
+    msg = 'Email sudah terdaftar. Silakan masuk.';
+  } else if (code.includes('weak-password')) {
+    msg = 'Password terlalu lemah. Gunakan minimal 6 karakter.';
+  } else if (code.includes('operation-not-allowed')) {
+    msg = 'Metode login ini belum diaktifkan di Firebase Console.';
+  } else if (code.includes('network-request-failed')) {
+    msg = 'Koneksi jaringan gagal. Periksa internet Anda.';
+  }
+  return new Error(msg);
+}
+
+export async function signInWithGoogle(): Promise<User> {
   await waitForAuthReady();
   if (!auth) throw new Error('Firebase Auth belum terkonfigurasi.');
-  const cred = await signInWithPopup(auth, googleProvider);
-  return cred.user;
+  const currentUser = auth.currentUser;
+  if (currentUser && currentUser.isAnonymous) {
+    try {
+      const result = await linkWithPopup(currentUser, googleProvider);
+      return result.user;
+    } catch (error: any) {
+      const code = error?.code || '';
+      if (
+        code === 'auth/credential-already-in-use' ||
+        code === 'auth/email-already-in-use'
+      ) {
+        const cred = await signInWithPopup(auth, googleProvider);
+        return cred.user;
+      }
+      throw translateAuthError(error);
+    }
+  } else {
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      return cred.user;
+    } catch (error) {
+      throw translateAuthError(error);
+    }
+  }
+}
+
+export async function signInWithGitHub(): Promise<User> {
+  await waitForAuthReady();
+  if (!auth) throw new Error('Firebase Auth belum terkonfigurasi.');
+  const currentUser = auth.currentUser;
+  if (currentUser && currentUser.isAnonymous) {
+    try {
+      const result = await linkWithPopup(currentUser, githubProvider);
+      return result.user;
+    } catch (error: any) {
+      const code = error?.code || '';
+      if (
+        code === 'auth/credential-already-in-use' ||
+        code === 'auth/email-already-in-use'
+      ) {
+        const cred = await signInWithPopup(auth, githubProvider);
+        return cred.user;
+      }
+      throw translateAuthError(error);
+    }
+  } else {
+    try {
+      const cred = await signInWithPopup(auth, githubProvider);
+      return cred.user;
+    } catch (error) {
+      throw translateAuthError(error);
+    }
+  }
+}
+
+export async function signInWithEmailPassword(
+  email: string,
+  pass: string
+): Promise<User> {
+  await waitForAuthReady();
+  if (!auth) throw new Error('Firebase Auth belum terkonfigurasi.');
+  const currentUser = auth.currentUser;
+  if (currentUser && currentUser.isAnonymous) {
+    try {
+      const credential = EmailAuthProvider.credential(email, pass);
+      const result = await linkWithCredential(currentUser, credential);
+      return result.user;
+    } catch (error: any) {
+      const code = error?.code || '';
+      if (
+        code === 'auth/credential-already-in-use' ||
+        code === 'auth/email-already-in-use'
+      ) {
+        const cred = await signInWithEmailAndPassword(auth, email, pass);
+        return cred.user;
+      }
+      throw translateAuthError(error);
+    }
+  } else {
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, pass);
+      return cred.user;
+    } catch (error) {
+      throw translateAuthError(error);
+    }
+  }
+}
+
+export async function signUpWithEmailPassword(
+  email: string,
+  pass: string
+): Promise<User> {
+  await waitForAuthReady();
+  if (!auth) throw new Error('Firebase Auth belum terkonfigurasi.');
+  const currentUser = auth.currentUser;
+  if (currentUser && currentUser.isAnonymous) {
+    try {
+      const credential = EmailAuthProvider.credential(email, pass);
+      const result = await linkWithCredential(currentUser, credential);
+      return result.user;
+    } catch (error: any) {
+      const code = error?.code || '';
+      if (
+        code === 'auth/credential-already-in-use' ||
+        code === 'auth/email-already-in-use'
+      ) {
+        const cred = await signInWithEmailAndPassword(auth, email, pass);
+        return cred.user;
+      }
+      throw translateAuthError(error);
+    }
+  } else {
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, pass);
+      return cred.user;
+    } catch (error) {
+      throw translateAuthError(error);
+    }
+  }
+}
+
+export async function sendPasswordReset(email: string): Promise<void> {
+  await waitForAuthReady();
+  if (!auth) throw new Error('Firebase Auth belum terkonfigurasi.');
+  try {
+    await sendPasswordResetEmail(auth, email);
+  } catch (error) {
+    throw translateAuthError(error);
+  }
+}
+
+export async function signInAdminWithGoogle(): Promise<User> {
+  return signInWithGoogle();
 }
 
 export async function signOutFirebase(): Promise<void> {
   await waitForAuthReady();
   if (!auth) return;
   await signOut(auth);
+  await ensureAnonymousSignedIn();
 }
+

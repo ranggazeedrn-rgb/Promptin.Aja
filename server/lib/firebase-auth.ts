@@ -47,13 +47,17 @@ export async function verifyFirebaseBearerToken(token: string): Promise<AuthUser
   const decoded: DecodedIdToken = await getAuth(app).verifyIdToken(token);
   const email = typeof decoded.email === 'string' ? decoded.email.toLowerCase() : null;
   const emailVerified = decoded.email_verified === true;
-  const signInProvider = decoded.firebase?.sign_in_provider;
-  const isAnonymous = signInProvider === 'anonymous' || !email;
+  const signInProvider =
+    typeof decoded.firebase?.sign_in_provider === 'string'
+      ? decoded.firebase.sign_in_provider
+      : 'anonymous';
+  const isAnonymous =
+    signInProvider === 'anonymous' ||
+    (signInProvider !== 'google.com' &&
+      signInProvider !== 'github.com' &&
+      signInProvider !== 'password');
   const isAdmin = Boolean(
-    email &&
-      emailVerified &&
-      !isAnonymous &&
-      config.adminEmails.has(email)
+    email && emailVerified && !isAnonymous && config.adminEmails.has(email)
   );
 
   return {
@@ -61,6 +65,7 @@ export async function verifyFirebaseBearerToken(token: string): Promise<AuthUser
     email,
     emailVerified,
     isAnonymous,
-    isAdmin
+    isAdmin,
+    provider: signInProvider
   };
 }

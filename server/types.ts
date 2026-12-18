@@ -95,9 +95,13 @@ export interface QuotaEntry {
 export interface QuotaStatus {
   used: number;
   limit: number;
+  baseLimit: number;
+  bonusLimit: number;
   remaining: number;
   resetAt: string;
   date: string;
+  isAuthenticated: boolean;
+  provider: string | null;
 }
 
 export interface ServerStoreData {
@@ -116,4 +120,6 @@ export interface AuthUser {
   emailVerified: boolean;
   isAnonymous: boolean;
   isAdmin: boolean;
+  provider: string;
 }
+

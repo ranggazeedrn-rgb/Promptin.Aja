@@ -2,7 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import type { User } from 'firebase/auth';
 import {
   ensureAnonymousSignedIn,
-  signInAdminWithGoogle,
+  signInWithGoogle as libSignInGoogle,
+  signInWithGitHub as libSignInGitHub,
+  signInWithEmailPassword,
+  signUpWithEmailPassword,
+  sendPasswordReset,
   signOutFirebase,
   subscribeAuthState,
   waitForAuthReady
@@ -14,6 +18,9 @@ interface AuthContextValue {
   authReady: boolean;
   ensureAnonymous: () => Promise<AuthUserState | null>;
   signInGoogle: () => Promise<AuthUserState>;
+  signInGitHub: () => Promise<AuthUserState>;
+  signInEmail: (email: string, pass: string, isSignUp: boolean) => Promise<AuthUserState>;
+  resetPassword: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -21,11 +28,16 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 function toAuthState(user: User | null): AuthUserState | null {
   if (!user) return null;
+  const providerData = user.providerData?.[0];
+  const provider = user.isAnonymous
+    ? 'anonymous'
+    : providerData?.providerId || 'password';
   return {
     uid: user.uid,
     email: user.email,
     emailVerified: user.emailVerified,
-    isAnonymous: user.isAnonymous
+    isAnonymous: user.isAnonymous,
+    provider
   };
 }
 
@@ -58,20 +70,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signInGoogle = useCallback(async () => {
-    const signed = await signInAdminWithGoogle();
+    const signed = await libSignInGoogle();
     const mapped = toAuthState(signed);
     if (!mapped) throw new Error('Gagal masuk dengan Google.');
     setUser(mapped);
     return mapped;
   }, []);
 
+  const signInGitHub = useCallback(async () => {
+    const signed = await libSignInGitHub();
+    const mapped = toAuthState(signed);
+    if (!mapped) throw new Error('Gagal masuk dengan GitHub.');
+    setUser(mapped);
+    return mapped;
+  }, []);
+
+  const signInEmail = useCallback(async (email: string, pass: string, isSignUp: boolean) => {
+    const signed = isSignUp
+      ? await signUpWithEmailPassword(email, pass)
+      : await signInWithEmailPassword(email, pass);
+    const mapped = toAuthState(signed);
+    if (!mapped) throw new Error('Gagal autentikasi email.');
+    setUser(mapped);
+    return mapped;
+  }, []);
+
+  const resetPassword = useCallback(async (email: string) => {
+    await sendPasswordReset(email);
+  }, []);
+
   const signOut = useCallback(async () => {
     await signOutFirebase();
-    setUser(null);
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, authReady, ensureAnonymous, signInGoogle, signOut }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        authReady,
+        ensureAnonymous,
+        signInGoogle,
+        signInGitHub,
+        signInEmail,
+        resetPassword,
+        signOut
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

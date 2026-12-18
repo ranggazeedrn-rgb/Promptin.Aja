@@ -6,6 +6,7 @@ export function AppFooter() {
       <span>PROMPTIN.AJA</span>
       <div className="app-foot__links">
         <Link to="/cara-kerja">Cara Kerja</Link>
+        <Link to="/harga">Harga</Link>
         <Link to="/template">Template</Link>
         <Link to="/faq">Tanya Jawab</Link>
         <Link to="/chat">Asisten AI</Link>

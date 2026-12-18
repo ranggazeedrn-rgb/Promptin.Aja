@@ -48,6 +48,8 @@ const DEFAULT_QUOTA: QuotaStatus = {
   date: todayKey(),
   used: 0,
   limit: 5,
+  baseLimit: 5,
+  bonusLimit: 0,
   remaining: 5,
   resetAt: '00.00 WIB'
 };
@@ -116,12 +118,18 @@ export function PrdStoreProvider({ children }: { children: ReactNode }) {
     const limit = clampInt(next.limit, 1, 100, 5);
     const used = clampInt(next.used, 0, 100000, 0);
     const remaining = clampInt(next.remaining, 0, 100000, Math.max(0, limit - used));
+    const baseLimit = next.baseLimit !== undefined ? clampInt(next.baseLimit, 1, 100, 5) : 5;
+    const bonusLimit = next.bonusLimit !== undefined ? clampInt(next.bonusLimit, 0, 50, 0) : 0;
     setQuota({
       date: String(next.date || todayKey()),
       used,
       limit,
+      baseLimit,
+      bonusLimit,
       remaining,
-      resetAt: String(next.resetAt || '00.00 WIB')
+      resetAt: String(next.resetAt || '00.00 WIB'),
+      isAuthenticated: next.isAuthenticated,
+      provider: next.provider
     });
   }, []);
 

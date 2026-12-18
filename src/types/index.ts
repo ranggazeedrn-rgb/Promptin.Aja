@@ -74,8 +74,12 @@ export interface QuotaStatus {
   date: string;
   used: number;
   limit: number;
+  baseLimit?: number;
+  bonusLimit?: number;
   remaining: number;
   resetAt: string;
+  isAuthenticated?: boolean;
+  provider?: string | null;
 }
 
 export interface GatewayHealth {
@@ -207,6 +211,7 @@ export interface AuthUserState {
   email: string | null;
   emailVerified: boolean;
   isAnonymous: boolean;
+  provider: string;
 }
 
 export interface TemplateCatalogItem {

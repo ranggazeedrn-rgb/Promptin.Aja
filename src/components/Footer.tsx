@@ -64,6 +64,7 @@ export function Footer() {
         <div className="footer-bottom">
           <span className="mono">© {year} PROMPTIN.AJA</span>
           <div className="footer-bottom__links">
+            <Link to="/harga">Harga &amp; Kuota</Link>
             <Link to="/buat">Buat PRD</Link>
             <Link to="/chat">Asisten AI</Link>
             <Link to="/riwayat">Riwayat</Link>

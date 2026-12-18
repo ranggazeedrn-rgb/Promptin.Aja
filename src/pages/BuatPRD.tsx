@@ -12,6 +12,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { AnimatedHeading } from '../components/AnimatedHeading';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
+import { AuthDialog } from '../components/AuthDialog';
 import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { DESIGN_STYLE_PRESETS } from '../lib/export-builders';
@@ -99,6 +100,7 @@ export function BuatPRD() {
   const [ideaError, setIdeaError] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const ideaInputRef = useRef<HTMLTextAreaElement | null>(null);
   const formErrorRef = useRef<HTMLParagraphElement | null>(null);
@@ -281,15 +283,17 @@ export function BuatPRD() {
               <div className="notice notice--warn">
                 <span className="notice__mark" aria-hidden="true" />
                 <div>
-                  <strong>Kuota generate hari ini habis.</strong> Kamu masih bisa memakai tab{' '}
-                  <strong>Chat</strong>, membaca contoh PRD, atau membuka riwayat. Kuota kembali
-                  tersedia pukul 00.00 WIB.
-                  <div className="notice__actions">
+                  <strong>Kuota generate hari ini habis.</strong> Masuk atau buat akun permanen untuk langsung membuka <strong>+2 kuota gratis ekstra</strong> hari ini!
+                  <div className="notice__actions" style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn--primary btn--xs"
+                      onClick={() => setAuthModalOpen(true)}
+                    >
+                      Klaim +2 Kuota Gratis
+                    </button>
                     <Link className="btn btn--outline btn--xs" to="/riwayat">
                       Buka Riwayat
-                    </Link>
-                    <Link className="btn btn--ghost btn--xs" to="/editor?sample=1">
-                      Lihat contoh PRD
                     </Link>
                   </div>
                 </div>
@@ -651,6 +655,7 @@ export function BuatPRD() {
 
         <AppFooter />
       </div>
+      <AuthDialog open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
     </div>
   );
 }
