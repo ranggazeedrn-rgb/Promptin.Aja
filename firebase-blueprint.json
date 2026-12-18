@@ -91,12 +91,54 @@
         "order": { "type": "integer" }
       },
       "required": ["id", "label", "tier", "enabled", "order"]
+    },
+    "BridgeToken": {
+      "title": "Harness Bridge Token",
+      "description": "Server-only hashed personal access token for external coding agents.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "prefix": { "type": "string", "maxLength": 32 },
+        "tokenHash": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastUsedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "name", "prefix", "tokenHash", "createdAt"]
+    },
+    "CanvasFrame": {
+      "title": "Live Canvas Frame",
+      "description": "External HTML UI/UX frame pushed by an agent harness to a PRD canvas.",
+      "type": "object",
+      "properties": {
+        "frameId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prdId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "kind": {
+          "type": "string",
+          "enum": ["desktop", "mobile", "tablet", "component", "custom"]
+        },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "html": { "type": "string", "minLength": 1, "maxLength": 153600 },
+        "byteSize": { "type": "integer" },
+        "source": { "type": "string", "enum": ["harness"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["frameId", "prdId", "ownerUid", "label", "kind", "width", "height", "html", "source", "updatedAt"]
     }
   },
   "firestore": {
     "/prds/{prdId}": {
       "schema": { "$ref": "#/entities/PrdDocument" },
       "description": "User and guest PRD documents scoped by ownerAnonId."
+    },
+    "/prds/{prdId}/canvasFrames/{frameId}": {
+      "schema": { "$ref": "#/entities/CanvasFrame" },
+      "description": "Real-time UI/UX frames pushed by external agent harnesses. Readable by PRD owner, written via Admin SDK."
     },
     "/prdVersions/{versionId}": {
       "schema": { "$ref": "#/entities/PrdVersion" },
@@ -109,6 +151,10 @@
     "/aiSlots/{slotId}": {
       "schema": { "$ref": "#/entities/AiSlot" },
       "description": "Server-side configurable AI model slot tiers."
+    },
+    "/bridgeTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/BridgeToken" },
+      "description": "Hashed harness bearer tokens managed strictly by server Admin SDK."
     }
   }
 }

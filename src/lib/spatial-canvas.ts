@@ -100,10 +100,18 @@ export function clampCanvasZoom(zoom: number): number {
   return Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, Math.round(zoom * 1000) / 1000));
 }
 
+export interface CanvasBoundingBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export function computeFitCamera(
   positions: ArtboardPositions,
   viewportWidth: number,
-  viewportHeight: number
+  viewportHeight: number,
+  extraBoxes: CanvasBoundingBox[] = []
 ): CameraState {
   let minX = Infinity;
   let minY = Infinity;
@@ -116,6 +124,13 @@ export function computeFitCamera(
     minY = Math.min(minY, pos.y - 34); // include Figma label height above frame
     maxX = Math.max(maxX, pos.x + spec.width);
     maxY = Math.max(maxY, pos.y + spec.height);
+  }
+
+  for (const box of extraBoxes) {
+    minX = Math.min(minX, box.x);
+    minY = Math.min(minY, box.y - 34);
+    maxX = Math.max(maxX, box.x + box.width);
+    maxY = Math.max(maxY, box.y + box.height);
   }
 
   const worldW = Math.max(1, maxX - minX);

@@ -185,3 +185,61 @@ export interface AuthUser {
   provider: string;
 }
 
+export interface BridgeTokenRecord {
+  id: string;
+  uid: string;
+  name: string;
+  prefix: string;
+  tokenHash: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface PublicBridgeTokenDto {
+  id: string;
+  name: string;
+  prefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export type CanvasFrameKind = 'desktop' | 'mobile' | 'tablet' | 'component' | 'custom';
+
+export interface CanvasFrameRecord {
+  id: string;
+  prdId: string;
+  ownerUid: string;
+  label: string;
+  kind: CanvasFrameKind;
+  width: number;
+  height: number;
+  html: string;
+  source: 'harness';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicCanvasFrameDto {
+  frameId: string;
+  label: string;
+  kind: CanvasFrameKind;
+  width: number;
+  height: number;
+  html: string;
+  source: 'harness';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BridgeProjectDto {
+  id: string;
+  title: string;
+  projectType: ProjectTypeId;
+  idea: string;
+  currentVersion: number;
+  updatedAt: string;
+  sections: PrdSection[];
+  prdMarkdown: string;
+  designMarkdown: string;
+  frames: PublicCanvasFrameDto[];
+}

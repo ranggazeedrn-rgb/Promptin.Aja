@@ -9,9 +9,11 @@ import {
   Minus,
   MousePointerClick,
   Palette,
+  Plug,
   Plus,
   Send,
-  Sparkles
+  Sparkles,
+  Trash2
 } from 'lucide-react';
 import {
   useCallback,
@@ -24,8 +26,11 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { AuthDialog } from '../components/AuthDialog';
+import { HarnessBridgeDialog } from '../components/HarnessBridgeDialog';
 import { MarkdownView } from '../components/MarkdownView';
 import { ModelSelector } from '../components/ModelSelector';
+import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
 import { copyText } from '../lib/clipboard';
@@ -45,11 +50,20 @@ import {
   MAX_CANVAS_ZOOM,
   MIN_CANVAS_ZOOM,
   type ArtboardId,
+  type ArtboardPosition,
   type ArtboardPositions,
-  type CameraState
+  type CameraState,
+  type CanvasBoundingBox
 } from '../lib/spatial-canvas';
-import { requestCanvasDesign } from '../services/api';
-import type { DesignStylePreset, PrdDocument } from '../types';
+import {
+  deleteUserBridgeFrame,
+  requestCanvasDesign,
+  syncBridgeDesignDoc
+} from '../services/api';
+import { subscribeCanvasFrames } from '../services/firestore';
+import type { DesignStylePreset, HarnessCanvasFrame, PrdDocument } from '../types';
+
+type CanvasArtboardKey = ArtboardId | `harness:${string}`;
 
 interface SavedDesignState {
   designMd: string;
@@ -108,6 +122,7 @@ export function DesignWorkspace() {
   const { prdId } = useParams<{ prdId?: string }>();
   const location = useLocation();
   const navigate = useNavigate();
+  const { user, authReady } = useAuth();
   const { prds, findPrd } = usePrdStore();
   const { showToast } = useToast();
 
@@ -123,6 +138,9 @@ export function DesignWorkspace() {
   }, [prdId, prds, findPrd]);
 
   const activePrdId = currentPrd?.id || prdId || 'general';
+  const hasRealPrd = Boolean(
+    currentPrd && !currentPrd.sample && currentPrd.id !== 'sample' && currentPrd.id !== 'general'
+  );
 
   // View mode: 'canvas' or 'markdown'
   const [viewMode, setViewMode] = useState<'canvas' | 'markdown'>('canvas');
@@ -134,6 +152,13 @@ export function DesignWorkspace() {
   const [canvasRevision, setCanvasRevision] = useState('');
   const [canvasLoading, setCanvasLoading] = useState(false);
   const [canvasError, setCanvasError] = useState<string | null>(null);
+
+  // Harness Bridge live frames & dialogs
+  const [harnessFrames, setHarnessFrames] = useState<HarnessCanvasFrame[]>([]);
+  const [harnessPositions, setHarnessPositions] = useState<Record<string, ArtboardPosition>>({});
+  const [harnessInteractive, setHarnessInteractive] = useState<Record<string, boolean>>({});
+  const [harnessDialogOpen, setHarnessDialogOpen] = useState(false);
+  const [authDialogOpen, setAuthDialogOpen] = useState(false);
 
   // Connection selector popup state
   const [selectorOpen, setSelectorOpen] = useState(false);
@@ -151,9 +176,9 @@ export function DesignWorkspace() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [positions, setPositions] = useState<ArtboardPositions>(getDefaultArtboardPositions);
   const [camera, setCamera] = useState<CameraState>({ x: 40, y: 90, zoom: 0.5 });
-  const [topArtboardId, setTopArtboardId] = useState<ArtboardId>('desktop');
+  const [topArtboardId, setTopArtboardId] = useState<CanvasArtboardKey>('desktop');
   const [isPanning, setIsPanning] = useState(false);
-  const [draggingId, setDraggingId] = useState<ArtboardId | null>(null);
+  const [draggingId, setDraggingId] = useState<CanvasArtboardKey | null>(null);
   const [interactiveFrames, setInteractiveFrames] = useState<Record<'desktop' | 'mobile', boolean>>({
     desktop: false,
     mobile: false
@@ -165,7 +190,7 @@ export function DesignWorkspace() {
 
   const panStartRef = useRef<{ pointerId: number; clientX: number; clientY: number; camX: number; camY: number } | null>(null);
   const dragStartRef = useRef<{
-    id: ArtboardId;
+    id: CanvasArtboardKey;
     pointerId: number;
     clientX: number;
     clientY: number;
@@ -185,6 +210,10 @@ export function DesignWorkspace() {
   cameraRef.current = camera;
   const positionsRef = useRef(positions);
   positionsRef.current = positions;
+  const harnessFramesRef = useRef(harnessFrames);
+  harnessFramesRef.current = harnessFrames;
+  const harnessPositionsRef = useRef(harnessPositions);
+  harnessPositionsRef.current = harnessPositions;
   const presetIdRef = useRef(presetId);
   presetIdRef.current = presetId;
 
@@ -275,14 +304,79 @@ export function DesignWorkspace() {
   const fitCanvas = useCallback((customPositions?: ArtboardPositions) => {
     const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const h = typeof window !== 'undefined' ? window.innerHeight : 800;
-    setCamera(computeFitCamera(customPositions ?? positionsRef.current, w, h));
+    const extraBoxes: CanvasBoundingBox[] = [];
+    let cursorX = 0;
+    for (const frame of harnessFramesRef.current) {
+      const pos = harnessPositionsRef.current[frame.frameId] ?? { x: cursorX, y: 920 };
+      extraBoxes.push({ x: pos.x, y: pos.y, width: frame.width, height: frame.height });
+      cursorX = Math.max(cursorX, pos.x + frame.width + 70);
+    }
+    setCamera(computeFitCamera(customPositions ?? positionsRef.current, w, h, extraBoxes));
   }, []);
 
   useEffect(() => {
     const defaults = getDefaultArtboardPositions();
     setPositions(defaults);
+    setHarnessPositions({});
     fitCanvas(defaults);
   }, [activePrdId, fitCanvas]);
+
+  // Real-time Firestore onSnapshot for external Harness frames
+  useEffect(() => {
+    if (!authReady || !user || user.isAnonymous || !hasRealPrd || !currentPrd?.id) {
+      setHarnessFrames([]);
+      return;
+    }
+
+    const unsubscribe = subscribeCanvasFrames(
+      currentPrd.id,
+      (frames) => {
+        setHarnessFrames(frames);
+        setHarnessPositions((prev) => {
+          let cursorX = 0;
+          const next: Record<string, ArtboardPosition> = { ...prev };
+          let changed = false;
+          for (const frame of frames) {
+            if (next[frame.frameId]) {
+              cursorX = Math.max(cursorX, next[frame.frameId].x + frame.width + 70);
+            }
+          }
+          for (const frame of frames) {
+            if (!next[frame.frameId]) {
+              next[frame.frameId] = { x: cursorX, y: 920 };
+              cursorX += frame.width + 70;
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      },
+      (err) => {
+        console.warn('[Harness Live Sync]', err.message);
+      }
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [authReady, user, hasRealPrd, currentPrd?.id]);
+
+  // Sync active DESIGN.md to Bridge metadata for external agents
+  useEffect(() => {
+    if (!authReady || !user || user.isAnonymous || !hasRealPrd || !currentPrd?.id) return;
+    const trimmed = designMd.trim();
+    if (!trimmed) return;
+
+    const timer = window.setTimeout(() => {
+      void syncBridgeDesignDoc(currentPrd.id, trimmed).catch(() => {
+        // Non-critical background sync
+      });
+    }, 800);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [authReady, user, hasRealPrd, currentPrd?.id, designMd]);
 
   // Lock body scroll
   useEffect(() => {
@@ -557,13 +651,23 @@ export function DesignWorkspace() {
       const drag = dragStartRef.current;
       const dx = (event.clientX - drag.clientX) / cameraRef.current.zoom;
       const dy = (event.clientY - drag.clientY) / cameraRef.current.zoom;
-      setPositions((prev) => ({
-        ...prev,
-        [drag.id]: {
-          x: Math.round(drag.origX + dx),
-          y: Math.round(drag.origY + dy)
-        }
-      }));
+      const nextPos = {
+        x: Math.round(drag.origX + dx),
+        y: Math.round(drag.origY + dy)
+      };
+      if (drag.id.startsWith('harness:')) {
+        const frameId = drag.id.slice('harness:'.length);
+        setHarnessPositions((prev) => ({
+          ...prev,
+          [frameId]: nextPos
+        }));
+      } else {
+        const baseId = drag.id as ArtboardId;
+        setPositions((prev) => ({
+          ...prev,
+          [baseId]: nextPos
+        }));
+      }
       return;
     }
 
@@ -601,7 +705,7 @@ export function DesignWorkspace() {
   };
 
   const handleArtboardHeaderPointerDown = (
-    id: ArtboardId,
+    id: CanvasArtboardKey,
     event: ReactPointerEvent<HTMLDivElement>
   ) => {
     const target = event.target as HTMLElement | null;
@@ -619,7 +723,10 @@ export function DesignWorkspace() {
     setStyleMenuOpen(false);
     setSelectorOpen(false);
 
-    const pos = positions[id];
+    const pos = id.startsWith('harness:')
+      ? harnessPositionsRef.current[id.slice('harness:'.length)] ?? { x: 0, y: 920 }
+      : positionsRef.current[id as ArtboardId];
+
     dragStartRef.current = {
       id,
       pointerId: event.pointerId,
@@ -761,7 +868,7 @@ export function DesignWorkspace() {
             <span className="lg:hidden">Kembali</span>
           </button>
 
-          <div className="flex items-center gap-2 shrink-0 md:order-5">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 md:order-5">
             {!canvasHtml ? (
               <button
                 type="button"
@@ -774,6 +881,27 @@ export function DesignWorkspace() {
                 <span className="xl:hidden">Bangun Desain</span>
               </button>
             ) : null}
+
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 sm:px-3.5 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#4338ca] transition whitespace-nowrap shrink-0"
+              onClick={() => {
+                setExportMenuOpen(false);
+                setStyleMenuOpen(false);
+                setSelectorOpen(false);
+                setHarnessDialogOpen(true);
+              }}
+              aria-label="Hubungkan Harness"
+            >
+              <Plug size={13} className="text-[#4338ca] shrink-0" aria-hidden="true" />
+              <span>Harness</span>
+              {harnessFrames.length > 0 ? (
+                <span
+                  className="w-1.5 h-1.5 rounded-full bg-[#15803d] shrink-0"
+                  aria-label={`${harnessFrames.length} frame live`}
+                />
+              ) : null}
+            </button>
 
             <div className="relative shrink-0">
               <button
@@ -1400,6 +1528,81 @@ export function DesignWorkspace() {
                 </div>
               </div>
             </article>
+
+            {/* DYNAMIC HARNESS LIVE FRAMES */}
+            {harnessFrames.map((frame, index) => {
+              const artboardKey: CanvasArtboardKey = `harness:${frame.frameId}`;
+              const pos = harnessPositions[frame.frameId] ?? {
+                x: index * (frame.width + 70),
+                y: 920
+              };
+              const isInteractive = Boolean(harnessInteractive[frame.frameId]);
+              return (
+                <article
+                  key={frame.frameId}
+                  className={`spatial-frame is-revealed${topArtboardId === artboardKey ? ' is-top' : ''}`}
+                  style={{
+                    width: frame.width,
+                    transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`
+                  }}
+                >
+                  <div
+                    className="spatial-frame__head"
+                    onPointerDown={(e) => handleArtboardHeaderPointerDown(artboardKey, e)}
+                  >
+                    <span className="mono spatial-frame__code">HARNESS</span>
+                    <span className="spatial-frame__title">
+                      {`${frame.label} · ${frame.width} × ${frame.height} · live`}
+                    </span>
+                    <button
+                      type="button"
+                      className={`spatial-frame__interact${isInteractive ? ' is-active' : ''}`}
+                      onClick={() =>
+                        setHarnessInteractive((prev) => ({
+                          ...prev,
+                          [frame.frameId]: !prev[frame.frameId]
+                        }))
+                      }
+                      title="Aktifkan klik langsung di dalam frame Harness"
+                    >
+                      {isInteractive ? <MousePointerClick size={12} /> : <Hand size={12} />}
+                      <span>{isInteractive ? 'Interaktif' : 'Mode Pan'}</span>
+                    </button>
+                    {hasRealPrd && currentPrd ? (
+                      <button
+                        type="button"
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-full border border-[#e5e5e5] bg-white text-[#737373] hover:text-[#b91c1c] hover:border-[#fecaca] transition shrink-0"
+                        title={`Hapus frame ${frame.label}`}
+                        aria-label={`Hapus frame ${frame.label}`}
+                        onClick={() => {
+                          void deleteUserBridgeFrame(currentPrd.id, frame.frameId)
+                            .then(() => showToast(`Frame "${frame.label}" dihapus.`))
+                            .catch((err) =>
+                              showToast(
+                                err instanceof Error ? err.message : 'Gagal menghapus frame.'
+                              )
+                            );
+                        }}
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <div
+                    className={`spatial-frame__body spatial-frame__device${frame.kind === 'mobile' ? ' spatial-frame__device--mobile' : ''}`}
+                    style={{ width: frame.width, height: frame.height }}
+                  >
+                    <iframe
+                      className={`spatial-iframe${isInteractive && !isInteracting ? ' is-interactive' : ''}`}
+                      srcDoc={frame.html}
+                      sandbox="allow-scripts"
+                      title={`${frame.label} · ${frame.width} × ${frame.height} · live`}
+                    />
+                  </div>
+                </article>
+              );
+            })}
           </div>
         </div>
       )}
@@ -1583,6 +1786,19 @@ export function DesignWorkspace() {
           ) : null}
         </form>
       </div>
+
+      <HarnessBridgeDialog
+        open={harnessDialogOpen}
+        onClose={() => setHarnessDialogOpen(false)}
+        user={user}
+        prdId={activePrdId}
+        prdTitle={dummyPrd.title}
+        hasRealPrd={hasRealPrd}
+        liveFramesCount={harnessFrames.length}
+        onOpenAuth={() => setAuthDialogOpen(true)}
+      />
+
+      <AuthDialog open={authDialogOpen} onClose={() => setAuthDialogOpen(false)} />
     </div>
   );
 }

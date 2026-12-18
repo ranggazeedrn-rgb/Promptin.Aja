@@ -5,13 +5,15 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
   writeBatch,
-  type Timestamp
+  type Timestamp,
+  type Unsubscribe
 } from 'firebase/firestore';
 import {
   auth,
@@ -26,6 +28,8 @@ import { sanitizeRoleId, sortChatSessions } from '../lib/chat-storage';
 import type {
   ChatMessageItem,
   ChatSessionRecord,
+  HarnessCanvasFrame,
+  HarnessFrameKind,
   PrdDocument,
   PrdSection,
   PrdVersion,
@@ -448,3 +452,86 @@ export async function deleteChatSessionFromFirestore(sessionId: string): Promise
   }
 }
 
+const VALID_HARNESS_KINDS = new Set<HarnessFrameKind>([
+  'desktop',
+  'mobile',
+  'tablet',
+  'component',
+  'custom'
+]);
+
+export function subscribeCanvasFrames(
+  prdId: string,
+  onFrames: (frames: HarnessCanvasFrame[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  if (!db || !prdId || prdId === 'sample' || prdId === 'general') {
+    onFrames([]);
+    return () => {};
+  }
+  const currentUser = auth?.currentUser;
+  if (!currentUser || currentUser.isAnonymous) {
+    onFrames([]);
+    return () => {};
+  }
+
+  const framesPath = `prds/${prdId}/canvasFrames`;
+  const q = query(collection(db, 'prds', prdId, 'canvasFrames'), limit(30));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const next: HarnessCanvasFrame[] = [];
+      for (const docSnap of snap.docs) {
+        const data = docSnap.data();
+        if (typeof data.html !== 'string' || !data.html.trim()) continue;
+        const kind: HarnessFrameKind =
+          typeof data.kind === 'string' && VALID_HARNESS_KINDS.has(data.kind as HarnessFrameKind)
+            ? (data.kind as HarnessFrameKind)
+            : 'custom';
+        const width =
+          typeof data.width === 'number' && Number.isFinite(data.width)
+            ? Math.min(2400, Math.max(200, Math.round(data.width)))
+            : kind === 'mobile'
+            ? 390
+            : 1280;
+        const height =
+          typeof data.height === 'number' && Number.isFinite(data.height)
+            ? Math.min(3200, Math.max(200, Math.round(data.height)))
+            : kind === 'mobile'
+            ? 844
+            : 800;
+
+        next.push({
+          frameId: typeof data.id === 'string' && data.id ? data.id : docSnap.id,
+          label:
+            typeof data.label === 'string' && data.label.trim()
+              ? data.label.trim()
+              : docSnap.id,
+          kind,
+          width,
+          height,
+          html: data.html,
+          source: 'harness',
+          createdAt: toIsoString(data.createdAt),
+          updatedAt: toIsoString(data.updatedAt)
+        });
+      }
+
+      next.sort((a, b) => {
+        const timeDiff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        if (timeDiff !== 0) return timeDiff;
+        return a.frameId.localeCompare(b.frameId);
+      });
+
+      onFrames(next);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, framesPath);
+      } catch (err) {
+        onError?.(err instanceof Error ? err : new Error('Gagal sinkronisasi live frame.'));
+      }
+    }
+  );
+}

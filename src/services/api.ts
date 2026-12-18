@@ -1,26 +1,27 @@
 import { getFirebaseIdToken } from '../lib/firebase';
 import type {
+  AdminAiSlotRecord,
+  BridgeTokenDto,
   ChatRoleId,
   ClarifyQuestion,
   DesignStylePreset,
   ExportKind,
   HealthResponse,
   LogSummaryDto,
+  OutputConfigDto,
   PrdSection,
   PrdSectionId,
   ProjectTypeId,
   ProviderDto,
   ProviderFormInput,
+  PublicAiSlotDto,
   QuotaOverviewDto,
   QuotaStatus,
   SkillCategory,
   SkillDto,
   StorageMode,
   TaskPromptItem,
-  UsageLogDto,
-  PublicAiSlotDto,
-  AdminAiSlotRecord,
-  OutputConfigDto
+  UsageLogDto
 } from '../types';
 
 export interface ApiErrorPayload {
@@ -554,10 +555,65 @@ p { color: #666; line-height: 1.6; }
   <p>Prototipe antarmuka langsung untuk jenis proyek <strong>${payload.projectType}</strong>${payload.presetId ? ` dengan preset gaya <strong>${payload.presetId}</strong>` : ''}. ${payload.instruction ? `Catatan revisi: "${payload.instruction}"` : ''}</p>
   <a class="btn" href="#mulai">Mulai Eksplorasi</a>
 </div>
-</body>
+  </body>
 </html>`;
     return { html, designMarkdown: md };
   }
 }
 
+export async function fetchBridgeTokens(): Promise<{ tokens: BridgeTokenDto[] }> {
+  return apiFetch<{ tokens: BridgeTokenDto[] }>('/api/bridge/tokens', {
+    allowAnonymous: false
+  });
+}
 
+export async function createBridgeToken(name: string): Promise<{
+  token: string;
+  record: BridgeTokenDto;
+}> {
+  return apiFetch<{ token: string; record: BridgeTokenDto }>('/api/bridge/tokens', {
+    method: 'POST',
+    allowAnonymous: false,
+    body: { name }
+  });
+}
+
+export async function revokeBridgeToken(id: string): Promise<{
+  revoked: boolean;
+  id: string;
+}> {
+  return apiFetch<{ revoked: boolean; id: string }>(
+    `/api/bridge/tokens/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+      allowAnonymous: false
+    }
+  );
+}
+
+export async function syncBridgeDesignDoc(
+  prdId: string,
+  designMarkdown: string
+): Promise<{ updatedAt: string }> {
+  return apiFetch<{ updatedAt: string }>(
+    `/api/bridge/projects/${encodeURIComponent(prdId)}/design`,
+    {
+      method: 'PUT',
+      allowAnonymous: false,
+      body: { designMarkdown }
+    }
+  );
+}
+
+export async function deleteUserBridgeFrame(
+  prdId: string,
+  frameId: string
+): Promise<{ deleted: boolean; frameId: string }> {
+  return apiFetch<{ deleted: boolean; frameId: string }>(
+    `/api/bridge/user/projects/${encodeURIComponent(prdId)}/frames/${encodeURIComponent(frameId)}`,
+    {
+      method: 'DELETE',
+      allowAnonymous: false
+    }
+  );
+}

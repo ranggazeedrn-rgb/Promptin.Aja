@@ -7,7 +7,7 @@ export interface AuthenticatedRequest extends Request {
   authUser?: AuthUser;
 }
 
-function extractBearerToken(req: Request): string | null {
+export function extractBearerToken(req: Request): string | null {
   const header = req.headers.authorization;
   if (!header || typeof header !== 'string') return null;
   const match = header.match(/^Bearer\s+(.+)$/i);
@@ -97,6 +97,24 @@ export async function requireAuth(
       error: 'Sesi tidak valid atau sudah kedaluwarsa. Muat ulang halaman dan coba lagi.'
     });
   }
+}
+
+export function requireNonAnonymousAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  if (!req.authUser) {
+    res.status(401).json({ error: 'Autentikasi diperlukan.' });
+    return;
+  }
+  if (req.authUser.isAnonymous) {
+    res.status(403).json({
+      error: 'Silakan login dengan akun Google, GitHub, atau Email untuk menggunakan Harness Bridge.'
+    });
+    return;
+  }
+  next();
 }
 
 export function requireAdmin(

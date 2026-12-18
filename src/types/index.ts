@@ -314,3 +314,24 @@ export interface OutputConfigDto {
   updatedAt?: string;
 }
 
+export interface BridgeTokenDto {
+  id: string;
+  name: string;
+  prefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export type HarnessFrameKind = 'desktop' | 'mobile' | 'tablet' | 'component' | 'custom';
+
+export interface HarnessCanvasFrame {
+  frameId: string;
+  label: string;
+  kind: HarnessFrameKind;
+  width: number;
+  height: number;
+  html: string;
+  source: 'harness';
+  createdAt: string;
+  updatedAt: string;
+}
