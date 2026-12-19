@@ -2,22 +2,46 @@ import { Router, type Response } from 'express';
 import { GatewayUnavailableError, runGatewayWithFallback } from '../gateway/index.js';
 import { buildClarifyMessages, parseClarifyResponse } from '../gateway/prompts.js';
 import { buildOutputControlContext, DEFAULT_AI_SLOTS, readStore } from '../lib/store.js';
-import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import {
+  assertSlotAccess,
+  isUserPro,
+  optionalAuth,
+  requireAuth,
+  type AuthenticatedRequest
+} from '../middleware/auth.js';
 import { cleanInputString, isProjectType } from '../middleware/validate.js';
 
 export const clarifyRouter = Router();
 
-clarifyRouter.get('/ai/slots', async (_req, res: Response) => {
+const THINKING_MODEL_PATTERN =
+  /(?:thinking|reasoner|reasoning|gemini-2\.5-pro|gemini-3|o1(?:-|$)|o3(?:-|$)|o4(?:-|$)|deepseek-r1|r1(?:-|$)|claude-3\.7|claude-sonnet-4|claude-opus-4)/i;
+
+function resolveSlotSupportsThinking(slot: {
+  supportsThinking?: boolean;
+  modelId?: string;
+}): boolean {
+  if (typeof slot.supportsThinking === 'boolean') {
+    return slot.supportsThinking;
+  }
+  return Boolean(slot.modelId && THINKING_MODEL_PATTERN.test(slot.modelId));
+}
+
+clarifyRouter.get('/ai/slots', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   const store = await readStore();
+  const isAdmin = Boolean(req.authUser?.isAdmin);
+  const canUsePro = await isUserPro(req.authUser);
+
   const slots = (store.aiSlots || DEFAULT_AI_SLOTS).map((s) => ({
     id: s.id,
     label: s.label,
     description: s.description,
     tier: s.tier,
     order: s.order,
-    locked: s.tier === 'pro'
+    locked: s.tier === 'pro' ? !canUsePro : false,
+    supportsThinking: resolveSlotSupportsThinking(s)
   }));
-  res.json({ slots });
+
+  res.json({ slots, isAdmin, isPro: canUsePro });
 });
 
 clarifyRouter.post('/clarify', requireAuth, async (req: AuthenticatedRequest, res: Response) => {

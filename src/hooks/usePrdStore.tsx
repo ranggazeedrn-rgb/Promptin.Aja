@@ -14,7 +14,7 @@ import {
 } from '../lib/chat-storage';
 import { DRAFT_STORAGE_KEY, PROJECT_TYPES } from '../lib/project-data';
 import { fetchHealth, fetchQuota } from '../services/api';
-import { loadPrdsFromFirestore } from '../services/firestore';
+import { deletePrdFromFirestore, loadPrdsFromFirestore } from '../services/firestore';
 import type {
   ClarifyQuestion,
   DraftState,
@@ -36,6 +36,7 @@ interface PrdStoreContextValue {
   healthStatusText: string;
   findPrd: (id: string) => PrdDocument | null;
   upsertPrd: (prd: PrdDocument) => void;
+  removePrd: (id: string) => Promise<void>;
   createDraft: (
     idea: string,
     projectType: ProjectTypeId,
@@ -225,6 +226,16 @@ export function PrdStoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const removePrd = useCallback(async (id: string) => {
+    if (!id || id === 'sample') return;
+    await deletePrdFromFirestore(id);
+    setPrds((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      savePrdsToStorage(next);
+      return next;
+    });
+  }, []);
+
   const createDraft = useCallback(
     (
       idea: string,
@@ -267,6 +278,7 @@ export function PrdStoreProvider({ children }: { children: ReactNode }) {
         healthStatusText,
         findPrd,
         upsertPrd,
+        removePrd,
         createDraft,
         setDraft,
         clearDraft,

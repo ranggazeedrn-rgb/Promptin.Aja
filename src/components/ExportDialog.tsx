@@ -8,6 +8,7 @@ import {
 import { useEffect, useState, type FormEvent } from 'react';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
+import { useWorkspaceMode } from '../hooks/useWorkspaceMode';
 import { copyText, downloadMarkdownFile } from '../lib/clipboard';
 import {
   buildExportDoc,
@@ -27,6 +28,7 @@ import type {
   PrdSection
 } from '../types';
 import { Dialog } from './Dialog';
+import { LatticeLoader } from './ui/LatticeLoader';
 import { SpatialDesignCanvas } from './SpatialDesignCanvas';
 
 interface ExportDialogProps {
@@ -40,11 +42,18 @@ interface ExportDialogProps {
 
 type DesignViewMode = 'doc' | 'canvas';
 
-const TABS: ReadonlyArray<{ kind: ExportKind; label: string; desc: string }> = [
+const ALL_TABS: ReadonlyArray<{
+  kind: ExportKind;
+  label: string;
+  desc: string;
+  devOnly?: boolean;
+  deterministic?: boolean;
+}> = [
   {
     kind: 'prd',
     label: 'PRD.md',
-    desc: 'Dokumen spesifikasi produk lengkap tersimpan yang siap dipakai tim pengembang.'
+    desc: 'Dokumen spesifikasi produk lengkap tersimpan yang siap dipakai tim pengembang.',
+    deterministic: true
   },
   {
     kind: 'design',
@@ -52,14 +61,43 @@ const TABS: ReadonlyArray<{ kind: ExportKind; label: string; desc: string }> = [
     desc: 'Sistem desain, tipografi, warna, aturan layout visual, serta Live Design Canvas.'
   },
   {
+    kind: 'tasks',
+    label: 'TASKS.md',
+    desc: 'Prompt siap pakai bertahap dengan checklist verifikasi untuk AI coding tools.',
+    deterministic: true
+  },
+  {
+    kind: 'architecture',
+    label: 'ARCHITECTURE.md',
+    desc: 'Ringkasan arsitektur sistem, tech stack, alur data, dan batasan keamanan.',
+    devOnly: true,
+    deterministic: true
+  },
+  {
+    kind: 'database',
+    label: 'DATABASE.md',
+    desc: 'Struktur entitas, aturan kepemilikan data, indeks, dan konsistensi.',
+    devOnly: true,
+    deterministic: true
+  },
+  {
+    kind: 'api-spec',
+    label: 'API_SPEC.md',
+    desc: 'Kontrak endpoint, autentikasi, validasi payload, dan format error standar.',
+    devOnly: true,
+    deterministic: true
+  },
+  {
     kind: 'agents',
     label: 'AGENTS.md',
-    desc: 'Instruksi standar untuk coding agent seperti Copilot, Cursor, Roo, dan Codex.'
+    desc: 'Instruksi standar untuk coding agent seperti Copilot, Cursor, Roo, dan Codex.',
+    devOnly: true
   },
   {
     kind: 'claude',
     label: 'CLAUDE.md',
-    desc: 'Pedoman alur kerja dan konfigurasi runtime untuk Claude Code di terminal.'
+    desc: 'Pedoman alur kerja dan konfigurasi runtime untuk Claude Code di terminal.',
+    devOnly: true
   }
 ];
 
@@ -73,6 +111,8 @@ export function ExportDialog({
 }: ExportDialogProps) {
   const { setQuotaFromServer } = usePrdStore();
   const { showToast } = useToast();
+  const { isDeveloperMode } = useWorkspaceMode();
+  const visibleTabs = isDeveloperMode ? ALL_TABS : ALL_TABS.filter((tab) => !tab.devOnly);
   const [active, setActive] = useState<ExportKind>(initialTab);
   const [designPreset, setDesignPreset] = useState<DesignStylePreset | null>(null);
   const [designDirection, setDesignDirection] = useState('');
@@ -99,19 +139,31 @@ export function ExportDialog({
   // Sync initial tab when dialog opens without triggering any AI calls
   useEffect(() => {
     if (!open) return;
-    setActive(initialTab);
+    const isAllowed = visibleTabs.some((t) => t.kind === initialTab);
+    setActive(isAllowed ? initialTab : 'prd');
     setLoadingKind(null);
     setDesignViewMode('doc');
     setCanvasError(null);
-  }, [open, initialTab]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialTab, isDeveloperMode]);
 
-  const activeTabMeta = TABS.find((t) => t.kind === active) || TABS[0];
+  // Fall back cleanly to PRD.md when switching to Simple Mode while viewing a dev-only tab
+  useEffect(() => {
+    if (!visibleTabs.some((t) => t.kind === active)) {
+      setActive('prd');
+    }
+  }, [active, visibleTabs]);
 
-  // PRD.md is deterministic and always available from active PRD data without calling AI
-  const prdDoc = buildExportDoc('prd', prd, sections, versionNumber);
+  const activeTabMeta = visibleTabs.find((t) => t.kind === active) || visibleTabs[0];
+  const isDeterministicTab = Boolean(activeTabMeta.deterministic);
+
+  // Deterministic docs (PRD.md, TASKS.md, ARCHITECTURE.md, DATABASE.md, API_SPEC.md) render directly without AI calls
+  const deterministicDoc = isDeterministicTab
+    ? buildExportDoc(active, prd, sections, versionNumber)
+    : null;
   const activeGeneratedDoc = generatedDocs[active];
-  const hasDoc = active === 'prd' ? true : Boolean(activeGeneratedDoc);
-  const doc: ExportDocument | null = active === 'prd' ? prdDoc : activeGeneratedDoc || null;
+  const hasDoc = isDeterministicTab ? true : Boolean(activeGeneratedDoc);
+  const doc: ExportDocument | null = isDeterministicTab ? deterministicDoc : activeGeneratedDoc || null;
   const isLoading = loadingKind === active;
   const isCanvasMode = active === 'design' && designViewMode === 'canvas';
 
@@ -245,7 +297,7 @@ export function ExportDialog({
   };
 
   const handleGenerateAgentDoc = async (kind: 'agents' | 'claude') => {
-    const tabInfo = TABS.find((t) => t.kind === kind);
+    const tabInfo = ALL_TABS.find((t) => t.kind === kind);
     const label = tabInfo?.label || kind.toUpperCase();
 
     setLoadingKind(kind);
@@ -398,10 +450,10 @@ export function ExportDialog({
       >
         <div className="dialog__body">
           <div className="export-tabs" role="group" aria-label="Pilih dokumen ekspor">
-            {TABS.map((tab) => (
+            {visibleTabs.map((tab) => (
               <button
                 key={tab.kind}
-                className="export-tab"
+                className={`export-tab${tab.devOnly ? ' mode-tab-enter' : ''}`}
                 type="button"
                 aria-pressed={tab.kind === active ? 'true' : 'false'}
                 onClick={() => handleTabSelect(tab.kind)}
@@ -514,10 +566,16 @@ export function ExportDialog({
             {/* Loading state indicator */}
             {isLoading && (
               <div className="export-loading-state tab-panel-enter">
-                <div className="spinner" aria-hidden="true" />
-                <p className="export-loading-state__text">
-                  Menyusun {activeTabMeta.label} melalui AI...
-                </p>
+                <LatticeLoader
+                  grid={3}
+                  pattern="ripple"
+                  shape="round"
+                  color="#4338ca"
+                  cellSize={6}
+                  gap={3}
+                  fontSize={13}
+                  label={`Menyusun ${activeTabMeta.label} melalui AI...`}
+                />
               </div>
             )}
 
@@ -551,7 +609,7 @@ export function ExportDialog({
             {/* Generated Document Content Preview */}
             {hasDoc && !isLoading && doc && (
               <div key={`panel-${active}`} id="export-panel" className="tab-panel-enter">
-                {active !== 'design' && active !== 'prd' && (
+                {(active === 'agents' || active === 'claude') && (
                   <div className="export-doc-header">
                     <p className="export-note" id="export-desc">
                       {doc.description}
@@ -560,14 +618,14 @@ export function ExportDialog({
                       type="button"
                       className="btn btn--outline btn--sm"
                       disabled={isLoading}
-                      onClick={() => void handleGenerateAgentDoc(active as 'agents' | 'claude')}
+                      onClick={() => void handleGenerateAgentDoc(active)}
                     >
                       <RotateCcw size={14} style={{ marginRight: '0.35rem' }} />
                       Buat Ulang {activeTabMeta.label}
                     </button>
                   </div>
                 )}
-                {(active === 'design' || active === 'prd') && (
+                {active !== 'agents' && active !== 'claude' && (
                   <p className="export-note" id="export-desc">
                     {doc.description}
                   </p>

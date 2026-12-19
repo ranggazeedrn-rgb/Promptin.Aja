@@ -1,12 +1,15 @@
 import {
   Check,
+  Code2,
   Copy,
+  Cpu,
   KeyRound,
   LogIn,
   Plug,
   RefreshCw,
   Terminal,
   Trash2,
+  Workflow,
   X
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
@@ -16,6 +19,8 @@ import { copyText } from '../lib/clipboard';
 import { formatDateTime } from '../lib/formatters';
 import { createBridgeToken, fetchBridgeTokens, revokeBridgeToken } from '../services/api';
 import type { AuthUserState, BridgeTokenDto } from '../types';
+import { AgentRelay } from './ui/AgentRelay';
+import { SlideCommit } from './ui/SlideCommit';
 
 interface HarnessBridgeDialogProps {
   open: boolean;
@@ -50,6 +55,7 @@ export function HarnessBridgeDialog({
   const [tokenName, setTokenName] = useState('');
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
   const [freshToken, setFreshToken] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<'token' | 'rest' | 'mcp' | null>(null);
   const [docTab, setDocTab] = useState<'rest' | 'mcp'>('rest');
@@ -76,6 +82,7 @@ export function HarnessBridgeDialog({
       setFreshToken(null);
       setCopiedKey(null);
       setTokenError(null);
+      setConfirmRevokeId(null);
       return;
     }
     if (isAuthenticatedUser) {
@@ -192,11 +199,13 @@ export function HarnessBridgeDialog({
     try {
       await revokeBridgeToken(id);
       setTokens((prev) => prev.filter((item) => item.id !== id));
+      setConfirmRevokeId((curr) => (curr === id ? null : curr));
       showToast('Token Harness dicabut.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal mencabut token.';
       setTokenError(msg);
       showToast(msg);
+      throw err;
     } finally {
       setRevokingId(null);
     }
@@ -300,6 +309,47 @@ export function HarnessBridgeDialog({
                 </div>
               ) : null}
 
+              {/* Interactive Agent Routing Diagram */}
+              <AgentRelay
+                hubLabel="Promptin.Aja"
+                hubSubtitle="Harness Bridge"
+                ariaLabel="Diagram routing Harness Bridge ke agent eksternal"
+                nodes={[
+                  {
+                    id: 'opencode',
+                    label: 'OpenCode',
+                    subtitle: 'CLI / Agent',
+                    icon: <Terminal size={14} />,
+                    detail:
+                      'Baca PRD.md & DESIGN.md via REST API atau MCP, kirim frame Live Canvas baru, lalu tandai catatan revisi selesai.'
+                  },
+                  {
+                    id: 'claude-code',
+                    label: 'Claude Code',
+                    subtitle: 'MCP Server',
+                    icon: <Code2 size={14} />,
+                    detail:
+                      'Sambungkan endpoint POST /api/bridge/mcp dengan token Bearer untuk membaca blueprint dan menyinkronkan revisi dua arah.'
+                  },
+                  {
+                    id: 'codex',
+                    label: 'Codex',
+                    subtitle: 'REST API',
+                    icon: <Cpu size={14} />,
+                    detail:
+                      'Ambil konteks proyek dari GET /api/bridge/projects/:prdId lalu dorong prototipe HTML terisolasi ke canvas.'
+                  },
+                  {
+                    id: 'mcp',
+                    label: 'MCP',
+                    subtitle: '6 Tools Aktif',
+                    icon: <Workflow size={14} />,
+                    detail:
+                      'Menyediakan get_project_blueprint, push_canvas_frame, delete_canvas_frame, list_canvas_feedback, resolve_canvas_feedback, dan update_design_md.'
+                  }
+                ]}
+              />
+
               {/* Token Creation */}
               <section className="bg-white border border-[#e5e5e5] rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -386,44 +436,66 @@ export function HarnessBridgeDialog({
                       Belum ada token aktif. Buat token pertama untuk menghubungkan OpenCode atau Claude Code.
                     </p>
                   ) : (
-                    tokens.map((tok) => (
-                      <div
-                        key={tok.id}
-                        className="flex items-center justify-between gap-2.5 rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] px-3 py-2.5"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-sans text-xs sm:text-sm font-medium text-[#171717] truncate">
-                              {tok.name}
-                            </span>
-                            <code className="font-mono text-[0.6875rem] text-[#525252] bg-white border border-[#e5e5e5] rounded px-1.5 py-0.5 shrink-0">
-                              {tok.prefix}
-                            </code>
-                            {tok.lastUsedAt ? (
-                              <span className="inline-flex items-center gap-1 font-mono text-[0.625rem] px-1.5 py-0.5 rounded-full bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0] shrink-0">
-                                <span className="w-1.5 h-1.5 rounded-full bg-[#15803d]" />
-                                <span>Terhubung</span>
-                              </span>
-                            ) : null}
-                          </div>
-                          <p className="font-mono text-[0.65rem] text-[#737373] mt-0.5 truncate">
-                            Dibuat {formatDateTime(tok.createdAt)}
-                            {tok.lastUsedAt
-                              ? ` · Terakhir aktif ${formatDateTime(tok.lastUsedAt)}`
-                              : ' · Belum dipakai'}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={revokingId === tok.id}
-                          onClick={() => void handleRevoke(tok.id)}
-                          className="inline-flex items-center gap-1 min-h-[40px] px-3 rounded-full border border-[#fecaca] bg-white text-xs font-medium text-[#b91c1c] hover:bg-[#fef2f2] transition disabled:opacity-50 shrink-0"
+                    tokens.map((tok) => {
+                      const isConfirming = confirmRevokeId === tok.id;
+                      return (
+                        <div
+                          key={tok.id}
+                          className="rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] px-3 py-2.5 space-y-2.5"
                         >
-                          <Trash2 size={12} aria-hidden="true" />
-                          <span>{revokingId === tok.id ? 'Mencabut…' : 'Cabut'}</span>
-                        </button>
-                      </div>
-                    ))
+                          <div className="flex items-center justify-between gap-2.5">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-sans text-xs sm:text-sm font-medium text-[#171717] truncate">
+                                  {tok.name}
+                                </span>
+                                <code className="font-mono text-[0.6875rem] text-[#525252] bg-white border border-[#e5e5e5] rounded px-1.5 py-0.5 shrink-0">
+                                  {tok.prefix}
+                                </code>
+                                {tok.lastUsedAt ? (
+                                  <span className="inline-flex items-center gap-1 font-mono text-[0.625rem] px-1.5 py-0.5 rounded-full bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0] shrink-0">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#15803d]" />
+                                    <span>Terhubung</span>
+                                  </span>
+                                ) : null}
+                              </div>
+                              <p className="font-mono text-[0.65rem] text-[#737373] mt-0.5 truncate">
+                                Dibuat {formatDateTime(tok.createdAt)}
+                                {tok.lastUsedAt
+                                  ? ` · Terakhir aktif ${formatDateTime(tok.lastUsedAt)}`
+                                  : ' · Belum dipakai'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={revokingId === tok.id}
+                              onClick={() =>
+                                setConfirmRevokeId((curr) => (curr === tok.id ? null : tok.id))
+                              }
+                              className="inline-flex items-center gap-1 min-h-[40px] px-3 rounded-full border border-[#fecaca] bg-white text-xs font-medium text-[#b91c1c] hover:bg-[#fef2f2] transition disabled:opacity-50 shrink-0"
+                            >
+                              <Trash2 size={12} aria-hidden="true" />
+                              <span>{isConfirming ? 'Batal' : 'Cabut'}</span>
+                            </button>
+                          </div>
+
+                          {isConfirming ? (
+                            <div className="pt-2 border-t border-[#eceae4] space-y-1.5 tab-panel-enter">
+                              <p className="text-[0.72rem] text-[#737373]">
+                                Agent yang memakai token <strong>{tok.prefix}</strong> akan langsung kehilangan akses.
+                              </p>
+                              <SlideCommit
+                                variant="danger"
+                                label="Geser untuk cabut token"
+                                committedLabel="Token dicabut"
+                                disabled={revokingId === tok.id}
+                                onCommit={() => handleRevoke(tok.id)}
+                              />
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               </section>

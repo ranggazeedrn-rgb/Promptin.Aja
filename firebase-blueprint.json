@@ -13,6 +13,7 @@
           "enum": ["web-crud", "mobile-app", "landing-page", "chatbot"]
         },
         "idea": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "techStack": { "type": "string", "maxLength": 240 },
         "answers": { "type": "object" },
         "skipped": { "type": "object" },
         "sections": { "type": "array" },
@@ -147,6 +148,16 @@
         "resolvedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "prdId", "ownerUid", "message", "status", "createdAt"]
+    },
+    "UserPreference": {
+      "title": "User Workspace Preference",
+      "description": "Display-only UI preferences isolated from billing/role user documents.",
+      "type": "object",
+      "properties": {
+        "workspaceMode": { "type": "string", "enum": ["simple", "developer"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceMode", "updatedAt"]
     }
   },
   "firestore": {
@@ -177,6 +188,10 @@
     "/bridgeTokens/{tokenId}": {
       "schema": { "$ref": "#/entities/BridgeToken" },
       "description": "Hashed harness bearer tokens managed strictly by server Admin SDK."
+    },
+    "/userPreferences/{uid}": {
+      "schema": { "$ref": "#/entities/UserPreference" },
+      "description": "Per-user display preferences (Simple vs Developer mode) readable and writable only by the owning user."
     }
   }
 }

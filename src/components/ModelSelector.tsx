@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom';
 import { useAiSlot } from '../hooks/useAiSlot';
 import type { PublicAiSlotDto } from '../types';
+import { PixelCard } from './ui/PixelCard';
 
 interface ModelSelectorProps {
   value?: string;
@@ -26,7 +27,13 @@ export function ModelSelector({
   compact = false,
   align = 'left'
 }: ModelSelectorProps) {
-  const { slots, activeSlot: hookActiveSlot, selectedSlotId, setSelectedSlotId } = useAiSlot();
+  const {
+    slots,
+    activeSlot: hookActiveSlot,
+    selectedSlotId,
+    setSelectedSlotId,
+    isAdmin
+  } = useAiSlot();
   const [isOpen, setIsOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(() =>
@@ -141,7 +148,8 @@ export function ModelSelector({
   }, [upgradeModalOpen]);
 
   const handleSelectSlot = (slot: PublicAiSlotDto) => {
-    if (slot.locked) {
+    const isLocked = isAdmin ? false : slot.locked;
+    if (isLocked) {
       setUpgradeModalOpen(true);
       setIsOpen(false);
       return;
@@ -192,7 +200,9 @@ export function ModelSelector({
                     Pemilih Model AI
                   </p>
                   <p className="mt-0.5 text-xs text-[#666666]">
-                    Pilih kecerdasan sesuai kebutuhan alur kerja Anda.
+                    {isAdmin
+                      ? 'Admin · Tanpa batas — semua 5 slot model aktif.'
+                      : 'Pilih kecerdasan sesuai kebutuhan alur kerja Anda.'}
                   </p>
                 </div>
                 {isMobile ? (
@@ -245,6 +255,9 @@ export function ModelSelector({
                             <span className="text-[13px] font-semibold text-[#171717]">
                               {slot.label}
                             </span>
+                            <span className="rounded bg-[#f3f2ef] px-1.5 py-0.5 font-sans text-[10px] font-semibold tracking-[0.04em] text-[#525252]">
+                              {isAdmin ? 'Admin' : 'Gratis'}
+                            </span>
                           </div>
                           <p className="text-xs leading-snug text-[#666666]">{slot.description}</p>
                         </div>
@@ -259,13 +272,13 @@ export function ModelSelector({
                     Model Pro &amp; Frontier
                   </span>
                   <span className="font-sans text-[10px] font-semibold tracking-[0.05em] text-[#666666]">
-                    Upgrade
+                    {isAdmin ? 'Admin · Terbuka' : 'Upgrade'}
                   </span>
                 </div>
                 <div className="space-y-1">
                   {proSlots.map((slot) => {
                     const isSelected = slot.id === currentSlotId;
-                    const isLocked = slot.locked;
+                    const isLocked = isAdmin ? false : slot.locked;
                     return (
                       <button
                         key={slot.id}
@@ -312,7 +325,7 @@ export function ModelSelector({
                               {slot.label}
                             </span>
                             <span className="rounded bg-[#e0e7ff] px-1.5 py-0.5 font-sans text-[10px] font-bold tracking-[0.05em] text-[#4338ca]">
-                              PRO
+                              {isAdmin ? 'Admin' : 'Pro'}
                             </span>
                             {isLocked && (
                               <span className="ml-auto font-sans text-[10px] font-medium tracking-[0.04em] text-[#888888]">
@@ -347,17 +360,23 @@ export function ModelSelector({
         }`}
         aria-haspopup="true"
         aria-expanded={isOpen}
-        title={`Model saat ini: ${currentSlot.label} (${currentSlot.tier === 'pro' ? 'Pro' : 'Gratis'})`}
+        title={`Model saat ini: ${currentSlot.label} (${
+          isAdmin ? 'Admin' : currentSlot.tier === 'pro' ? 'Pro' : 'Gratis'
+        })`}
       >
         <span className="hidden sm:inline font-sans text-[11px] font-medium uppercase tracking-[0.05em] text-[#666666]">
           Model:
         </span>
         <span className="truncate font-semibold text-[#171717]">{currentSlot.label}</span>
-        {currentSlot.tier === 'pro' && (
-          <span className="rounded bg-[#e0e7ff] px-1.5 py-0.5 font-sans text-[10px] font-bold tracking-[0.05em] text-[#4338ca]">
-            PRO
+        {isAdmin ? (
+          <span className="rounded bg-[#eef2ff] px-1.5 py-0.5 font-sans text-[10px] font-semibold tracking-[0.04em] text-[#4338ca]">
+            Admin
           </span>
-        )}
+        ) : currentSlot.tier === 'pro' ? (
+          <span className="rounded bg-[#e0e7ff] px-1.5 py-0.5 font-sans text-[10px] font-bold tracking-[0.05em] text-[#4338ca]">
+            Pro
+          </span>
+        ) : null}
         <svg
           className={`h-3.5 w-3.5 shrink-0 text-[#666666] transition-transform duration-150 ${
             isOpen ? 'rotate-180' : ''
@@ -417,26 +436,38 @@ export function ModelSelector({
                   DESIGN.md, dan Live Canvas yang lebih mendalam.
                 </p>
 
-                <ul className="mt-4 space-y-2.5 rounded-2xl border border-[#e5e5e5] bg-[#ffffff] p-4">
-                  <li className="flex items-start gap-2.5 text-xs font-medium text-[#171717] sm:text-[13px]">
-                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[#4338ca]">
-                      <Check size={12} strokeWidth={2.5} aria-hidden="true" />
-                    </span>
-                    <span>Akses model Arsitek &amp; Frontier</span>
-                  </li>
-                  <li className="flex items-start gap-2.5 text-xs font-medium text-[#171717] sm:text-[13px]">
-                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[#4338ca]">
-                      <Check size={12} strokeWidth={2.5} aria-hidden="true" />
-                    </span>
-                    <span>Kuota generasi Live Canvas lebih besar</span>
-                  </li>
-                  <li className="flex items-start gap-2.5 text-xs font-medium text-[#171717] sm:text-[13px]">
-                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[#4338ca]">
-                      <Check size={12} strokeWidth={2.5} aria-hidden="true" />
-                    </span>
-                    <span>Ekspor lengkap: PRD.md, DESIGN.md, AGENTS.md, CLAUDE.md</span>
-                  </li>
-                </ul>
+                <PixelCard
+                  variant="indigo"
+                  theme="light"
+                  colors={['#312e81', '#4338ca', '#6366f1', '#a5b4fc']}
+                  glowColor="#6366f1"
+                  origin="pointer"
+                  clickPulse={true}
+                  trigger="hover"
+                  radius={16}
+                  className="mt-4"
+                >
+                  <ul className="space-y-2.5 p-4">
+                    <li className="flex items-start gap-2.5 text-xs font-medium text-[#171717] sm:text-[13px]">
+                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[#4338ca]">
+                        <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                      </span>
+                      <span>Akses model Arsitek &amp; Frontier</span>
+                    </li>
+                    <li className="flex items-start gap-2.5 text-xs font-medium text-[#171717] sm:text-[13px]">
+                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[#4338ca]">
+                        <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                      </span>
+                      <span>Kuota generasi Live Canvas lebih besar</span>
+                    </li>
+                    <li className="flex items-start gap-2.5 text-xs font-medium text-[#171717] sm:text-[13px]">
+                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[#4338ca]">
+                        <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                      </span>
+                      <span>Ekspor lengkap: PRD.md, DESIGN.md, AGENTS.md, CLAUDE.md</span>
+                    </li>
+                  </ul>
+                </PixelCard>
 
                 <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:items-center">
                   <a

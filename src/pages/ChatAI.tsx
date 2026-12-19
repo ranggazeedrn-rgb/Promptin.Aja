@@ -11,7 +11,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  Send,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -22,19 +21,29 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent
+  useState
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AuthDialog } from '../components/AuthDialog';
 import { Dialog } from '../components/Dialog';
 import { MarkdownView } from '../components/MarkdownView';
-import { ModelSelector } from '../components/ModelSelector';
+import {
+  LatticeLoader,
+  type LatticeStatus
+} from '../components/ui/LatticeLoader';
+import {
+  computePromptSpark,
+  PromptBar,
+  type PromptBarCommand,
+  type PromptBarEffort,
+  type PromptBarSource
+} from '../components/ui/PromptBar';
+import { useAiSlot } from '../hooks/useAiSlot';
 import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
+import { useWorkspaceMode } from '../hooks/useWorkspaceMode';
 import {
   deriveChatTitle,
   loadActiveChatIdFromStorage,
@@ -48,6 +57,7 @@ import {
 import { copyText } from '../lib/clipboard';
 import { getSamplePrd } from '../lib/export-builders';
 import { formatRelative, truncate } from '../lib/formatters';
+import { buildProjectContext } from '../lib/project-context';
 import { requestGeminiChat } from '../services/api';
 import {
   deleteChatSessionFromFirestore,
@@ -142,23 +152,6 @@ const DEFAULT_SUGGESTIONS: ReadonlyArray<SuggestionChip> = [
   }
 ];
 
-function summarizePrdForChat(prd: PrdDocument): {
-  title: string;
-  projectType: string;
-  summary: string;
-} {
-  const highlights = prd.sections
-    .filter((s) => ['ringkasan', 'fitur', 'teknis', 'outscope'].includes(s.id))
-    .map((s) => `## ${s.title}\n${s.content}`)
-    .join('\n\n')
-    .slice(0, 2800);
-  return {
-    title: prd.title,
-    projectType: prd.projectType,
-    summary: highlights || prd.idea
-  };
-}
-
 function createFreshSession(overrides: Partial<ChatSessionRecord> = {}): ChatSessionRecord {
   const now = new Date().toISOString();
   return {
@@ -183,8 +176,22 @@ export function ChatAI() {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
-  const { prds, syncPrds } = usePrdStore();
+  const { prds, quota, syncPrds, setQuotaFromServer } = usePrdStore();
   const { showToast } = useToast();
+  const { mode: workspaceMode } = useWorkspaceMode();
+  const {
+    slots: aiSlots,
+    activeSlot,
+    selectedSlotId,
+    setSelectedSlotId,
+    isAdmin: slotsIsAdmin
+  } = useAiSlot();
+  const isAdminUser = Boolean(slotsIsAdmin || quota.isAdmin);
+  const [thinkingEffort, setThinkingEffort] = useState<'standard' | 'high'>('standard');
+  const activeSpark = useMemo(
+    () => computePromptSpark(activeSlot, thinkingEffort === 'high'),
+    [activeSlot, thinkingEffort]
+  );
 
   const routeState = (location.state as ChatRouteState | null) ?? null;
 
@@ -265,8 +272,12 @@ export function ChatAI() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileDrawerOpen]);
 
+  const [latticeState, setLatticeState] = useState<{
+    status: LatticeStatus;
+    elapsed?: number;
+  } | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const threadRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const launchedFromRouteRef = useRef(false);
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
@@ -357,14 +368,6 @@ export function ChatAI() {
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [activeSession.messages.length, sending, activeSessionId]);
 
-  // Auto-grow composer textarea
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
-  }, [draft]);
-
   const persistSessionIfCloud = useCallback(
     (session: ChatSessionRecord) => {
       if (!isPermanentUser || session.messages.length === 0) return;
@@ -437,21 +440,36 @@ export function ChatAI() {
       setDraft('');
       setChatError(null);
       setSending(true);
+      const startedAtMs = Date.now();
+      setLatticeState({ status: 'working' });
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       try {
-        const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
-        const res = await requestGeminiChat({
-          sessionId: targetSessionId,
-          roleId: targetSession.roleId,
-          message: text,
-          history: priorHistory,
-          customSystemInstruction:
-            targetSession.roleId === 'custom'
-              ? targetSession.customInstruction || ROLE_OPTIONS[4].defaultInstruction
-              : undefined,
-          prdContext: contextPrd ? summarizePrdForChat(contextPrd) : null,
-          slotId: activeSlotId
-        });
+        const activeSlotId =
+          selectedSlotId || localStorage.getItem('promptin_active_model_slot') || undefined;
+        const res = await requestGeminiChat(
+          {
+            sessionId: targetSessionId,
+            roleId: targetSession.roleId,
+            message: text,
+            history: priorHistory,
+            customSystemInstruction:
+              targetSession.roleId === 'custom'
+                ? targetSession.customInstruction || ROLE_OPTIONS[4].defaultInstruction
+                : undefined,
+            prdContext: contextPrd
+              ? buildProjectContext(contextPrd, { workspaceMode })
+              : null,
+            slotId: activeSlotId
+          },
+          { signal: controller.signal }
+        );
+
+        if (res.quota) {
+          setQuotaFromServer(res.quota);
+        }
 
         const assistantMsg: ChatMessageItem = {
           id: `m_${Date.now().toString(36)}`,
@@ -482,7 +500,33 @@ export function ChatAI() {
         if (finalizedSession) {
           persistSessionIfCloud(finalizedSession);
         }
+        setLatticeState({ status: 'done', elapsed: Date.now() - startedAtMs });
+        window.setTimeout(() => {
+          setLatticeState((prev) => (prev?.status === 'done' ? null : prev));
+        }, 2600);
       } catch (error) {
+        const isAbort =
+          error instanceof DOMException
+            ? error.name === 'AbortError'
+            : error instanceof Error && error.name === 'AbortError';
+
+        if (isAbort) {
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === targetSessionId
+                ? {
+                    ...s,
+                    messages: s.messages.filter((item) => item.id !== userMsg.id)
+                  }
+                : s
+            )
+          );
+          setDraft(text);
+          setLatticeState(null);
+          showToast('Respons AI dihentikan.');
+          return;
+        }
+
         const msg =
           error instanceof Error && error.message
             ? error.message
@@ -499,12 +543,30 @@ export function ChatAI() {
         );
         setDraft(text);
         setChatError(msg);
+        setLatticeState({ status: 'error', elapsed: Date.now() - startedAtMs });
       } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
         setSending(false);
       }
     },
-    [activeSession, findPrdById, persistSessionIfCloud, sending]
+    [
+      activeSession,
+      findPrdById,
+      persistSessionIfCloud,
+      selectedSlotId,
+      sending,
+      setQuotaFromServer,
+      showToast,
+      workspaceMode
+    ]
   );
+
+  const handleStopGeneration = useCallback(() => {
+    if (!abortControllerRef.current) return;
+    abortControllerRef.current.abort();
+  }, []);
 
   // Route-state launch handler (e.g. from Klarifikasi / EditorPRD / Template)
   useEffect(() => {
@@ -534,7 +596,7 @@ export function ChatAI() {
     setChatError(null);
     setConfirmDeleteId(null);
     setMobileDrawerOpen(false);
-    window.setTimeout(() => textareaRef.current?.focus(), 60);
+    window.setTimeout(() => document.getElementById('chat-input-textarea')?.focus(), 60);
   };
 
   const handleSelectSession = (sessionId: string) => {
@@ -572,7 +634,7 @@ export function ChatAI() {
     setConfirmDeleteId(null);
     setMobileDrawerOpen(false);
     showToast(`PRD "${truncate(prd.title, 32)}" dimuat sebagai konteks.`);
-    window.setTimeout(() => textareaRef.current?.focus(), 80);
+    window.setTimeout(() => document.getElementById('chat-input-textarea')?.focus(), 80);
   };
 
   const handleDeleteSession = (sessionId: string) => {
@@ -640,18 +702,6 @@ export function ChatAI() {
       return;
     }
     void sendMessage(chip.prompt);
-  };
-
-  const handleSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    void sendMessage(draft);
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      void sendMessage(draft);
-    }
   };
 
   const handleCopyReply = (item: ChatMessageItem) => {
@@ -1100,20 +1150,28 @@ export function ChatAI() {
                     </article>
                   ))}
 
-                  {sending ? (
+                  {sending || latticeState ? (
                     <div className="chat-msg chat-msg--model chat-msg--loading" role="status">
                       <div className="chat-msg__editorial">
                         <div className="chat-msg__head">
                           <span className="mono chat-msg__author">ASISTEN</span>
                         </div>
-                        <div className="inline-loading">
-                          <span className="loading-dots" aria-hidden="true">
-                            <span />
-                            <span />
-                            <span />
-                          </span>
-                          <span className="mono">Menyusun jawaban...</span>
-                        </div>
+                        <LatticeLoader
+                          grid={3}
+                          pattern="orbit"
+                          shape="round"
+                          color="#4338ca"
+                          doneColor="#22c55e"
+                          errorColor="#ef4444"
+                          cellSize={6}
+                          gap={2}
+                          fontSize={13}
+                          status={sending ? 'working' : latticeState?.status ?? 'done'}
+                          elapsed={sending ? undefined : latticeState?.elapsed}
+                          label="Berpikir..."
+                          doneLabel="Selesai dalam"
+                          errorLabel="Gagal setelah"
+                        />
                       </div>
                     </div>
                   ) : null}
@@ -1131,26 +1189,151 @@ export function ChatAI() {
                 </div>
               ) : null}
 
-              <div className="prompt-glow-ring rounded-[var(--radius-lg)]">
-                <form className="chat-composer-box" onSubmit={handleSubmit} noValidate>
-                  <div className="chat-composer-box__context flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {selectedPrd ? (
-                        <div className="chat-context-pill">
-                          <FileText size={13} aria-hidden="true" />
-                          <span className="chat-context-pill__text">
-                            Konteks: <strong>{truncate(selectedPrd.title, 38)}</strong>
-                          </span>
-                          <button
-                            type="button"
-                            className="chat-context-pill__clear"
-                            aria-label="Lepas konteks PRD"
-                            onClick={handleDetachPrd}
-                          >
-                            <X size={13} aria-hidden="true" />
-                          </button>
-                        </div>
-                      ) : (
+              <div
+                className={
+                  activeSpark.sparkBoost > 0
+                    ? 'prompt-glow-ring rounded-[var(--radius-lg)]'
+                    : 'rounded-[var(--radius-lg)]'
+                }
+              >
+                <PromptBar
+                  value={draft}
+                  onChange={setDraft}
+                  onSubmit={(val) => {
+                    void sendMessage(val);
+                  }}
+                  busy={sending}
+                  onStop={handleStopGeneration}
+                  placeholder={
+                    selectedPrd
+                      ? `Tanyakan apa saja tentang "${truncate(selectedPrd.title, 30)}"...`
+                      : 'Tulis ide, ketik @ untuk dokumen, atau / untuk perintah...'
+                  }
+                  sources={
+                    (selectedPrd
+                      ? ([
+                          {
+                            id: 'prd',
+                            label: 'PRD.md',
+                            description: `Ringkasan & spesifikasi "${truncate(selectedPrd.title, 28)}"`,
+                            token: '@PRD.md'
+                          },
+                          {
+                            id: 'design',
+                            label: 'DESIGN.md',
+                            description: 'Sistem visual, palet warna, dan tipografi proyek',
+                            token: '@DESIGN.md'
+                          },
+                          ...(workspaceMode === 'developer'
+                            ? ([
+                                {
+                                  id: 'arch',
+                                  label: 'ARCHITECTURE.md',
+                                  description: 'Alur data, komponen, dan integrasi API',
+                                  token: '@ARCHITECTURE.md'
+                                },
+                                {
+                                  id: 'tasks',
+                                  label: 'TASKS.md',
+                                  description: 'Daftar tugas implementasi bertahap',
+                                  token: '@TASKS.md'
+                                }
+                              ] satisfies PromptBarSource[])
+                            : [])
+                        ] satisfies PromptBarSource[])
+                      : ([
+                          {
+                            id: 'prd',
+                            label: 'PRD.md',
+                            description: 'Fokus pada spesifikasi fitur & tujuan produk',
+                            token: '@PRD.md'
+                          },
+                          {
+                            id: 'design',
+                            label: 'DESIGN.md',
+                            description: 'Bahas arah visual, tema terang, & komponen UI',
+                            token: '@DESIGN.md'
+                          }
+                        ] satisfies PromptBarSource[]))
+                  }
+                  commands={
+                    ([
+                      {
+                        id: 'cmd-prd',
+                        command: '/prd',
+                        label: 'Review PRD',
+                        description: 'Audit celah scope, risiko MVP, dan metrik sukses',
+                        template: 'Review risiko, celah ruang lingkup, dan prioritas MVP dari ide/PRD ini.'
+                      },
+                      {
+                        id: 'cmd-desain',
+                        command: '/desain',
+                        label: 'Arahan Desain',
+                        description: 'Susun palet warna, font, dan hierarki komponen',
+                        template: 'Bantu rumuskan DESIGN.md (palet, tipografi, layout mobile-first) untuk proyek ini.'
+                      },
+                      {
+                        id: 'cmd-revisi',
+                        command: '/revisi',
+                        label: 'Usulkan Revisi',
+                        description: 'Saran perbaikan konkret dari sudut pandang UX',
+                        template: 'Berikan 5 saran revisi konkret untuk meningkatkan kemudahan penggunaan alur utama.'
+                      },
+                      {
+                        id: 'cmd-task',
+                        command: '/task',
+                        label: 'Pecah Task',
+                        description: 'Ubah spesifikasi menjadi langkah pengerjaan bertahap',
+                        template: 'Pecah spesifikasi ini menjadi daftar task berurutan yang siap dikerjakan coding agent.'
+                      }
+                    ] satisfies PromptBarCommand[])
+                  }
+                  models={aiSlots}
+                  activeModelId={selectedSlotId}
+                  isAdmin={isAdminUser}
+                  efforts={
+                    activeSlot?.supportsThinking
+                      ? ([
+                          { id: 'standard', label: 'Seimbang', elevated: false },
+                          { id: 'high', label: 'Thinking+', elevated: true }
+                        ] satisfies PromptBarEffort[])
+                      : []
+                  }
+                  activeEffortId={thinkingEffort}
+                  onSelectEffort={(nextId) => {
+                    setThinkingEffort(nextId === 'high' ? 'high' : 'standard');
+                  }}
+                  onSelectModel={(slot) => {
+                    const isLocked = isAdminUser ? false : slot.locked;
+                    if (isLocked) {
+                      showToast('Model ini tersedia di paket Pro.');
+                      navigate('/harga');
+                      return;
+                    }
+                    setSelectedSlotId(slot.id);
+                    showToast(`Model aktif diganti ke ${slot.label}.`);
+                  }}
+                  background="#ffffff"
+                  color="#171717"
+                  menuBackground="#ffffff"
+                  headerLeft={
+                    selectedPrd ? (
+                      <div className="chat-context-pill">
+                        <FileText size={13} aria-hidden="true" />
+                        <span className="chat-context-pill__text">
+                          Konteks: <strong>{truncate(selectedPrd.title, 34)}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          className="chat-context-pill__clear"
+                          aria-label="Lepas konteks PRD"
+                          onClick={handleDetachPrd}
+                        >
+                          <X size={13} aria-hidden="true" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
                           className="chat-context-add"
@@ -1159,42 +1342,15 @@ export function ChatAI() {
                           <FileText size={13} aria-hidden="true" />
                           <span>Kaitkan PRD</span>
                         </button>
-                      )}
-                    </div>
-                    <ModelSelector compact align="right" />
-                  </div>
-
-                  <div className="chat-composer-box__row">
-                    <label className="sr-only" htmlFor="chat-input-textarea">
-                      Tulis pesan untuk asisten AI
-                    </label>
-                    <textarea
-                      ref={textareaRef}
-                      id="chat-input-textarea"
-                      className="chat-input-textarea"
-                      rows={1}
-                      maxLength={4000}
-                      value={draft}
-                      disabled={sending}
-                      onKeyDown={handleKeyDown}
-                      onChange={(event) => setDraft(event.target.value)}
-                      placeholder={
-                        selectedPrd
-                          ? `Tanyakan apa saja tentang "${truncate(selectedPrd.title, 30)}"...`
-                          : 'Tulis ide, pertanyaan produk, atau instruksi...'
-                      }
-                    />
-                    <button
-                      type="submit"
-                      id="chat-send-btn"
-                      className="chat-send-btn"
-                      disabled={sending || !draft.trim()}
-                      aria-label="Kirim pesan"
-                    >
-                      <Send size={17} aria-hidden="true" />
-                    </button>
-                  </div>
-                </form>
+                        {isAdminUser ? (
+                          <span className="prompt-bar__quota-admin tabular-nums">
+                            Admin · Tanpa batas
+                          </span>
+                        ) : null}
+                      </div>
+                    )
+                  }
+                />
               </div>
             </div>
           </div>

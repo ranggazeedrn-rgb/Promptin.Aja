@@ -840,6 +840,116 @@ export function buildDesignMarkdown(
   );
 }
 
+function buildTasksMarkdown(prd: PrdDocument, sections: PrdSection[], versionNumber: number): string {
+  const info = describePrd(prd, sections);
+  const sampleTasks = buildSampleTaskPrompts({
+    ...prd,
+    sections: info.sections
+  });
+  const techLine = prd.techStack?.trim()
+    ? `> Tech Stack pilihan: **${prd.techStack.trim()}**\n`
+    : '';
+  const body = sampleTasks
+    .map((task) => {
+      const checks = (task.subtasks ?? [])
+        .map((sub) => `- [ ] ${sub.title}`)
+        .join('\n');
+      return (
+        `## Task ${task.num} · ${task.title} \`${task.tag}\`\n\n` +
+        `${task.text}\n` +
+        (checks ? `\n### Checklist Verifikasi\n\n${checks}\n` : '')
+      );
+    })
+    .join('\n---\n\n');
+
+  return (
+    `# TASKS.md · ${prd.title}\n\n` +
+    `> Prompt siap pakai bertahap untuk **${prd.title}** (${info.type.label}, versi ${versionNumber}).\n` +
+    techLine +
+    '> Dibuat dengan Promptin.Aja.\n\n' +
+    body
+  );
+}
+
+function buildArchitectureMarkdown(
+  prd: PrdDocument,
+  sections: PrdSection[],
+  versionNumber: number
+): string {
+  const info = describePrd(prd, sections);
+  const raw = sectionMap(info.sections);
+  const get = (id: PrdSectionId) => raw[id]?.content.trim() ?? '';
+  const stackSummary = prd.techStack?.trim() || STACK_SHORT[info.type.id];
+
+  return (
+    `# ARCHITECTURE.md · ${prd.title}\n\n` +
+    `> Ringkasan arsitektur sistem untuk **${prd.title}** (${info.type.label}, PRD versi ${versionNumber}).\n\n` +
+    `## 1. Tujuan & Batas Sistem\n\n${get('ringkasan') || prd.idea}\n\n` +
+    `## 2. Tech Stack\n\n` +
+    `- **Stack utama:** ${stackSummary}\n\n` +
+    (get('teknis') ? `${get('teknis')}\n\n` : '') +
+    `## 3. Alur Data & Interaksi Inti\n\n${get('alur') || 'Ikuti alur utama di PRD.md.'}\n\n` +
+    `## 4. Kebutuhan Non-Fungsional & Keamanan\n\n` +
+    (get('nonfungsional') ? `${get('nonfungsional')}\n\n` : '') +
+    `- Seluruh endpoint privat wajib memverifikasi token sesi dan kepemilikan data di sisi server.\n` +
+    `- API key dan kredensial eksternal hanya berada di environment server, tidak pernah di frontend.\n` +
+    `- Validasi input, batas ukuran payload, dan pembatasan kuota ditegakkan di backend.\n\n` +
+    `## 5. Batas Ruang Lingkup (Out of Scope)\n\n${get('outscope') || 'Ikuti daftar Out of scope pada PRD.md.'}\n`
+  );
+}
+
+function buildDatabaseMarkdown(
+  prd: PrdDocument,
+  sections: PrdSection[],
+  versionNumber: number
+): string {
+  const info = describePrd(prd, sections);
+  const raw = sectionMap(info.sections);
+  const get = (id: PrdSectionId) => raw[id]?.content.trim() ?? '';
+  const stackSummary = prd.techStack?.trim() || STACK_SHORT[info.type.id];
+
+  return (
+    `# DATABASE.md · ${prd.title}\n\n` +
+    `> Skema data dan aturan penyimpanan untuk **${prd.title}** (${info.type.label}, PRD versi ${versionNumber}).\n` +
+    `> Referensi stack: ${stackSummary}\n\n` +
+    `## 1. Struktur Data & Entitas\n\n${get('data') || 'Turunkan entitas minimum dari fitur Must pada PRD.md.'}\n\n` +
+    `## 2. Aturan Kepemilikan & Akses\n\n` +
+    `- Setiap dokumen/baris privat wajib memiliki kolom pemilik (\`ownerId\` / \`ownerAnonId\`) yang diverifikasi di aturan keamanan database atau server.\n` +
+    `- Simpan stempel waktu \`createdAt\` dan \`updatedAt\` menggunakan waktu server agar konsisten lintas perangkat.\n` +
+    `- Jangan menyimpan rahasia, token mentah, atau password plaintext di koleksi aplikasi.\n` +
+    `- Batasi ukuran string dan array pada payload tulis agar tetap aman dari penyalahgunaan kuota.\n\n` +
+    `## 3. Catatan Indeks & Konsistensi\n\n` +
+    `- Buat indeks untuk kueri filter berdasarkan pemilik dan waktu pembaruan terbaru.\n` +
+    `- Gunakan transaksi atomik untuk operasi penghitung/kuota agar aman dari kondisi balapan (race condition).\n`
+  );
+}
+
+function buildApiSpecMarkdown(
+  prd: PrdDocument,
+  sections: PrdSection[],
+  versionNumber: number
+): string {
+  const info = describePrd(prd, sections);
+  const raw = sectionMap(info.sections);
+  const get = (id: PrdSectionId) => raw[id]?.content.trim() ?? '';
+
+  return (
+    `# API_SPEC.md · ${prd.title}\n\n` +
+    `> Kontrak API tingkat tinggi untuk **${prd.title}** (${info.type.label}, PRD versi ${versionNumber}).\n\n` +
+    `## 1. Prinsip Umum\n\n` +
+    `- Format payload: \`application/json\` (UTF-8).\n` +
+    `- Autentikasi endpoint privat: header \`Authorization: Bearer <token>\` yang diverifikasi di backend.\n` +
+    `- Format error standar: \`{ "error": "pesan ramah berbahasa Indonesia" }\` tanpa membocorkan stack trace, API key, atau detail internal server.\n` +
+    `- Kode status konsisten: \`200/201\` sukses, \`400\` validasi gagal, \`401/403\` akses ditolak, \`404\` tidak ditemukan, \`429\` kuota habis, \`503\` layanan sibuk.\n\n` +
+    `## 2. Alur & Fitur yang Harus Didukung\n\n${get('fitur') || 'Turunkan endpoint dari daftar fitur Must pada PRD.md.'}\n\n` +
+    `## 3. Catatan Teknis\n\n${get('teknis') || 'Gunakan lapisan gateway backend untuk panggilan layanan pihak ketiga atau AI.'}\n\n` +
+    `## 4. Keamanan & Pembatasan\n\n` +
+    `- Periksa kepemilikan sumber daya (\`ownerId\`/\`uid\`) sebelum operasi baca, ubah, atau hapus.\n` +
+    `- Terapkan validasi skema, batas panjang teks, dan timeout pada panggilan eksternal.\n` +
+    `- Jangan mengembalikan nama model internal atau kredensial provider pada respons publik.\n`
+  );
+}
+
 export function buildExportDoc(
   kind: ExportKind,
   prd: PrdDocument,
@@ -849,6 +959,42 @@ export function buildExportDoc(
 ): ExportDocument {
   const type = PROJECT_TYPES[prd.projectType] || PROJECT_TYPES['web-crud'];
   const version = Number(versionNumber) || prd.currentVersion || 1;
+  if (kind === 'tasks') {
+    return {
+      kind,
+      filename: 'TASKS.md',
+      label: 'TASKS.md',
+      description: 'Urutan prompt siap pakai bertahap dengan checklist verifikasi.',
+      content: buildTasksMarkdown(prd, sections, version)
+    };
+  }
+  if (kind === 'architecture') {
+    return {
+      kind,
+      filename: 'ARCHITECTURE.md',
+      label: 'ARCHITECTURE.md',
+      description: `Ringkasan arsitektur, tech stack, alur data, dan batasan keamanan ${type.label}.`,
+      content: buildArchitectureMarkdown(prd, sections, version)
+    };
+  }
+  if (kind === 'database') {
+    return {
+      kind,
+      filename: 'DATABASE.md',
+      label: 'DATABASE.md',
+      description: 'Struktur entitas, aturan kepemilikan data, dan pedoman konsistensi.',
+      content: buildDatabaseMarkdown(prd, sections, version)
+    };
+  }
+  if (kind === 'api-spec') {
+    return {
+      kind,
+      filename: 'API_SPEC.md',
+      label: 'API_SPEC.md',
+      description: 'Kontrak endpoint, autentikasi, validasi payload, dan standar error.',
+      content: buildApiSpecMarkdown(prd, sections, version)
+    };
+  }
   if (kind === 'agents') {
     return {
       kind,

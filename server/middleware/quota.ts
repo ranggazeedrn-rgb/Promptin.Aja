@@ -37,21 +37,38 @@ export async function getQuotaStatusForRequest(req: AuthenticatedRequest): Promi
   };
 }
 
-export async function consumeQuotaForRequest(req: AuthenticatedRequest): Promise<QuotaStatus> {
+export interface ConsumeQuotaResult {
+  allowed: boolean;
+  used: number;
+  limit: number;
+  resetAt: string;
+  status: QuotaStatus;
+}
+
+export async function consumeQuotaForRequest(
+  req: AuthenticatedRequest
+): Promise<ConsumeQuotaResult> {
   const isAdmin = Boolean(req.authUser?.isAdmin);
   if (isAdmin) {
-    return getQuotaStatusForRequest(req);
+    const status = await getQuotaStatusForRequest(req);
+    return {
+      allowed: true,
+      used: status.used,
+      limit: status.limit,
+      resetAt: status.resetAt,
+      status
+    };
   }
   const uid = req.authUser?.uid || 'anon';
   const ipHash = hashIp(getClientIp(req));
-  const snap = await consumeQuotaEntry(uid, ipHash);
   const isAuthenticated = Boolean(req.authUser && !req.authUser.isAnonymous);
-  const baseLimit = snap.limit;
   const bonusLimit = isAuthenticated ? 2 : 0;
+  const snap = await consumeQuotaEntry(uid, ipHash, bonusLimit);
+  const baseLimit = snap.limit;
   const limit = baseLimit + bonusLimit;
   const remaining = Math.max(0, limit - snap.used);
 
-  return {
+  const status: QuotaStatus = {
     used: snap.used,
     limit,
     baseLimit,
@@ -62,6 +79,14 @@ export async function consumeQuotaForRequest(req: AuthenticatedRequest): Promise
     isAuthenticated,
     isAdmin: false,
     provider: req.authUser?.provider || (isAuthenticated ? 'google.com' : 'anonymous')
+  };
+
+  return {
+    allowed: snap.allowed,
+    used: snap.used,
+    limit,
+    resetAt: status.resetAt,
+    status
   };
 }
 
@@ -84,6 +109,8 @@ export async function requireDailyQuota(
     }
     next();
   } catch {
-    next();
+    res.status(503).json({
+      error: 'Layanan pemeriksaan kuota sedang sibuk. Coba lagi sebentar.'
+    });
   }
 }

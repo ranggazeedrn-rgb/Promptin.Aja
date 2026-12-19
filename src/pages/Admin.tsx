@@ -33,9 +33,15 @@ import { AdminOutputConfigPanel } from '../components/AdminOutputConfigPanel';
 import { AdminSkillsPanel } from '../components/AdminSkillsPanel';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
+import { Dialog } from '../components/Dialog';
 import { ProcessingCard } from '../components/ProcessingCard';
 import { ProviderDialog } from '../components/ProviderDialog';
 import { StatePanel } from '../components/StatePanel';
+import { ActivityRibbon } from '../components/ui/ActivityRibbon';
+import { ContextMeter, type ContextMeterItem } from '../components/ui/ContextMeter';
+import { LatticeLoader } from '../components/ui/LatticeLoader';
+import { RubberSegment } from '../components/ui/RubberSegment';
+import { SlideCommit } from '../components/ui/SlideCommit';
 import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
@@ -240,7 +246,8 @@ export function Admin() {
   const [pendingModelImports, setPendingModelImports] = useState<Record<string, boolean>>({});
   const [pendingCooldownResets, setPendingCooldownResets] = useState<Record<string, boolean>>({});
   const [testResults, setTestResults] = useState<Record<string, ProviderTestBadge>>({});
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteProviderTarget, setDeleteProviderTarget] = useState<ProviderDto | null>(null);
+  const [deletingProvider, setDeletingProvider] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -751,15 +758,21 @@ export function Admin() {
   };
 
   const handleDeleteProvider = async (provider: ProviderDto) => {
+    setDeletingProvider(true);
     try {
       const res = await deleteAdminProvider(provider.id);
       setProviders((prev) => prev.filter((p) => p.id !== provider.id));
       if (res.storageMode) setStorageMode(res.storageMode);
-      setConfirmDeleteId(null);
       showToast(`Provider "${provider.name}" dihapus.`);
       void syncHealth();
+      window.setTimeout(() => {
+        setDeleteProviderTarget(null);
+        setDeletingProvider(false);
+      }, 360);
     } catch (error) {
+      setDeletingProvider(false);
       showToast(error instanceof Error ? error.message : 'Gagal menghapus provider.');
+      throw error;
     }
   };
 
@@ -1042,6 +1055,34 @@ export function Admin() {
     );
   };
 
+  const slotTokenItems = useMemo<ContextMeterItem[]>(() => {
+    const palette: Record<string, string> = {
+      ringkas: '#16a34a',
+      cepat: '#0ea5e9',
+      standar: '#4338ca',
+      arsitek: '#7c3aed',
+      frontier: '#db2777'
+    };
+    const bySlot = new Map<string, { tokens: number; reqs: number }>();
+    for (const log of logs) {
+      const t = Math.max(0, Number(log.tokens) || 0);
+      if (t <= 0) continue;
+      const key = (log.slotId || '').toLowerCase();
+      if (!key) continue;
+      const cur = bySlot.get(key) ?? { tokens: 0, reqs: 0 };
+      cur.tokens += t;
+      cur.reqs += 1;
+      bySlot.set(key, cur);
+    }
+    return Array.from(bySlot.entries()).map(([slot, stat]) => ({
+      id: slot,
+      label: slot.charAt(0).toUpperCase() + slot.slice(1),
+      tokens: stat.tokens,
+      meta: `${stat.reqs} req`,
+      color: palette[slot] || '#525252'
+    }));
+  }, [logs]);
+
   const tabs: Array<{ id: AdminTab; label: string; count?: number }> = [
     { id: 'overview', label: 'Ringkasan' },
     { id: 'providers', label: 'Provider AI', count: providers.length },
@@ -1158,11 +1199,11 @@ export function Admin() {
             id="tab-panel-overview"
             role="tabpanel"
             aria-labelledby="tab-btn-overview"
-            className="space-y-6"
+            className="space-y-6 admin-tab-enter"
           >
             {/* 4 KPI Cards */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" aria-label="Ringkasan KPI Gateway">
-              <article className="rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
+              <article className="admin-kpi-card rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
                 <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
                   Total Request
                 </p>
@@ -1174,7 +1215,7 @@ export function Admin() {
                 </p>
               </article>
 
-              <article className="rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
+              <article className="admin-kpi-card rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
                 <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
                   Tingkat Sukses
                 </p>
@@ -1188,7 +1229,7 @@ export function Admin() {
                 </p>
               </article>
 
-              <article className="rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
+              <article className="admin-kpi-card rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
                 <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
                   Rata-rata Latensi
                 </p>
@@ -1200,7 +1241,7 @@ export function Admin() {
                 </p>
               </article>
 
-              <article className="rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
+              <article className="admin-kpi-card rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
                 <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
                   Provider Aktif
                 </p>
@@ -1393,7 +1434,7 @@ export function Admin() {
             id="tab-panel-providers"
             role="tabpanel"
             aria-labelledby="tab-btn-providers"
-            className="space-y-5"
+            className="space-y-5 admin-tab-enter"
           >
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
               <div>
@@ -1451,7 +1492,6 @@ export function Admin() {
                   const used = Math.max(0, Number(provider.usedToday) || 0);
                   const limit = Math.max(1, Number(provider.dailyLimit) || 1);
                   const usagePct = Math.min(100, Math.round((used / limit) * 100));
-                  const isDeletingConfirm = confirmDeleteId === provider.id;
 
                   return (
                     <li
@@ -1586,8 +1626,25 @@ export function Admin() {
                         </div>
                       </div>
 
-                      {/* Connection Test Banner */}
-                      {testResult ? (
+                      {/* Connection Test / Model Import LatticeLoader */}
+                      {pendingTest || pendingImport ? (
+                        <div className="rounded-xl border border-[#c7d2fe] bg-[#eef2ff] px-3.5 py-2.5">
+                          <LatticeLoader
+                            grid={3}
+                            pattern={pendingTest ? 'orbit' : 'ripple'}
+                            shape="round"
+                            color="#4338ca"
+                            cellSize={5}
+                            gap={2}
+                            fontSize={12}
+                            label={
+                              pendingTest
+                                ? `Menguji koneksi ${provider.name}...`
+                                : `Mengimpor daftar model ${provider.name}...`
+                            }
+                          />
+                        </div>
+                      ) : testResult ? (
                         <div
                           role="status"
                           className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
@@ -1680,35 +1737,14 @@ export function Admin() {
                             <span>Edit</span>
                           </button>
 
-                          {isDeletingConfirm ? (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void handleDeleteProvider(provider);
-                                }}
-                                className="min-h-[40px] px-3.5 rounded-xl bg-[#dc2626] text-white text-xs font-medium hover:bg-[#b91c1c] transition"
-                              >
-                                Ya, Hapus
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="min-h-[40px] px-3 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#525252]"
-                              >
-                                Batal
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(provider.id)}
-                              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[#e5e5e5] bg-white text-xs font-medium text-[#b91c1c] hover:border-[#fca5a5] transition"
-                            >
-                              <Trash2 size={13} aria-hidden="true" />
-                              <span>Hapus</span>
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDeleteProviderTarget(provider)}
+                            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[#e5e5e5] bg-white text-xs font-medium text-[#b91c1c] hover:border-[#fca5a5] transition"
+                          >
+                            <Trash2 size={13} aria-hidden="true" />
+                            <span>Hapus</span>
+                          </button>
                         </div>
                       </div>
                     </li>
@@ -1726,7 +1762,7 @@ export function Admin() {
             id="tab-panel-slots"
             role="tabpanel"
             aria-labelledby="tab-btn-slots"
-            className="space-y-6"
+            className="space-y-6 admin-tab-enter"
           >
             <div>
               <h2 className="font-serif text-xl sm:text-2xl font-normal text-[#171717]">
@@ -1736,6 +1772,16 @@ export function Admin() {
                 Petakan 5 pilihan AI ke provider tersimpan dan tentukan Model ID backend. Nama model mentah tetap tersembunyi dari frontend publik.
               </p>
             </div>
+
+            <ContextMeter
+              title="Distribusi Token per Slot Model"
+              subtitle="Klik untuk rincian Ringkas, Cepat, Standar, Arsitek, & Frontier"
+              items={slotTokenItems}
+              segments={48}
+              radius={22}
+              surfaceColor="#fcfbf9"
+              color="#171717"
+            />
 
             {/* Group 1: Gratis */}
             <div className="space-y-3">
@@ -1811,7 +1857,7 @@ export function Admin() {
             id="tab-panel-logs"
             role="tabpanel"
             aria-labelledby="tab-btn-logs"
-            className="space-y-4"
+            className="space-y-4 admin-tab-enter"
           >
             <div>
               <h2 className="font-serif text-xl sm:text-2xl font-normal text-[#171717]">
@@ -1821,6 +1867,30 @@ export function Admin() {
                 Klik baris atau kartu log untuk memeriksa rincian status, latensi, slot/model, dan pesan error.
               </p>
             </div>
+
+            {logs.length > 0 ? (
+              <article className="admin-kpi-card rounded-2xl border border-[#e5e5e5] bg-white p-4">
+                <ActivityRibbon
+                  label="TREN LATENSI REQUEST TERBARU"
+                  unit="ms"
+                  color="#4338ca"
+                  height={118}
+                  strokeWidth={2.25}
+                  rounded
+                  showGrid
+                  showDelta
+                  showRange
+                  data={sortedLogs
+                    .slice(0, 24)
+                    .reverse()
+                    .map((item) => ({
+                      label: formatClock(item.createdAt),
+                      value: Math.max(0, Number(item.latencyMs) || 0),
+                      detail: `${LOG_KIND_MAP[item.kind] || item.kind} · HTTP ${item.statusCode}`
+                    }))}
+                />
+              </article>
+            ) : null}
 
             {/* Compact Filter Bar */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
@@ -1840,32 +1910,24 @@ export function Admin() {
                   />
                 </label>
 
-                <div
-                  className="inline-flex items-center p-0.5 rounded-full bg-[#f3f0e8] border border-[#e5e5e5]"
-                  role="group"
-                  aria-label="Filter status log"
-                >
-                  {(
-                    [
-                      { id: 'all', label: 'Semua' },
-                      { id: 'ok', label: 'Sukses' },
-                      { id: 'err', label: 'Gagal' }
-                    ] as const
-                  ).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setLogStatusFilter(item.id)}
-                      className={`min-h-[36px] px-3 rounded-full text-xs font-medium transition ${
-                        logStatusFilter === item.id
-                          ? 'bg-white text-[#171717] shadow-xs'
-                          : 'text-[#666666] hover:text-[#171717]'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
+                <RubberSegment
+                  ariaLabel="Filter status log"
+                  trackColor="#f3f2ef"
+                  thumbColor="#171717"
+                  activeTextColor="#ffffff"
+                  textColor="#525252"
+                  size="md"
+                  radius={13}
+                  inset={4}
+                  draggable
+                  value={logStatusFilter}
+                  onChange={setLogStatusFilter}
+                  options={[
+                    { value: 'all', label: 'Semua' },
+                    { value: 'ok', label: 'Sukses' },
+                    { value: 'err', label: 'Gagal' }
+                  ]}
+                />
 
                 <select
                   aria-label="Filter log berdasarkan provider"
@@ -2142,6 +2204,45 @@ export function Admin() {
           <AppFooter />
         </div>
       </div>
+
+      <Dialog
+        open={Boolean(deleteProviderTarget)}
+        onClose={() => {
+          if (!deletingProvider) setDeleteProviderTarget(null);
+        }}
+        narrow
+        eyebrow="HAPUS PROVIDER AI"
+        title="Hapus provider & API key?"
+      >
+        <div className="dialog__body space-y-4">
+          <p className="text-sm leading-relaxed text-[#525252]">
+            Provider <strong className="text-[#171717]">{deleteProviderTarget?.name}</strong> beserta
+            API key terenkripsi (<code className="font-mono text-[#171717]">{deleteProviderTarget?.keyMask}</code>) akan
+            dihapus dari rantai fallback.
+          </p>
+          <SlideCommit
+            key={deleteProviderTarget?.id || 'delete-provider'}
+            variant="danger"
+            label="Geser untuk hapus provider"
+            committedLabel="Provider dihapus"
+            disabled={deletingProvider}
+            onCommit={async () => {
+              if (!deleteProviderTarget) return;
+              await handleDeleteProvider(deleteProviderTarget);
+            }}
+          />
+          <div className="flex justify-end">
+            <button
+              type="button"
+              className="btn btn--outline btn--sm"
+              disabled={deletingProvider}
+              onClick={() => setDeleteProviderTarget(null)}
+            >
+              Batal
+            </button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

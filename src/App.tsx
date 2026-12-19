@@ -5,6 +5,7 @@ import { Header } from './components/Header';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { PrdStoreProvider } from './hooks/usePrdStore';
 import { ToastProvider } from './hooks/useToast';
+import { WorkspaceModeProvider } from './hooks/useWorkspaceMode';
 import { Admin } from './pages/Admin';
 import { BuatPRD } from './pages/BuatPRD';
 import { CaraKerja } from './pages/CaraKerja';
@@ -154,9 +155,11 @@ export function App() {
     <HashRouter>
       <AuthProvider>
         <ToastProvider>
-          <PrdStoreProvider>
-            <AppShell />
-          </PrdStoreProvider>
+          <WorkspaceModeProvider>
+            <PrdStoreProvider>
+              <AppShell />
+            </PrdStoreProvider>
+          </WorkspaceModeProvider>
         </ToastProvider>
       </AuthProvider>
     </HashRouter>

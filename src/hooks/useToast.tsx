@@ -28,7 +28,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     }
     timerRef.current = window.setTimeout(() => {
       setVisible(false);
-    }, 2800);
+    }, 3000);
   }, []);
 
   useEffect(() => {
@@ -54,6 +54,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       </div>
     </ToastContext.Provider>
   );
+}
+
+export function useOptionalToast(): ToastContextValue | null {
+  return useContext(ToastContext);
 }
 
 export function useToast(): ToastContextValue {

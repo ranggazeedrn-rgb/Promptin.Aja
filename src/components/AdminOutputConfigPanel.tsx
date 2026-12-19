@@ -203,7 +203,7 @@ export function AdminOutputConfigPanel({
       id="tab-panel-output"
       role="tabpanel"
       aria-labelledby="tab-btn-output"
-      className="space-y-5"
+      className="space-y-5 admin-tab-enter"
     >
       <div>
         <h2 className="font-serif text-xl sm:text-2xl font-normal text-[#171717]">

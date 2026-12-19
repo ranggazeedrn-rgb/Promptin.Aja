@@ -45,7 +45,8 @@ export function getAdminFirestore(): Firestore | null {
 export async function verifyFirebaseBearerToken(token: string): Promise<AuthUser> {
   const app = getAdminApp();
   const decoded: DecodedIdToken = await getAuth(app).verifyIdToken(token);
-  const email = typeof decoded.email === 'string' ? decoded.email.toLowerCase() : null;
+  const email =
+    typeof decoded.email === 'string' ? decoded.email.trim().toLowerCase() : null;
   const emailVerified = decoded.email_verified === true;
   const signInProvider =
     typeof decoded.firebase?.sign_in_provider === 'string'

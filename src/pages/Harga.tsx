@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
 import { AuthDialog } from '../components/AuthDialog';
+import { PixelCard } from '../components/ui/PixelCard';
 import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
 
@@ -64,191 +65,234 @@ export function Harga() {
         {/* 3-Card Grid */}
         <div className="pricing-grid">
           {/* Tier 1: Tamu */}
-          <div className="pricing-card pricing-card--guest">
-            <div className="pricing-card__header">
-              <span className="mono pricing-card__tag">DASAR</span>
-              <h2 className="pricing-card__title">Tamu</h2>
-              <p className="pricing-card__desc">
-                Ideal untuk mencoba merapikan satu atau dua ide produk secara instan tanpa perlu mendaftar akun.
-              </p>
-            </div>
+          <div className="pricing-card-shell">
+            <PixelCard
+              variant="default"
+              theme="light"
+              origin="pointer"
+              intro={true}
+              introDelay={0}
+              clickPulse={true}
+              trigger="hover"
+              radius={24}
+              className="h-full"
+            >
+              <div className="pricing-card pricing-card--guest pricing-card--in-pixel">
+                <div className="pricing-card__header">
+                  <span className="mono pricing-card__tag">DASAR</span>
+                  <h2 className="pricing-card__title">Tamu</h2>
+                  <p className="pricing-card__desc">
+                    Ideal untuk mencoba merapikan satu atau dua ide produk secara instan tanpa perlu mendaftar akun.
+                  </p>
+                </div>
 
-            <div className="pricing-card__price-box">
-              <div className="pricing-card__price">Rp 0</div>
-              <span className="pricing-card__cycle">Tanpa akun · Langsung pakai</span>
-            </div>
+                <div className="pricing-card__price-box">
+                  <div className="pricing-card__price">Rp 0</div>
+                  <span className="pricing-card__cycle">Tanpa akun · Langsung pakai</span>
+                </div>
 
-            <div className="pricing-card__divider" />
+                <div className="pricing-card__divider" />
 
-            <ul className="pricing-card__features" aria-label="Fitur paket Tamu">
-              <li>
-                <Check size={16} className="pricing-card__check" aria-hidden="true" />
-                <span>
-                  <strong>{baseLimit} PRD</strong> per hari
-                </span>
-              </li>
-              <li>
-                <Check size={16} className="pricing-card__check" aria-hidden="true" />
-                <span>Generator PRD 10 bagian lengkap</span>
-              </li>
-              <li>
-                <Check size={16} className="pricing-card__check" aria-hidden="true" />
-                <span>Task prompt berurutan untuk IDE &amp; agen</span>
-              </li>
-              <li>
-                <Check size={16} className="pricing-card__check" aria-hidden="true" />
-                <span>Pilihan 4 gaya desain &amp; arsitektur</span>
-              </li>
-              <li>
-                <Check size={16} className="pricing-card__check" aria-hidden="true" />
-                <span>Riwayat tersimpan di browser perangkat ini</span>
-              </li>
-            </ul>
+                <ul className="pricing-card__features" aria-label="Fitur paket Tamu">
+                  <li>
+                    <Check size={16} className="pricing-card__check" aria-hidden="true" />
+                    <span>
+                      <strong>{baseLimit} PRD</strong> per hari
+                    </span>
+                  </li>
+                  <li>
+                    <Check size={16} className="pricing-card__check" aria-hidden="true" />
+                    <span>Generator PRD 10 bagian lengkap</span>
+                  </li>
+                  <li>
+                    <Check size={16} className="pricing-card__check" aria-hidden="true" />
+                    <span>Task prompt berurutan untuk IDE &amp; agen</span>
+                  </li>
+                  <li>
+                    <Check size={16} className="pricing-card__check" aria-hidden="true" />
+                    <span>Pilihan 4 gaya desain &amp; arsitektur</span>
+                  </li>
+                  <li>
+                    <Check size={16} className="pricing-card__check" aria-hidden="true" />
+                    <span>Riwayat tersimpan di browser perangkat ini</span>
+                  </li>
+                </ul>
 
-            <div className="pricing-card__cta">
-              <Link className="btn btn--outline btn--block" to="/buat">
-                <span>Mulai Gratis</span>
-                <ArrowRight size={14} aria-hidden="true" />
-              </Link>
-            </div>
-          </div>
-
-          {/* Tier 2: Akun Terdaftar (Highlighted) */}
-          <div className="pricing-card pricing-card--featured">
-            <div className="pricing-card__badge mono">DIREKOMENDASIKAN</div>
-
-            <div className="pricing-card__header">
-              <span className="mono pricing-card__tag" style={{ color: 'var(--indigo)' }}>
-                BONUS EKSTRA
-              </span>
-              <h2 className="pricing-card__title">Akun Terdaftar</h2>
-              <p className="pricing-card__desc">
-                Untuk builder, founder, dan developer aktif yang butuh kuota lebih banyak setiap hari.
-              </p>
-            </div>
-
-            <div className="pricing-card__price-box">
-              <div className="pricing-card__price">
-                Rp 0 <span style={{ fontSize: '1rem', fontWeight: 400, color: 'var(--indigo-deep)' }}>+{bonusLimit} PRD</span>
-              </div>
-              <span className="pricing-card__cycle">
-                Total <strong>{registeredTotal} PRD / hari</strong> · Gratis selamanya
-              </span>
-            </div>
-
-            <div className="pricing-card__divider" />
-
-            <ul className="pricing-card__features" aria-label="Fitur paket Akun Terdaftar">
-              <li>
-                <Check size={16} className="pricing-card__check pricing-card__check--highlight" aria-hidden="true" />
-                <span>
-                  <strong>{registeredTotal} PRD</strong> per hari (Bonus +{bonusLimit} PRD ekstra)
-                </span>
-              </li>
-              <li>
-                <Check size={16} className="pricing-card__check pricing-card__check--highlight" aria-hidden="true" />
-                <span>
-                  <strong>Simpan permanen</strong> Cloud Firestore
-                </span>
-              </li>
-              <li>
-                <Check size={16} className="pricing-card__check pricing-card__check--highlight" aria-hidden="true" />
-                <span>Sinkronisasi otomatis lintas perangkat &amp; browser</span>
-              </li>
-              <li>
-                <Check size={16} className="pricing-card__check pricing-card__check--highlight" aria-hidden="true" />
-                <span>Masuk cepat via Google, GitHub, atau Email</span>
-              </li>
-              <li>
-                <Check size={16} className="pricing-card__check pricing-card__check--highlight" aria-hidden="true" />
-                <span>Akses asisten AI untuk diskusi &amp; review PRD</span>
-              </li>
-            </ul>
-
-            <div className="pricing-card__cta">
-              {isLoggedIn ? (
-                <div style={{ display: 'grid', gap: '0.45rem' }}>
-                  <div
-                    className="mono"
-                    style={{
-                      textAlign: 'center',
-                      fontSize: '0.625rem',
-                      color: 'var(--indigo-deep)',
-                      background: 'rgba(67, 56, 202, 0.08)',
-                      padding: '0.35rem 0.65rem',
-                      borderRadius: 'var(--radius-pill)'
-                    }}
-                  >
-                    STATUS: AKUN AKTIF (+{bonusLimit} PRD)
-                  </div>
-                  <Link className="btn btn--primary btn--block" to="/buat">
-                    <span>Buat PRD Sekarang</span>
+                <div className="pricing-card__cta relative z-10">
+                  <Link className="btn btn--outline btn--block" to="/buat">
+                    <span>Mulai Gratis</span>
                     <ArrowRight size={14} aria-hidden="true" />
                   </Link>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn--primary btn--block"
-                  onClick={() => setAuthModalOpen(true)}
-                >
-                  <Sparkles size={15} aria-hidden="true" />
-                  <span>Klaim +2 PRD Gratis</span>
-                </button>
-              )}
-            </div>
+              </div>
+            </PixelCard>
+          </div>
+
+          {/* Tier 2: Akun Terdaftar (Highlighted) */}
+          <div className="pricing-card-shell">
+            <div className="pricing-card__badge mono">DIREKOMENDASIKAN</div>
+            <PixelCard
+              variant="highlight"
+              theme="light"
+              colors={['#312e81', '#4338ca', '#6366f1', '#a5b4fc']}
+              glowColor="#6366f1"
+              origin="pointer"
+              intro={true}
+              introDelay={120}
+              clickPulse={true}
+              trigger="hover"
+              radius={24}
+              className="h-full"
+            >
+              <div className="pricing-card pricing-card--featured pricing-card--in-pixel">
+                <div className="pricing-card__header">
+                  <span className="mono pricing-card__tag" style={{ color: 'var(--indigo)' }}>
+                    BONUS EKSTRA
+                  </span>
+                  <h2 className="pricing-card__title">Akun Terdaftar</h2>
+                  <p className="pricing-card__desc">
+                    Untuk builder, founder, dan developer aktif yang butuh kuota lebih banyak setiap hari.
+                  </p>
+                </div>
+
+                <div className="pricing-card__price-box">
+                  <div className="pricing-card__price">
+                    Rp 0 <span style={{ fontSize: '1rem', fontWeight: 400, color: 'var(--indigo-deep)' }}>+{bonusLimit} PRD</span>
+                  </div>
+                  <span className="pricing-card__cycle">
+                    Total <strong>{registeredTotal} PRD / hari</strong> · Gratis selamanya
+                  </span>
+                </div>
+
+                <div className="pricing-card__divider" />
+
+                <ul className="pricing-card__features" aria-label="Fitur paket Akun Terdaftar">
+                  <li>
+                    <Check size={16} className="pricing-card__check pricing-card__check--highlight" aria-hidden="true" />
+                    <span>
+                      <strong>{registeredTotal} PRD</strong> per hari (Bonus +{bonusLimit} PRD ekstra)
+                    </span>
+                  </li>
+                  <li>
+                    <Check size={16} className="pricing-card__check pricing-card__check--highlight" aria-hidden="true" />
+                    <span>
+                      <strong>Simpan permanen</strong> Cloud Firestore
+                    </span>
+                  </li>
+                  <li>
+                    <Check size={16} className="pricing-card__check pricing-card__check--highlight" aria-hidden="true" />
+                    <span>Sinkronisasi otomatis lintas perangkat &amp; browser</span>
+                  </li>
+                  <li>
+                    <Check size={16} className="pricing-card__check pricing-card__check--highlight" aria-hidden="true" />
+                    <span>Masuk cepat via Google, GitHub, atau Email</span>
+                  </li>
+                  <li>
+                    <Check size={16} className="pricing-card__check pricing-card__check--highlight" aria-hidden="true" />
+                    <span>Akses asisten AI untuk diskusi &amp; review PRD</span>
+                  </li>
+                </ul>
+
+                <div className="pricing-card__cta relative z-10">
+                  {isLoggedIn ? (
+                    <div style={{ display: 'grid', gap: '0.45rem' }}>
+                      <div
+                        className="mono"
+                        style={{
+                          textAlign: 'center',
+                          fontSize: '0.625rem',
+                          color: 'var(--indigo-deep)',
+                          background: 'rgba(67, 56, 202, 0.08)',
+                          padding: '0.35rem 0.65rem',
+                          borderRadius: 'var(--radius-pill)'
+                        }}
+                      >
+                        STATUS: AKUN AKTIF (+{bonusLimit} PRD)
+                      </div>
+                      <Link className="btn btn--primary btn--block" to="/buat">
+                        <span>Buat PRD Sekarang</span>
+                        <ArrowRight size={14} aria-hidden="true" />
+                      </Link>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn--primary btn--block"
+                      onClick={() => setAuthModalOpen(true)}
+                    >
+                      <Sparkles size={15} aria-hidden="true" />
+                      <span>Klaim +2 PRD Gratis</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </PixelCard>
           </div>
 
           {/* Tier 3: Tim & Custom */}
-          <div className="pricing-card pricing-card--custom">
-            <div className="pricing-card__header">
-              <span className="mono pricing-card__tag">ENTERPRISE</span>
-              <h2 className="pricing-card__title">Tim &amp; Custom</h2>
-              <p className="pricing-card__desc">
-                Untuk agensi, kampus, lab inkubasi, atau tim produk dengan volume pembuatan dan kolaborasi tinggi.
-              </p>
-            </div>
+          <div className="pricing-card-shell">
+            <PixelCard
+              variant="default"
+              theme="light"
+              origin="pointer"
+              intro={true}
+              introDelay={240}
+              clickPulse={true}
+              trigger="hover"
+              radius={24}
+              className="h-full"
+            >
+              <div className="pricing-card pricing-card--custom pricing-card--in-pixel">
+                <div className="pricing-card__header">
+                  <span className="mono pricing-card__tag">ENTERPRISE</span>
+                  <h2 className="pricing-card__title">Tim &amp; Custom</h2>
+                  <p className="pricing-card__desc">
+                    Untuk agensi, kampus, lab inkubasi, atau tim produk dengan volume pembuatan dan kolaborasi tinggi.
+                  </p>
+                </div>
 
-            <div className="pricing-card__price-box">
-              <div className="pricing-card__price" style={{ fontSize: 'clamp(1.75rem, 2.5vw, 2.25rem)' }}>
-                Mari diskusi
+                <div className="pricing-card__price-box">
+                  <div className="pricing-card__price" style={{ fontSize: 'clamp(1.75rem, 2.5vw, 2.25rem)' }}>
+                    Mari diskusi
+                  </div>
+                  <span className="pricing-card__cycle">Sesuai skala &amp; kebutuhan workflow tim</span>
+                </div>
+
+                <div className="pricing-card__divider" />
+
+                <ul className="pricing-card__features" aria-label="Fitur paket Tim dan Custom">
+                  <li>
+                    <Check size={16} className="pricing-card__check" aria-hidden="true" />
+                    <span>
+                      <strong>Batas kuota harian khusus</strong> atau tanpa batas
+                    </span>
+                  </li>
+                  <li>
+                    <Check size={16} className="pricing-card__check" aria-hidden="true" />
+                    <span>Workspace bersama &amp; manajemen anggota</span>
+                  </li>
+                  <li>
+                    <Check size={16} className="pricing-card__check" aria-hidden="true" />
+                    <span>Koneksi gateway AI kustom / self-deployment</span>
+                  </li>
+                  <li>
+                    <Check size={16} className="pricing-card__check" aria-hidden="true" />
+                    <span>Format prompt &amp; template standar perusahaan</span>
+                  </li>
+                  <li>
+                    <Check size={16} className="pricing-card__check" aria-hidden="true" />
+                    <span>Dukungan prioritas &amp; pendampingan teknis</span>
+                  </li>
+                </ul>
+
+                <div className="pricing-card__cta relative z-10">
+                  <a className="btn btn--outline btn--block" href="mailto:support@promptinaja.my.id">
+                    <Mail size={15} aria-hidden="true" />
+                    <span>Hubungi Kami</span>
+                  </a>
+                </div>
               </div>
-              <span className="pricing-card__cycle">Sesuai skala &amp; kebutuhan workflow tim</span>
-            </div>
-
-            <div className="pricing-card__divider" />
-
-            <ul className="pricing-card__features" aria-label="Fitur paket Tim dan Custom">
-              <li>
-                <Check size={16} className="pricing-card__check" aria-hidden="true" />
-                <span>
-                  <strong>Batas kuota harian khusus</strong> atau tanpa batas
-                </span>
-              </li>
-              <li>
-                <Check size={16} className="pricing-card__check" aria-hidden="true" />
-                <span>Workspace bersama &amp; manajemen anggota</span>
-              </li>
-              <li>
-                <Check size={16} className="pricing-card__check" aria-hidden="true" />
-                <span>Koneksi gateway AI kustom / self-deployment</span>
-              </li>
-              <li>
-                <Check size={16} className="pricing-card__check" aria-hidden="true" />
-                <span>Format prompt &amp; template standar perusahaan</span>
-              </li>
-              <li>
-                <Check size={16} className="pricing-card__check" aria-hidden="true" />
-                <span>Dukungan prioritas &amp; pendampingan teknis</span>
-              </li>
-            </ul>
-
-            <div className="pricing-card__cta">
-              <a className="btn btn--outline btn--block" href="mailto:support@promptinaja.my.id">
-                <Mail size={15} aria-hidden="true" />
-                <span>Hubungi Kami</span>
-              </a>
-            </div>
+            </PixelCard>
           </div>
         </div>
 

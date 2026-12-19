@@ -75,6 +75,13 @@ prdRouter.post(
       });
 
       const quota = await consumeQuotaForRequest(req);
+      if (!quota.allowed) {
+        res.status(429).json({
+          error: `Kuota generate harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
+          quota: quota.status
+        });
+        return;
+      }
 
       res.json({
         prd: {
@@ -85,7 +92,7 @@ prdRouter.post(
           sections: result.data.sections,
           currentVersion: 1
         },
-        quota,
+        quota: quota.status,
         meta: {
           latencyMs: result.latencyMs,
           tokens: result.tokens

@@ -778,7 +778,10 @@ adminRouter.put('/admin/ai-slots', async (req: AuthenticatedRequest, res: Respon
     providerId: String(item.providerId || ''),
     modelId: String(item.modelId || ''),
     enabled: item.enabled !== false,
-    order: Number.isInteger(Number(item.order)) ? Number(item.order) : idx + 1
+    order: Number.isInteger(Number(item.order)) ? Number(item.order) : idx + 1,
+    ...(typeof item.supportsThinking === 'boolean'
+      ? { supportsThinking: item.supportsThinking }
+      : {})
   }));
 
   await saveAiSlots(slots);

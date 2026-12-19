@@ -211,11 +211,18 @@ exportRouter.post(
       });
 
       const quota = await consumeQuotaForRequest(req);
+      if (!quota.allowed) {
+        res.status(429).json({
+          error: `Kuota generate harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
+          quota: quota.status
+        });
+        return;
+      }
 
       res.json({
         html: result.data,
         stylePreset,
-        quota,
+        quota: quota.status,
         meta: {
           latencyMs: result.latencyMs
         }

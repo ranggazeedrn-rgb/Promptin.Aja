@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { ProviderDto, UsageLogDto } from '../types';
+import { ActivityRibbon, type ActivityRibbonPoint } from './ui/ActivityRibbon';
+import { ContextMeter, type ContextMeterItem } from './ui/ContextMeter';
+import { RubberSegment } from './ui/RubberSegment';
 
 export type AdminTrendMode = 'hourly' | 'daily';
 
@@ -125,6 +128,8 @@ export function AdminAnalytics({
 }: AdminAnalyticsProps) {
   const [hoveredBucketKey, setHoveredBucketKey] = useState<string | null>(null);
   const [hoveredProvId, setHoveredProvId] = useState<string | null>(null);
+  const [ribbonRange, setRibbonRange] = useState<'24h' | '7d' | '30d'>('7d');
+  const [ribbonMetric, setRibbonMetric] = useState<'requests' | 'tokens'>('requests');
 
   const providerOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -247,6 +252,107 @@ export function AdminAnalytics({
     providerLatencyBars.find((p) => p.id === hoveredProvId) ?? providerLatencyBars[0] ?? null;
 
   const hasActiveFilters = providerFilter !== 'all' || kindFilter !== 'all';
+
+  const ribbonPoints = useMemo<ActivityRibbonPoint[]>(() => {
+    const now = Date.now();
+    const windowMs =
+      ribbonRange === '24h'
+        ? 24 * 60 * 60 * 1000
+        : ribbonRange === '7d'
+          ? 7 * 24 * 60 * 60 * 1000
+          : 30 * 24 * 60 * 60 * 1000;
+    const cutoff = now - windowMs;
+    const inRange = logs.filter((l) => {
+      const t = new Date(l.createdAt).getTime();
+      return Number.isFinite(t) && t >= cutoff;
+    });
+    if (inRange.length === 0) return [];
+
+    const bucketMode: AdminTrendMode = ribbonRange === '24h' ? 'hourly' : 'daily';
+    const map = new Map<
+      string,
+      { label: string; sortMs: number; requests: number; tokens: number; errors: number }
+    >();
+    for (const log of inRange) {
+      const info = formatBucketKey(log.createdAt, bucketMode);
+      const cur = map.get(info.key) ?? {
+        label: info.label,
+        sortMs: info.sortMs,
+        requests: 0,
+        tokens: 0,
+        errors: 0
+      };
+      cur.requests += 1;
+      cur.tokens += Math.max(0, Number(log.tokens) || 0);
+      if (Number(log.statusCode) >= 400) cur.errors += 1;
+      cur.sortMs = Math.min(cur.sortMs, info.sortMs);
+      map.set(info.key, cur);
+    }
+
+    return Array.from(map.values())
+      .sort((a, b) => a.sortMs - b.sortMs)
+      .slice(-24)
+      .map((item) => ({
+        label: item.label,
+        value: ribbonMetric === 'tokens' ? item.tokens : item.requests,
+        detail:
+          ribbonMetric === 'tokens'
+            ? `${item.requests} req · ${item.errors} gagal`
+            : `${item.tokens.toLocaleString('id-ID')} tok · ${item.errors} gagal`
+      }));
+  }, [logs, ribbonMetric, ribbonRange]);
+
+  const tokenByKindItems = useMemo<ContextMeterItem[]>(() => {
+    const palette: Record<string, string> = {
+      generate: '#4338ca',
+      design: '#6366f1',
+      chat: '#0f766e',
+      tasks: '#d97706',
+      clarify: '#2563eb',
+      regenerate: '#7c3aed',
+      export: '#059669',
+      test: '#737373'
+    };
+    const totals = new Map<string, number>();
+    for (const log of logs) {
+      const t = Math.max(0, Number(log.tokens) || 0);
+      if (t <= 0) continue;
+      totals.set(log.kind, (totals.get(log.kind) || 0) + t);
+    }
+    return Array.from(totals.entries()).map(([kind, tokens]) => ({
+      id: kind,
+      label: KIND_LABELS[kind as UsageLogDto['kind']] || kind,
+      tokens,
+      color: palette[kind] || '#4338ca'
+    }));
+  }, [logs]);
+
+  const tokenBySlotItems = useMemo<ContextMeterItem[]>(() => {
+    const palette: Record<string, string> = {
+      ringkas: '#16a34a',
+      cepat: '#0ea5e9',
+      standar: '#4338ca',
+      arsitek: '#7c3aed',
+      frontier: '#db2777'
+    };
+    const totals = new Map<string, { tokens: number; reqs: number }>();
+    for (const log of logs) {
+      const t = Math.max(0, Number(log.tokens) || 0);
+      if (t <= 0) continue;
+      const key = (log.slotId || 'default').toLowerCase();
+      const cur = totals.get(key) ?? { tokens: 0, reqs: 0 };
+      cur.tokens += t;
+      cur.reqs += 1;
+      totals.set(key, cur);
+    }
+    return Array.from(totals.entries()).map(([slot, stat]) => ({
+      id: slot,
+      label: slot === 'default' ? 'Bawaan Provider' : slot.charAt(0).toUpperCase() + slot.slice(1),
+      tokens: stat.tokens,
+      meta: `${stat.reqs} req`,
+      color: palette[slot] || '#525252'
+    }));
+  }, [logs]);
 
   // Geometry for SVG Chart 1: Sukses vs Gagal trend
   const barSvgW = 560;
@@ -378,7 +484,93 @@ export function AdminAnalytics({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="space-y-4">
+          {/* Interactive ActivityRibbon + Range/Metric RubberSegment */}
+          <article className="admin-kpi-card rounded-2xl border border-[#e5e5e5] bg-white p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#4338ca]">
+                  SCRUBBABLE ACTIVITY RIBBON
+                </p>
+                <h3 className="text-base font-semibold text-[#171717] mt-0.5">
+                  Penggunaan {ribbonMetric === 'tokens' ? 'Token AI' : 'Request AI'}
+                </h3>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <RubberSegment
+                  ariaLabel="Pilih metrik grafik aktivitas"
+                  size="sm"
+                  radius={12}
+                  inset={3}
+                  value={ribbonMetric}
+                  onChange={setRibbonMetric}
+                  options={[
+                    { value: 'requests', label: 'Request' },
+                    { value: 'tokens', label: 'Token' }
+                  ]}
+                />
+                <RubberSegment
+                  ariaLabel="Pilih rentang waktu aktivitas"
+                  size="md"
+                  radius={13}
+                  inset={4}
+                  value={ribbonRange}
+                  onChange={setRibbonRange}
+                  options={[
+                    { value: '24h', label: '24 Jam' },
+                    { value: '7d', label: '7 Hari' },
+                    { value: '30d', label: '30 Hari' }
+                  ]}
+                />
+              </div>
+            </div>
+
+            <ActivityRibbon
+              data={ribbonPoints}
+              label={
+                ribbonMetric === 'tokens'
+                  ? `Token AI · ${ribbonRange === '24h' ? '24 Jam' : ribbonRange === '7d' ? '7 Hari' : '30 Hari'}`
+                  : `Request AI · ${ribbonRange === '24h' ? '24 Jam' : ribbonRange === '7d' ? '7 Hari' : '30 Hari'}`
+              }
+              unit={ribbonMetric === 'tokens' ? 'tok' : 'req'}
+              color="#4338ca"
+              height={130}
+              strokeWidth={2.25}
+              rounded
+              showGrid
+              showDelta
+              showRange
+              emptyLabel="Belum ada data aktivitas"
+              emptyHint={`Belum ada request pada rentang ${
+                ribbonRange === '24h' ? '24 jam' : ribbonRange === '7d' ? '7 hari' : '30 hari'
+              } terakhir untuk filter aktif.`}
+            />
+          </article>
+
+          {/* Token Breakdown ContextMeters */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <ContextMeter
+              title="Komposisi Token per Output"
+              subtitle="Klik untuk rincian per fitur (PRD, DESIGN, Chat, dll.)"
+              items={tokenByKindItems}
+              segments={48}
+              radius={22}
+              surfaceColor="#fcfbf9"
+              color="#171717"
+            />
+            <ContextMeter
+              title="Komposisi Token per Slot Model"
+              subtitle="Klik untuk rincian Ringkas, Cepat, Standar, Arsitek, Frontier"
+              items={tokenBySlotItems}
+              segments={48}
+              radius={22}
+              surfaceColor="#fcfbf9"
+              color="#171717"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Chart 1: Sukses vs Gagal */}
           <article className="rounded-2xl border border-[#e5e5e5] bg-white p-4 sm:p-5 flex flex-col gap-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -644,6 +836,7 @@ export function AdminAnalytics({
               )}
             </div>
           </article>
+          </div>
         </div>
       )}
     </section>

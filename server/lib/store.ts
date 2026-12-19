@@ -412,7 +412,10 @@ export function sanitizeStore(raw: unknown): ServerStoreData {
         providerId: typeof item.providerId === 'string' ? item.providerId : '',
         modelId: typeof item.modelId === 'string' ? item.modelId : '',
         enabled: item.enabled !== false,
-        order: Number.isInteger(Number(item.order)) ? Number(item.order) : idx + 1
+        order: Number.isInteger(Number(item.order)) ? Number(item.order) : idx + 1,
+        ...(typeof item.supportsThinking === 'boolean'
+          ? { supportsThinking: item.supportsThinking }
+          : {})
       }))
       .sort((a, b) => a.order - b.order);
     base.aiSlots = parsedSlots.length > 0 ? parsedSlots : DEFAULT_AI_SLOTS.map((s) => ({ ...s }));
@@ -566,7 +569,10 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
           providerId: typeof data.providerId === 'string' ? data.providerId : '',
           modelId: typeof data.modelId === 'string' ? data.modelId : '',
           enabled: data.enabled !== false,
-          order: Number.isInteger(Number(data.order)) ? Number(data.order) : aiSlots.length + 1
+          order: Number.isInteger(Number(data.order)) ? Number(data.order) : aiSlots.length + 1,
+          ...(typeof data.supportsThinking === 'boolean'
+            ? { supportsThinking: data.supportsThinking }
+            : {})
         });
       }
     }
@@ -845,39 +851,86 @@ export async function getQuotaSnapshot(
   };
 }
 
+let localQuotaMutex: Promise<void> = Promise.resolve();
+
+async function withLocalQuotaLock<T>(fn: () => Promise<T>): Promise<T> {
+  const previous = localQuotaMutex;
+  let release!: () => void;
+  localQuotaMutex = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
 export async function consumeQuotaEntry(
   uid: string,
-  ipHash: string
-): Promise<{ used: number; limit: number; date: string }> {
+  ipHash: string,
+  bonusLimit = 0
+): Promise<{ allowed: boolean; used: number; limit: number; date: string }> {
   const today = todayKey();
-  const current = await getQuotaSnapshot(uid, ipHash);
-  const limit = current.limit;
+  const safeBonus = Math.max(0, Math.floor(bonusLimit));
   const db = getAdminFirestore();
 
   if (db && !firestoreDisabledReason) {
     try {
       const uidDocId = safeQuotaDocId('uid', uid);
       const ipDocId = safeQuotaDocId('ip', ipHash);
-      const txCounts = await db.runTransaction(async (tx) => {
+      const txResult = await db.runTransaction(async (tx) => {
+        const settingsRef = db.collection('settings').doc(SETTINGS_DOC_ID);
         const uidRef = db.collection('quotas').doc(uidDocId);
         const ipRef = db.collection('quotas').doc(ipDocId);
-        const [uidSnap, ipSnap] = await Promise.all([tx.get(uidRef), tx.get(ipRef)]);
+        const [settingsSnap, uidSnap, ipSnap] = await Promise.all([
+          tx.get(settingsRef),
+          tx.get(uidRef),
+          tx.get(ipRef)
+        ]);
+        const baseLimit = settingsSnap.exists
+          ? clampDailyLimit(settingsSnap.data()?.dailyLimit, config.defaultDailyLimit)
+          : clampDailyLimit(config.defaultDailyLimit, 5);
+        const effectiveLimit = baseLimit + safeBonus;
+
         const uData = uidSnap.exists ? (uidSnap.data() as Partial<QuotaEntry>) : null;
         const iData = ipSnap.exists ? (ipSnap.data() as Partial<QuotaEntry>) : null;
-        const uNext = (uData?.date === today ? Math.max(0, Number(uData.count) || 0) : 0) + 1;
-        const iNext = (iData?.date === today ? Math.max(0, Number(iData.count) || 0) : 0) + 1;
+        const uCurrent = uData?.date === today ? Math.max(0, Number(uData.count) || 0) : 0;
+        const iCurrent = iData?.date === today ? Math.max(0, Number(iData.count) || 0) : 0;
+        const currentUsed = Math.max(uCurrent, iCurrent);
 
+        if (currentUsed >= effectiveLimit) {
+          return {
+            allowed: false,
+            uCount: uCurrent,
+            iCount: iCurrent,
+            baseLimit
+          };
+        }
+
+        const uNext = uCurrent + 1;
+        const iNext = iCurrent + 1;
         tx.set(uidRef, { type: 'uid', key: uid, date: today, count: uNext });
         tx.set(ipRef, { type: 'ip', key: ipHash, date: today, count: iNext });
-        return { uNext, iNext };
+        return {
+          allowed: true,
+          uCount: uNext,
+          iCount: iNext,
+          baseLimit
+        };
       });
+
       if (memoryStore) {
-        memoryStore.quotasByUid[uid] = { date: today, count: txCounts.uNext };
-        memoryStore.quotasByIp[ipHash] = { date: today, count: txCounts.iNext };
+        memoryStore.dailyLimit = txResult.baseLimit;
+        memoryStore.quotasByUid[uid] = { date: today, count: txResult.uCount };
+        memoryStore.quotasByIp[ipHash] = { date: today, count: txResult.iCount };
       }
+
       return {
-        used: Math.max(txCounts.uNext, txCounts.iNext),
-        limit,
+        allowed: txResult.allowed,
+        used: Math.max(txResult.uCount, txResult.iCount),
+        limit: txResult.baseLimit,
         date: today
       };
     } catch (error) {
@@ -885,25 +938,45 @@ export async function consumeQuotaEntry(
     }
   }
 
-  const store = await readStore();
-  const prevUid = store.quotasByUid[uid]?.date === today ? store.quotasByUid[uid].count : 0;
-  const prevIp = store.quotasByIp[ipHash]?.date === today ? store.quotasByIp[ipHash].count : 0;
-  const nextUidCount = prevUid + 1;
-  const nextIpCount = prevIp + 1;
+  return withLocalQuotaLock(async () => {
+    const store = await readStore();
+    const baseLimit = clampDailyLimit(store.dailyLimit, config.defaultDailyLimit);
+    const effectiveLimit = baseLimit + safeBonus;
+    const prevUid = store.quotasByUid[uid]?.date === today ? store.quotasByUid[uid].count : 0;
+    const prevIp = store.quotasByIp[ipHash]?.date === today ? store.quotasByIp[ipHash].count : 0;
+    const currentUsed = Math.max(prevUid, prevIp);
 
-  store.quotasByUid[uid] = { date: today, count: nextUidCount };
-  store.quotasByIp[ipHash] = { date: today, count: nextIpCount };
+    if (currentUsed >= effectiveLimit) {
+      return {
+        allowed: false,
+        used: currentUsed,
+        limit: baseLimit,
+        date: today
+      };
+    }
 
-  for (const k of Object.keys(store.quotasByUid)) {
-    if (store.quotasByUid[k]?.date !== today) delete store.quotasByUid[k];
-  }
-  for (const k of Object.keys(store.quotasByIp)) {
-    if (store.quotasByIp[k]?.date !== today) delete store.quotasByIp[k];
-  }
-  memoryStore = store;
+    const nextUidCount = prevUid + 1;
+    const nextIpCount = prevIp + 1;
 
-  writeFileStore(store);
-  return { used: Math.max(nextUidCount, nextIpCount), limit, date: today };
+    store.quotasByUid[uid] = { date: today, count: nextUidCount };
+    store.quotasByIp[ipHash] = { date: today, count: nextIpCount };
+
+    for (const k of Object.keys(store.quotasByUid)) {
+      if (store.quotasByUid[k]?.date !== today) delete store.quotasByUid[k];
+    }
+    for (const k of Object.keys(store.quotasByIp)) {
+      if (store.quotasByIp[k]?.date !== today) delete store.quotasByIp[k];
+    }
+    memoryStore = store;
+
+    writeFileStore(store);
+    return {
+      allowed: true,
+      used: Math.max(nextUidCount, nextIpCount),
+      limit: baseLimit,
+      date: today
+    };
+  });
 }
 
 export function toPublicProvider(provider: ProviderRecord): PublicProviderDto {

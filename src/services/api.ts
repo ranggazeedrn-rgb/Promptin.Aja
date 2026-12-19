@@ -14,6 +14,7 @@ import type {
   OutputConfigDto,
   PrdSection,
   PrdSectionId,
+  ProjectContextPayload,
   ProjectTypeId,
   ProviderDto,
   ProviderFormInput,
@@ -50,6 +51,7 @@ interface RequestOptions {
   body?: unknown;
   auth?: boolean;
   allowAnonymous?: boolean;
+  signal?: AbortSignal;
 }
 
 async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -68,7 +70,8 @@ async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<
 
   const init: RequestInit = {
     method: options.method ?? 'GET',
-    headers
+    headers,
+    signal: options.signal
   };
 
   if (options.body !== undefined) {
@@ -111,8 +114,16 @@ export async function fetchQuota(): Promise<{ quota: QuotaStatus }> {
   return apiFetch<{ quota: QuotaStatus }>('/api/quota');
 }
 
-export async function fetchAiSlots(): Promise<{ slots: PublicAiSlotDto[] }> {
-  return apiFetch<{ slots: PublicAiSlotDto[] }>('/api/ai/slots');
+export async function fetchAiSlots(): Promise<{
+  slots: PublicAiSlotDto[];
+  isAdmin?: boolean;
+  isPro?: boolean;
+}> {
+  return apiFetch<{
+    slots: PublicAiSlotDto[];
+    isAdmin?: boolean;
+    isPro?: boolean;
+  }>('/api/ai/slots');
 }
 
 export async function fetchAdminAiSlots(): Promise<{ slots: AdminAiSlotRecord[] }> {
@@ -268,28 +279,32 @@ export async function requestDesignExport(payload: {
   });
 }
 
-export async function requestGeminiChat(payload: {
-  sessionId: string;
-  roleId: ChatRoleId;
-  message: string;
-  history: Array<{ role: 'user' | 'model'; text: string }>;
-  customSystemInstruction?: string;
-  prdContext?: { title: string; projectType: string; summary: string } | null;
-  slotId?: string;
-}): Promise<{
+export async function requestGeminiChat(
+  payload: {
+    sessionId: string;
+    roleId: ChatRoleId;
+    message: string;
+    history: Array<{ role: 'user' | 'model'; text: string }>;
+    customSystemInstruction?: string;
+    prdContext?: ProjectContextPayload | null;
+    slotId?: string;
+  },
+  options?: { signal?: AbortSignal }
+): Promise<{
   reply: string;
-  model?: string;
   thinkingLevel: string;
   latencyMs: number;
+  quota?: QuotaStatus;
 }> {
   return apiFetch<{
     reply: string;
-    model?: string;
     thinkingLevel: string;
     latencyMs: number;
+    quota?: QuotaStatus;
   }>('/api/chat', {
     method: 'POST',
-    body: payload
+    body: payload,
+    signal: options?.signal
   });
 }
 

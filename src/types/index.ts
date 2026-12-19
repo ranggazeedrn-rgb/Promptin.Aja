@@ -26,12 +26,15 @@ export interface PrdVersion {
   sections: PrdSection[];
 }
 
+export type WorkspaceMode = 'simple' | 'developer';
+
 export interface PrdDocument {
   id: string;
   ownerAnonId?: string;
   title: string;
   projectType: ProjectTypeId;
   idea: string;
+  techStack?: string;
   answers: Record<string, string>;
   skipped: Record<string, boolean>;
   sections: PrdSection[];
@@ -41,6 +44,15 @@ export interface PrdDocument {
   updatedAt: string;
   versionsLoaded?: boolean;
   sample?: boolean;
+}
+
+export interface ProjectContextPayload {
+  title: string;
+  projectType: string;
+  techStack?: string;
+  summary: string;
+  designSummary?: string;
+  workspaceMode: WorkspaceMode;
 }
 
 export interface ClarifyQuestion {
@@ -174,7 +186,15 @@ export type StorageMode = 'firestore' | 'tmp' | 'local';
 
 export type DesignStylePreset = 'otomatis' | 'clean-saas' | 'editorial' | 'warm-craft' | 'dark-tech';
 
-export type ExportKind = 'prd' | 'agents' | 'claude' | 'design';
+export type ExportKind =
+  | 'prd'
+  | 'design'
+  | 'tasks'
+  | 'architecture'
+  | 'database'
+  | 'api-spec'
+  | 'agents'
+  | 'claude';
 
 export interface ExportDocument {
   kind: ExportKind;
@@ -279,6 +299,7 @@ export interface PublicAiSlotDto {
   tier: AiSlotTier;
   order: number;
   locked: boolean;
+  supportsThinking?: boolean;
 }
 
 export interface AdminAiSlotRecord {
@@ -290,6 +311,7 @@ export interface AdminAiSlotRecord {
   modelId: string;
   enabled: boolean;
   order: number;
+  supportsThinking?: boolean;
 }
 
 export type OutputTaskId =

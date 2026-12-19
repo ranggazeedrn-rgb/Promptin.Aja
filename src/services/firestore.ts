@@ -36,7 +36,8 @@ import type {
   PrdSection,
   PrdVersion,
   ProjectTypeId,
-  TemplateCatalogItem
+  TemplateCatalogItem,
+  WorkspaceMode
 } from '../types';
 
 function toIsoString(val: unknown): string {
@@ -118,6 +119,9 @@ export async function loadPrdsFromFirestore(): Promise<PrdDocument[]> {
         title: typeof data.title === 'string' ? data.title : 'PRD Tanpa Judul',
         projectType: asProjectType(data.projectType),
         idea: typeof data.idea === 'string' ? data.idea : '',
+        ...(typeof data.techStack === 'string' && data.techStack.trim()
+          ? { techStack: data.techStack.trim().slice(0, 240) }
+          : {}),
         answers: asStringRecord(data.answers),
         skipped: asBooleanRecord(data.skipped),
         sections,
@@ -206,6 +210,9 @@ export async function loadPrdByIdFromFirestore(prdId: string): Promise<PrdDocume
     title: typeof data.title === 'string' ? data.title : 'PRD Tanpa Judul',
     projectType: asProjectType(data.projectType),
     idea: typeof data.idea === 'string' ? data.idea : '',
+    ...(typeof data.techStack === 'string' && data.techStack.trim()
+      ? { techStack: data.techStack.trim().slice(0, 240) }
+      : {}),
     answers: asStringRecord(data.answers),
     skipped: asBooleanRecord(data.skipped),
     sections,
@@ -227,12 +234,17 @@ export async function saveNewPrdToFirestore(prdInput: PrdDocument): Promise<void
   const versionDocId = `${prdId}-v1`;
   const batch = writeBatch(db);
 
+  const cleanTechStack = typeof prdInput.techStack === 'string'
+    ? prdInput.techStack.trim().slice(0, 240)
+    : '';
+
   batch.set(doc(db, 'prds', prdId), {
     id: prdId,
     ownerAnonId: user.uid,
     title: String(prdInput.title || '').slice(0, 200),
     projectType: prdInput.projectType,
     idea: String(prdInput.idea || '').slice(0, 2000),
+    ...(cleanTechStack ? { techStack: cleanTechStack } : {}),
     answers: prdInput.answers || {},
     skipped: prdInput.skipped || {},
     sections: prdInput.sections,
@@ -322,6 +334,63 @@ export async function updatePrdTitleInFirestore(prdId: string, title: string): P
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `prds/${prdId}`);
+  }
+}
+
+export async function updatePrdTechStackInFirestore(
+  prdId: string,
+  techStack: string
+): Promise<string> {
+  await waitForAuthReady();
+  if (!db) throw new Error('Firestore belum siap.');
+  const user = await ensureAnonymousSignedIn();
+  if (!user) throw new Error('Autentikasi anonim gagal.');
+
+  const cleaned = String(techStack || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+
+  try {
+    await updateDoc(doc(db, 'prds', prdId), {
+      techStack: cleaned,
+      updatedAt: serverTimestamp()
+    });
+    return cleaned;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `prds/${prdId}`);
+  }
+}
+
+export async function loadUserWorkspaceMode(): Promise<WorkspaceMode | null> {
+  await waitForAuthReady();
+  if (!db) return null;
+  const currentUser = auth?.currentUser;
+  if (!currentUser || currentUser.isAnonymous) return null;
+
+  const prefPath = `userPreferences/${currentUser.uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'userPreferences', currentUser.uid));
+    if (!snap.exists()) return null;
+    const raw = snap.data()?.workspaceMode;
+    return raw === 'developer' ? 'developer' : raw === 'simple' ? 'simple' : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, prefPath);
+  }
+}
+
+export async function saveUserWorkspaceMode(mode: WorkspaceMode): Promise<void> {
+  await waitForAuthReady();
+  if (!db) return;
+  const currentUser = auth?.currentUser;
+  if (!currentUser || currentUser.isAnonymous) return;
+
+  const normalized: WorkspaceMode = mode === 'developer' ? 'developer' : 'simple';
+  const prefPath = `userPreferences/${currentUser.uid}`;
+  try {
+    await setDoc(doc(db, 'userPreferences', currentUser.uid), {
+      workspaceMode: normalized,
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, prefPath);
   }
 }
 
@@ -451,6 +520,20 @@ export async function deleteChatSessionFromFirestore(sessionId: string): Promise
     await deleteDoc(doc(db, 'chatSessions', sessionId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `chatSessions/${sessionId}`);
+  }
+}
+
+export async function deletePrdFromFirestore(prdId: string): Promise<void> {
+  await waitForAuthReady();
+  if (!db) return;
+  if (!prdId || prdId === 'sample' || !/^[a-zA-Z0-9_-]{1,128}$/.test(prdId)) return;
+  const currentUser = auth?.currentUser;
+  if (!currentUser) return;
+
+  try {
+    await deleteDoc(doc(db, 'prds', prdId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `prds/${prdId}`);
   }
 }
 

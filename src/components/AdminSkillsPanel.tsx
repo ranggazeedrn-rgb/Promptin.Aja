@@ -9,6 +9,10 @@ import {
   updateAdminSkill
 } from '../services/api';
 import type { SkillCategory, SkillDto, StorageMode } from '../types';
+import { Dialog } from './Dialog';
+import { AgentGate } from './ui/AgentGate';
+import { LatticeLoader } from './ui/LatticeLoader';
+import { SlideCommit } from './ui/SlideCommit';
 
 const MAX_SKILL_BYTES = 20 * 1024;
 
@@ -50,14 +54,17 @@ export function AdminSkillsPanel({
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [modal, setModal] = useState<SkillModalState>({ type: 'closed' });
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SkillDto | null>(null);
+  const [deletingSkill, setDeletingSkill] = useState(false);
 
-  // GitHub import form
+  // GitHub import form + AgentGate review
   const [ghUrl, setGhUrl] = useState('');
   const [ghName, setGhName] = useState('');
   const [ghCategory, setGhCategory] = useState<SkillCategory>('ui-design');
   const [ghSubmitting, setGhSubmitting] = useState(false);
   const [ghError, setGhError] = useState<string | null>(null);
+  const [pendingGateSkill, setPendingGateSkill] = useState<SkillDto | null>(null);
+  const [pendingGateRejected, setPendingGateRejected] = useState(false);
 
   // Manual / Upload .md form
   const [manualName, setManualName] = useState('');
@@ -102,6 +109,8 @@ export function AdminSkillsPanel({
 
   const openGitHubModal = () => {
     setGhError(null);
+    setPendingGateSkill(null);
+    setPendingGateRejected(false);
     setModal({ type: 'github' });
   };
 
@@ -130,23 +139,38 @@ export function AdminSkillsPanel({
     setGhError(null);
     setGhSubmitting(true);
     try {
+      // Import as inactive first so admin explicitly reviews & approves via AgentGate
       const res = await importAdminSkillFromGitHub({
         url: trimmedUrl,
         name: ghName.trim() || undefined,
         category: ghCategory,
-        active: true
+        active: false
       });
-      onSkillsChange((prev) => [res.skill, ...prev.filter((s) => s.id !== res.skill.id)]);
       if (res.storageMode && onStorageMode) onStorageMode(res.storageMode);
+      setPendingGateSkill(res.skill);
+      setPendingGateRejected(false);
       setGhUrl('');
       setGhName('');
-      setModal({ type: 'closed' });
-      onToast(`Skill "${res.skill.name}" berhasil diimpor dari GitHub.`);
+      onToast(`File "${res.skill.name}" dimuat. Tinjau izin sebelum mengaktifkan.`);
     } catch (error) {
       setGhError(error instanceof Error ? error.message : 'Gagal mengimpor skill dari GitHub.');
     } finally {
       setGhSubmitting(false);
     }
+  };
+
+  const closeGitHubModalCleanup = async () => {
+    if (pendingGateSkill && pendingGateRejected) {
+      try {
+        await deleteAdminSkill(pendingGateSkill.id);
+        onSkillsChange((prev) => prev.filter((s) => s.id !== pendingGateSkill.id));
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+    setPendingGateSkill(null);
+    setPendingGateRejected(false);
+    setModal({ type: 'closed' });
   };
 
   const handleFileUpload = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -270,14 +294,20 @@ export function AdminSkillsPanel({
   };
 
   const handleDeleteSkill = async (skill: SkillDto) => {
+    setDeletingSkill(true);
     try {
       const res = await deleteAdminSkill(skill.id);
       onSkillsChange((prev) => prev.filter((s) => s.id !== skill.id));
       if (res.storageMode && onStorageMode) onStorageMode(res.storageMode);
-      setConfirmDeleteId(null);
       onToast(`Skill "${skill.name}" dihapus.`);
+      window.setTimeout(() => {
+        setDeleteTarget(null);
+        setDeletingSkill(false);
+      }, 360);
     } catch (error) {
+      setDeletingSkill(false);
       onToast(error instanceof Error ? error.message : 'Gagal menghapus skill.');
+      throw error;
     }
   };
 
@@ -287,7 +317,7 @@ export function AdminSkillsPanel({
       id="tab-panel-skills"
       role="tabpanel"
       aria-labelledby="tab-btn-skills"
-      className="space-y-5"
+      className="space-y-5 admin-tab-enter"
     >
       {/* Top Action Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
@@ -396,11 +426,10 @@ export function AdminSkillsPanel({
       ) : (
         <ul className="grid grid-cols-1 md:grid-cols-2 gap-3.5" aria-label="Daftar skill AI">
           {filteredSkills.map((skill) => {
-            const isDeleting = confirmDeleteId === skill.id;
             return (
               <li
                 key={skill.id}
-                className={`rounded-2xl border border-[#e5e5e5] bg-white p-4 flex flex-col justify-between gap-3 transition ${
+                className={`admin-kpi-card rounded-2xl border border-[#e5e5e5] bg-white p-4 flex flex-col justify-between gap-3 transition ${
                   !skill.active ? 'opacity-75 bg-[#fcfbf9]' : ''
                 }`}
               >
@@ -484,35 +513,14 @@ export function AdminSkillsPanel({
                       <span>Edit</span>
                     </button>
 
-                    {isDeleting ? (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void handleDeleteSkill(skill);
-                          }}
-                          className="min-h-[40px] px-3 rounded-xl bg-[#dc2626] text-white text-xs font-medium hover:bg-[#b91c1c] transition"
-                        >
-                          Ya, Hapus
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-[40px] px-2.5 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#525252]"
-                        >
-                          Batal
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(skill.id)}
-                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#e5e5e5] bg-white text-xs font-medium text-[#b91c1c] hover:border-[#fca5a5] transition"
-                      >
-                        <Trash2 size={13} aria-hidden="true" />
-                        <span>Hapus</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(skill)}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#e5e5e5] bg-white text-xs font-medium text-[#b91c1c] hover:border-[#fca5a5] transition"
+                    >
+                      <Trash2 size={13} aria-hidden="true" />
+                      <span>Hapus</span>
+                    </button>
                   </div>
                 </div>
               </li>
@@ -528,7 +536,13 @@ export function AdminSkillsPanel({
               className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center sm:p-4 bg-[#171717]/45 backdrop-blur-xs"
               role="presentation"
               onClick={(e) => {
-                if (e.target === e.currentTarget) setModal({ type: 'closed' });
+                if (e.target === e.currentTarget) {
+                  if (modal.type === 'github') {
+                    void closeGitHubModalCleanup();
+                  } else {
+                    setModal({ type: 'closed' });
+                  }
+                }
               }}
             >
               <div
@@ -559,7 +573,13 @@ export function AdminSkillsPanel({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setModal({ type: 'closed' })}
+                    onClick={() => {
+                      if (modal.type === 'github') {
+                        void closeGitHubModalCleanup();
+                      } else {
+                        setModal({ type: 'closed' });
+                      }
+                    }}
                     aria-label="Tutup modal"
                     className="w-10 h-10 shrink-0 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] text-[#171717] flex items-center justify-center hover:border-[#171717] transition"
                   >
@@ -568,83 +588,173 @@ export function AdminSkillsPanel({
                 </div>
 
                 {modal.type === 'github' ? (
-                  <form onSubmit={handleImportGitHub} noValidate className="flex flex-col min-h-0 flex-1">
-                    <div className="overflow-y-auto px-5 py-4 space-y-3.5">
-                      <div>
-                        <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="skill-gh-url">
-                          URL File GitHub (.md)
-                        </label>
-                        <input
-                          id="skill-gh-url"
-                          type="url"
-                          placeholder="https://github.com/owner/repo/blob/main/SKILL.md"
-                          value={ghUrl}
-                          onChange={(e) => setGhUrl(e.target.value)}
-                          className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white font-mono text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
+                  pendingGateSkill ? (
+                    <div className="flex flex-col min-h-0 flex-1">
+                      <div className="overflow-y-auto px-5 py-4 space-y-3">
+                        <AgentGate
+                          title={`Aktifkan "${pendingGateSkill.name}"?`}
+                          sourceLabel={`SUMBER GITHUB · ${pendingGateSkill.category}`}
+                          sourceUrl={pendingGateSkill.sourceUrl}
+                          summary="Tinjau isi SKILL.md sebelum disisipkan ke prompt sistem AI. Kamu dapat memilih uji coba (disimpan nonaktif) atau aktif global."
+                          previewContent={pendingGateSkill.content.slice(0, 1200)}
+                          defaultScope="trial"
+                          scopes={[
+                            {
+                              value: 'trial',
+                              label: 'Uji coba (nonaktif)',
+                              description: 'Simpan ke daftar tanpa memengaruhi prompt pengguna lain dulu.'
+                            },
+                            {
+                              value: 'global',
+                              label: 'Aktif global',
+                              description: 'Langsung diterapkan pada generasi PRD, DESIGN.md, & Canvas.'
+                            }
+                          ]}
+                          approveLabel="Izinkan"
+                          rejectLabel="Tolak"
+                          undoLabel="Undo"
+                          approvedTitle={`"${pendingGateSkill.name}" diizinkan`}
+                          rejectedTitle={`"${pendingGateSkill.name}" ditolak`}
+                          surfaceColor="#ffffff"
+                          color="#171717"
+                          duration={320}
+                          radius={22}
+                          reversible
+                          onApprove={async (scope) => {
+                            const activate = scope === 'global';
+                            const updated = await updateAdminSkill(pendingGateSkill.id, {
+                              active: activate
+                            });
+                            if (updated.storageMode && onStorageMode) onStorageMode(updated.storageMode);
+                            setPendingGateRejected(false);
+                            onSkillsChange((prev) => [
+                              updated.skill,
+                              ...prev.filter((s) => s.id !== updated.skill.id)
+                            ]);
+                            onToast(
+                              activate
+                                ? `Skill "${updated.skill.name}" diaktifkan secara global.`
+                                : `Skill "${updated.skill.name}" disimpan dalam mode uji coba.`
+                            );
+                          }}
+                          onReject={async () => {
+                            await updateAdminSkill(pendingGateSkill.id, { active: false });
+                            setPendingGateRejected(true);
+                            onSkillsChange((prev) => prev.filter((s) => s.id !== pendingGateSkill.id));
+                            onToast(`Skill "${pendingGateSkill.name}" ditolak.`);
+                          }}
+                          onUndo={async () => {
+                            setPendingGateRejected(false);
+                            await updateAdminSkill(pendingGateSkill.id, { active: false });
+                          }}
                         />
-                        <p className="text-[11px] text-[#666666] mt-1">
-                          Mendukung tautan github.com atau raw.githubusercontent.com (maks. 20 KB).
-                        </p>
                       </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="flex items-center justify-end gap-2 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-[#e5e5e5] bg-[#fcfbf9]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void closeGitHubModalCleanup();
+                          }}
+                          className="min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition"
+                        >
+                          Selesai
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleImportGitHub} noValidate className="flex flex-col min-h-0 flex-1">
+                      <div className="overflow-y-auto px-5 py-4 space-y-3.5">
                         <div>
-                          <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="skill-gh-name">
-                            Nama Skill (opsional)
+                          <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="skill-gh-url">
+                            URL File GitHub (.md)
                           </label>
                           <input
-                            id="skill-gh-name"
-                            type="text"
-                            maxLength={120}
-                            placeholder="Otomatis dari nama file"
-                            value={ghName}
-                            onChange={(e) => setGhName(e.target.value)}
-                            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
+                            id="skill-gh-url"
+                            type="url"
+                            placeholder="https://github.com/owner/repo/blob/main/SKILL.md"
+                            value={ghUrl}
+                            onChange={(e) => setGhUrl(e.target.value)}
+                            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white font-mono text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
                           />
+                          <p className="text-[11px] text-[#666666] mt-1">
+                            Mendukung tautan github.com atau raw.githubusercontent.com (maks. 20 KB). Setelah ditarik, kamu akan meninjau izin lewat AgentGate.
+                          </p>
                         </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="skill-gh-category">
-                            Kategori
-                          </label>
-                          <select
-                            id="skill-gh-category"
-                            value={ghCategory}
-                            onChange={(e) => setGhCategory(e.target.value as SkillCategory)}
-                            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
-                          >
-                            {SKILL_CATEGORY_OPTIONS.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="skill-gh-name">
+                              Nama Skill (opsional)
+                            </label>
+                            <input
+                              id="skill-gh-name"
+                              type="text"
+                              maxLength={120}
+                              placeholder="Otomatis dari nama file"
+                              value={ghName}
+                              onChange={(e) => setGhName(e.target.value)}
+                              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="skill-gh-category">
+                              Kategori
+                            </label>
+                            <select
+                              id="skill-gh-category"
+                              value={ghCategory}
+                              onChange={(e) => setGhCategory(e.target.value as SkillCategory)}
+                              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
+                            >
+                              {SKILL_CATEGORY_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                         </div>
+
+                        {ghSubmitting ? (
+                          <div className="rounded-xl border border-[#c7d2fe] bg-[#eef2ff] px-3.5 py-3">
+                            <LatticeLoader
+                              grid={3}
+                              pattern="orbit"
+                              shape="round"
+                              color="#4338ca"
+                              cellSize={5}
+                              gap={2}
+                              fontSize={12}
+                              label="Mengambil SKILL.md dari GitHub..."
+                            />
+                          </div>
+                        ) : null}
+
+                        {ghError ? (
+                          <p className="text-xs text-[#b91c1c] bg-[#fef2f2] border border-[#fecaca] rounded-xl px-3.5 py-2.5" role="alert">
+                            {ghError}
+                          </p>
+                        ) : null}
                       </div>
 
-                      {ghError ? (
-                        <p className="text-xs text-[#b91c1c] bg-[#fef2f2] border border-[#fecaca] rounded-xl px-3.5 py-2.5" role="alert">
-                          {ghError}
-                        </p>
-                      ) : null}
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-[#e5e5e5] bg-[#fcfbf9]">
-                      <button
-                        type="button"
-                        onClick={() => setModal({ type: 'closed' })}
-                        className="min-h-[42px] px-4 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717]"
-                      >
-                        Batal
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={ghSubmitting}
-                        className="min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition disabled:opacity-50"
-                      >
-                        {ghSubmitting ? 'Mengimpor...' : 'Impor Skill'}
-                      </button>
-                    </div>
-                  </form>
+                      <div className="flex items-center justify-end gap-2 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-[#e5e5e5] bg-[#fcfbf9]">
+                        <button
+                          type="button"
+                          onClick={() => setModal({ type: 'closed' })}
+                          className="min-h-[42px] px-4 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717]"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={ghSubmitting}
+                          className="min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition disabled:opacity-50"
+                        >
+                          {ghSubmitting ? 'Menarik File...' : 'Tinjau & Impor'}
+                        </button>
+                      </div>
+                    </form>
+                  )
                 ) : modal.type === 'manual' ? (
                   <form onSubmit={handleCreateManual} noValidate className="flex flex-col min-h-0 flex-1">
                     <div className="overflow-y-auto px-5 py-4 space-y-3.5">
@@ -845,6 +955,44 @@ export function AdminSkillsPanel({
             document.body
           )
         : null}
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => {
+          if (!deletingSkill) setDeleteTarget(null);
+        }}
+        narrow
+        eyebrow="HAPUS SKILL AI"
+        title="Hapus skill ini?"
+      >
+        <div className="dialog__body space-y-4">
+          <p className="text-sm leading-relaxed text-[#525252]">
+            Skill <strong className="text-[#171717]">{deleteTarget?.name}</strong> akan dihapus
+            permanen dari daftar panduan system prompt AI.
+          </p>
+          <SlideCommit
+            key={deleteTarget?.id || 'delete-skill'}
+            variant="danger"
+            label="Geser untuk hapus skill"
+            committedLabel="Skill dihapus"
+            disabled={deletingSkill}
+            onCommit={async () => {
+              if (!deleteTarget) return;
+              await handleDeleteSkill(deleteTarget);
+            }}
+          />
+          <div className="flex justify-end">
+            <button
+              type="button"
+              className="btn btn--outline btn--sm"
+              disabled={deletingSkill}
+              onClick={() => setDeleteTarget(null)}
+            >
+              Batal
+            </button>
+          </div>
+        </div>
+      </Dialog>
     </section>
   );
 }

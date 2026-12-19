@@ -2,11 +2,22 @@ export type ProjectTypeId = 'web-crud' | 'mobile-app' | 'landing-page' | 'chatbo
 
 export type DesignStylePreset = 'otomatis' | 'clean-saas' | 'editorial' | 'warm-craft' | 'dark-tech';
 
+export type WorkspaceMode = 'simple' | 'developer';
+
 export type ChatRoleId = 'general' | 'fast' | 'reasoning' | 'interactive' | 'custom';
 
 export interface ChatTurnMessage {
   role: 'user' | 'model';
   text: string;
+}
+
+export interface ProjectContextPayload {
+  title: string;
+  projectType: string;
+  techStack?: string;
+  summary: string;
+  designSummary?: string;
+  workspaceMode: WorkspaceMode;
 }
 
 export type PrdSectionId =
@@ -139,6 +150,7 @@ export interface AiSlotRecord {
   modelId: string;
   enabled: boolean;
   order: number;
+  supportsThinking?: boolean;
 }
 
 export type OutputTaskId =

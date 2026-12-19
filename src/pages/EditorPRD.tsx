@@ -8,6 +8,7 @@ import {
   ListChecks,
   MessageSquare,
   Pencil,
+  Plug,
   RotateCcw,
   X
 } from 'lucide-react';
@@ -37,6 +38,8 @@ import {
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useReveal } from '../hooks/useReveal';
 import { useToast } from '../hooks/useToast';
+import { useWorkspaceMode } from '../hooks/useWorkspaceMode';
+import { WorkspaceModeSwitcher } from '../components/WorkspaceModeSwitcher';
 import { copyText } from '../lib/clipboard';
 import {
   buildSampleTaskPrompts,
@@ -57,6 +60,7 @@ import { requestRegenerateSection, requestTaskPrompts } from '../services/api';
 import {
   addPrdVersionToFirestore,
   loadPrdByIdFromFirestore,
+  updatePrdTechStackInFirestore,
   updatePrdTitleInFirestore
 } from '../services/firestore';
 import type {
@@ -99,6 +103,7 @@ export function EditorPRD() {
 
   const { findPrd, upsertPrd } = usePrdStore();
   const { showToast } = useToast();
+  const { isDeveloperMode } = useWorkspaceMode();
 
   const [samplePrd, setSamplePrd] = useState<PrdDocument>(() => getSamplePrd());
   const [loadingById, setLoadingById] = useState(false);
@@ -108,10 +113,12 @@ export function EditorPRD() {
     initialTabParam === 'prd' || initialTabParam === 'tasks' ? initialTabParam : 'summary'
   );
 
-  // Inline title edit state
+  // Inline title & tech stack edit state
   const [titleEditing, setTitleEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [savingTitle, setSavingTitle] = useState(false);
+  const [techStackDraft, setTechStackDraft] = useState('');
+  const [savingTechStack, setSavingTechStack] = useState(false);
 
   // Document editing & versioning state
   const [viewVersion, setViewVersion] = useState<number | null>(null);
@@ -181,6 +188,10 @@ export function EditorPRD() {
     setTaskFilter('all');
     setSubtaskFilter('all');
   }, [prdStorageKey]);
+
+  useEffect(() => {
+    setTechStackDraft(prd?.techStack || '');
+  }, [prd?.id, prd?.techStack]);
 
   useEffect(() => {
     if (isSample || !queryId) return;
@@ -474,6 +485,9 @@ export function EditorPRD() {
 
   const displayVersion = viewedVersionObj ? Number(viewedVersionObj.n) : currentVersionNum;
   const displaySections = viewedVersionObj ? viewedVersionObj.sections : prd.sections;
+  const visibleSections = isDeveloperMode
+    ? displaySections
+    : displaySections.filter((s) => s.id === 'ringkasan' || s.id === 'fitur');
   const archived = displayVersion !== currentVersionNum;
   const busyAny = busySectionId !== null || savingEdit;
   const nextVersionNumber =
@@ -547,6 +561,41 @@ export function EditorPRD() {
     if (event.key === 'Escape') {
       event.preventDefault();
       handleCancelTitleEdit();
+    }
+  };
+
+  const handleSaveTechStack = async (event?: FormEvent) => {
+    if (event) event.preventDefault();
+    const cleaned = techStackDraft.replace(/\s+/g, ' ').trim().slice(0, 240);
+    if (cleaned === (prd.techStack || '')) {
+      return;
+    }
+
+    if (prd.sample) {
+      setSamplePrd((prev) => ({
+        ...prev,
+        techStack: cleaned,
+        updatedAt: new Date().toISOString()
+      }));
+      setTechStackDraft(cleaned);
+      showToast('Tech stack contoh diperbarui.');
+      return;
+    }
+
+    setSavingTechStack(true);
+    try {
+      const saved = await updatePrdTechStackInFirestore(prd.id, cleaned);
+      upsertPrd({
+        ...prd,
+        techStack: saved,
+        updatedAt: new Date().toISOString()
+      });
+      setTechStackDraft(saved);
+      showToast('Tech stack proyek disimpan.');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Gagal menyimpan tech stack.');
+    } finally {
+      setSavingTechStack(false);
     }
   };
 
@@ -914,6 +963,7 @@ export function EditorPRD() {
             </div>
 
             <div className="prd-topbar__actions">
+              <WorkspaceModeSwitcher compact />
               <button
                 className="btn btn--outline btn--xs"
                 type="button"
@@ -932,8 +982,87 @@ export function EditorPRD() {
             </div>
           </div>
 
+          <div
+            className={`mode-collapse${isDeveloperMode ? ' is-open' : ''}`}
+            aria-hidden={!isDeveloperMode}
+            inert={!isDeveloperMode ? true : undefined}
+          >
+            <div className="mode-collapse__inner">
+              <div className="prd-dev-strip" aria-label="Kontrol Developer Mode">
+                <form className="prd-techstack-bar" onSubmit={handleSaveTechStack} noValidate>
+                <label className="mono prd-techstack-bar__label" htmlFor="prd-tech-stack-input">
+                  TECH STACK
+                </label>
+                <input
+                  id="prd-tech-stack-input"
+                  className="input prd-techstack-bar__input"
+                  type="text"
+                  maxLength={240}
+                  disabled={savingTechStack}
+                  value={techStackDraft}
+                  onChange={(event) => setTechStackDraft(event.target.value)}
+                  placeholder="Contoh: Next.js, TypeScript, Tailwind, Firestore"
+                />
+                <button
+                  type="submit"
+                  className="btn btn--outline btn--xs prd-techstack-bar__save"
+                  disabled={savingTechStack || techStackDraft.trim() === (prd.techStack || '').trim()}
+                >
+                  {savingTechStack ? 'Menyimpan...' : 'Simpan'}
+                </button>
+              </form>
+
+              <div className="prd-dev-shortcuts">
+                <Link
+                  className="btn btn--outline btn--xs"
+                  to={`/desain/${prd.sample ? 'sample' : prd.id}`}
+                >
+                  Live Canvas
+                </Link>
+                <Link
+                  className="btn btn--outline btn--xs"
+                  to={`/desain/${prd.sample ? 'sample' : prd.id}?harness=1`}
+                >
+                  <Plug size={13} aria-hidden="true" />
+                  Harness Bridge
+                </Link>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--xs"
+                  onClick={() => {
+                    setExportTab('architecture');
+                    setExportOpen(true);
+                  }}
+                >
+                  ARCHITECTURE.md
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--xs"
+                  onClick={() => {
+                    setExportTab('database');
+                    setExportOpen(true);
+                  }}
+                >
+                  DATABASE.md
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--xs"
+                  onClick={() => {
+                    setExportTab('api-spec');
+                    setExportOpen(true);
+                  }}
+                >
+                  API_SPEC.md
+                </button>
+              </div>
+              </div>
+            </div>
+          </div>
+
           <PrdCompletionChart
-            sections={displaySections}
+            sections={visibleSections}
             baselineSections={prd.versions[0]?.sections}
             onSelectSection={handleSelectSectionFromChart}
           />
@@ -962,8 +1091,8 @@ export function EditorPRD() {
               onClick={() => setActiveTab('prd')}
             >
               <FileText size={14} aria-hidden="true" />
-              <span>Dokumen PRD</span>
-              <span className="mono prd-tab__count tabular-nums">{displaySections.length}</span>
+              <span>{isDeveloperMode ? 'Dokumen PRD' : 'Ringkasan & Fitur'}</span>
+              <span className="mono prd-tab__count tabular-nums">{visibleSections.length}</span>
             </button>
 
             <button
@@ -976,7 +1105,7 @@ export function EditorPRD() {
               onClick={() => setActiveTab('tasks')}
             >
               <ListChecks size={14} aria-hidden="true" />
-              <span>Task Prompt</span>
+              <span>{isDeveloperMode ? 'Task Prompt' : 'Prompt Siap Pakai'}</span>
               {tasks ? (
                 <span className="mono prd-tab__count tabular-nums">{tasks.length}</span>
               ) : null}
@@ -1052,7 +1181,9 @@ export function EditorPRD() {
                     className="btn btn--primary btn--sm"
                     onClick={() => setActiveTab('prd')}
                   >
-                    Buka Dokumen PRD ({displaySections.length} bagian)
+                    {isDeveloperMode
+                      ? `Buka Dokumen PRD (${displaySections.length} bagian)`
+                      : 'Buka Ringkasan & Fitur Utama'}
                     <ArrowRight size={14} aria-hidden="true" />
                   </button>
                   <button
@@ -1060,7 +1191,7 @@ export function EditorPRD() {
                     className="btn btn--outline btn--sm"
                     onClick={() => setActiveTab('tasks')}
                   >
-                    Lihat Task Prompt
+                    {isDeveloperMode ? 'Lihat Task Prompt' : 'Lihat Prompt Siap Pakai'}
                   </button>
                 </div>
               </article>
@@ -1143,7 +1274,7 @@ export function EditorPRD() {
                   <nav className="section-jump" aria-label="Lompat ke bagian PRD">
                     <span className="mono editor-side__eyebrow">LOMPAT KE BAGIAN</span>
                     <ul className="section-jump__list">
-                      {displaySections.map((section, index) => {
+                      {visibleSections.map((section, index) => {
                         const edited = isSectionEdited(section.id, section.content);
                         const isActive = activeJumpId === section.id;
                         const num = String(index + 1).padStart(2, '0');
@@ -1197,7 +1328,15 @@ export function EditorPRD() {
                 <div className="doc-bar">
                   <div className="doc-bar__info">
                     <h2 className="doc-title">
-                      Sepuluh bagian <em>siap eksekusi.</em>
+                      {isDeveloperMode ? (
+                        <>
+                          Sepuluh bagian <em>siap eksekusi.</em>
+                        </>
+                      ) : (
+                        <>
+                          Ringkasan &amp; <em>fitur utama.</em>
+                        </>
+                      )}
                     </h2>
                   </div>
 
@@ -1221,20 +1360,23 @@ export function EditorPRD() {
                         setExportOpen(true);
                       }}
                     >
-                      DESIGN.md
+                      {isDeveloperMode ? 'DESIGN.md' : 'Desain'}
                     </button>
-                    <Link
-                      className="btn btn--outline btn--sm"
-                      to={`/desain/${prd.sample ? 'sample' : prd.id}`}
-                    >
-                      Buka Live Canvas <span aria-hidden="true">→</span>
-                    </Link>
+                    {isDeveloperMode ? (
+                      <Link
+                        className="btn btn--outline btn--sm mode-inline-reveal"
+                        to={`/desain/${prd.sample ? 'sample' : prd.id}`}
+                      >
+                        Live Canvas <span aria-hidden="true">→</span>
+                      </Link>
+                    ) : null}
                     <button
                       className="btn btn--ghost btn--sm"
                       type="button"
                       onClick={() => setActiveTab('tasks')}
                     >
-                      Task Prompt <span aria-hidden="true">→</span>
+                      {isDeveloperMode ? 'Task Prompt' : 'Prompt Siap Pakai'}{' '}
+                      <span aria-hidden="true">→</span>
                     </button>
                   </div>
                 </div>
@@ -1276,7 +1418,7 @@ export function EditorPRD() {
                 </div>
 
                 <div className="prd-sections">
-                  {displaySections.map((section, index) => {
+                  {visibleSections.map((section, index) => {
                     const num = String(index + 1).padStart(2, '0');
                     const isBusy = busySectionId === section.id;
                     const isEditing = editingId === section.id && !archived && !isBusy;

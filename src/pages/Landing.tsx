@@ -1,7 +1,9 @@
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Check, Code2, FileText, Layers, Palette } from 'lucide-react';
 import { useRef, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import { Footer } from '../components/Footer';
+import { AgentRelay } from '../components/ui/AgentRelay';
+import { PixelCard } from '../components/ui/PixelCard';
 import { useReveal } from '../hooks/useReveal';
 
 interface BlueprintDeliverable {
@@ -76,6 +78,13 @@ export function Landing() {
           <span className="mesh--a" />
           <span className="mesh--b" />
           <span className="mesh--c" />
+        </div>
+        <div className="hero__prism-streaks" aria-hidden="true">
+          <span className="hero__prism-streak hero__prism-streak--1" />
+          <span className="hero__prism-streak hero__prism-streak--2" />
+          <span className="hero__prism-streak hero__prism-streak--3" />
+          <span className="hero__prism-streak hero__prism-streak--4" />
+          <span className="hero__prism-streak hero__prism-streak--5" />
         </div>
         <div className="landing-arch-grid hero__arch-grid" aria-hidden="true" />
         <div className="hero__grain" aria-hidden="true" />
@@ -180,6 +189,122 @@ export function Landing() {
                 </Link>
               </article>
             ))}
+          </div>
+
+          <div
+            className="mode-compare"
+            data-reveal
+            style={{ '--reveal-delay': '100ms' } as CSSProperties}
+          >
+            <div className="mode-compare__grid">
+              <PixelCard
+                variant="default"
+                theme="light"
+                origin="pointer"
+                intro={true}
+                introDelay={0}
+                clickPulse={true}
+                trigger="hover"
+                radius={24}
+                className="h-full"
+              >
+                <div className="mode-compare__card">
+                  <span className="mono mode-compare__eyebrow">SIMPLE MODE</span>
+                  <h3 className="mode-compare__title">
+                    Fokus pada <em>ide produk.</em>
+                  </h3>
+                  <p className="mode-compare__desc">
+                    Tampilan bersih tanpa jargon teknis untuk pemula yang ingin langsung
+                    menyusun spesifikasi rapi dari bahasa sehari-hari.
+                  </p>
+                  <ul className="mode-compare__list">
+                    <li>
+                      <Check size={14} className="text-[#4338ca] shrink-0" aria-hidden="true" />
+                      <span>Alur ringkas: Ide → PRD.md → DESIGN.md</span>
+                    </li>
+                    <li>
+                      <Check size={14} className="text-[#4338ca] shrink-0" aria-hidden="true" />
+                      <span>Prompt siap pakai tanpa pengaturan rumit</span>
+                    </li>
+                  </ul>
+                </div>
+              </PixelCard>
+
+              <PixelCard
+                variant="highlight"
+                theme="light"
+                colors={['#312e81', '#4338ca', '#6366f1', '#a5b4fc']}
+                glowColor="#6366f1"
+                origin="pointer"
+                intro={true}
+                introDelay={120}
+                clickPulse={true}
+                trigger="hover"
+                radius={24}
+                className="h-full"
+              >
+                <div className="mode-compare__card">
+                  <span className="mono mode-compare__eyebrow">DEVELOPER MODE</span>
+                  <h3 className="mode-compare__title">
+                    Kontrol penuh <em>siap eksekusi.</em>
+                  </h3>
+                  <p className="mode-compare__desc">
+                    Buka pengaturan tech stack, dokumen arsitektur, selector model, dan
+                    jembatan dua arah ke coding agent pilihanmu.
+                  </p>
+                  <ul className="mode-compare__list">
+                    <li>
+                      <Check size={14} className="text-[#4338ca] shrink-0" aria-hidden="true" />
+                      <span>Tech stack, Template &amp; Model AI di satu bar</span>
+                    </li>
+                    <li>
+                      <Check size={14} className="text-[#4338ca] shrink-0" aria-hidden="true" />
+                      <span>Harness Bridge (REST &amp; MCP) ke Live Canvas</span>
+                    </li>
+                  </ul>
+                </div>
+              </PixelCard>
+            </div>
+
+            <AgentRelay
+              hubLabel="Promptin.Aja"
+              hubSubtitle="Developer Flow"
+              ariaLabel="Alur dokumen Promptin.Aja menuju coding agent"
+              nodes={[
+                {
+                  id: 'prd',
+                  label: 'PRD.md',
+                  subtitle: 'Spesifikasi Inti',
+                  icon: <FileText size={14} />,
+                  detail:
+                    'Menjadi sumber kebenaran berisi ruang lingkup, alur pengguna, prioritas MoSCoW, dan batas Out of scope.'
+                },
+                {
+                  id: 'design',
+                  label: 'DESIGN.md',
+                  subtitle: 'Sistem Visual',
+                  icon: <Palette size={14} />,
+                  detail:
+                    'Token warna, tipografi, komponen, dan tata letak responsif yang tersinkron dua arah dengan Live Canvas.'
+                },
+                {
+                  id: 'tasks',
+                  label: 'TASKS.md',
+                  subtitle: 'Rencana Bertahap',
+                  icon: <Layers size={14} />,
+                  detail:
+                    'Pecahan langkah implementasi siap pakai agar agen tidak melompat atau kehilangan konteks proyek.'
+                },
+                {
+                  id: 'agent',
+                  label: 'Coding Agent',
+                  subtitle: 'OpenCode · Claude · Codex',
+                  icon: <Code2 size={14} />,
+                  detail:
+                    'Agen eksternal membaca blueprint, mengirim frame UI ke canvas, dan menyelesaikan catatan revisi.'
+                }
+              ]}
+            />
           </div>
 
           <div

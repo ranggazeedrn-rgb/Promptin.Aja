@@ -31,12 +31,16 @@ import {
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AuthDialog } from '../components/AuthDialog';
+import { Dialog } from '../components/Dialog';
 import { HarnessBridgeDialog } from '../components/HarnessBridgeDialog';
 import { MarkdownView } from '../components/MarkdownView';
 import { ModelSelector } from '../components/ModelSelector';
+import { LatticeLoader } from '../components/ui/LatticeLoader';
+import { SlideCommit } from '../components/ui/SlideCommit';
 import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
+import { useWorkspaceMode } from '../hooks/useWorkspaceMode';
 import { copyText } from '../lib/clipboard';
 import { formatDateTime, truncate } from '../lib/formatters';
 import {
@@ -144,6 +148,7 @@ export function DesignWorkspace() {
   const { user, authReady } = useAuth();
   const { prds, findPrd } = usePrdStore();
   const { showToast } = useToast();
+  const { isDeveloperMode } = useWorkspaceMode();
 
   const currentPrd: PrdDocument | null = useMemo(() => {
     if (prdId && prdId !== 'sample') {
@@ -177,8 +182,23 @@ export function DesignWorkspace() {
   const [harnessFrames, setHarnessFrames] = useState<HarnessCanvasFrame[]>([]);
   const [harnessPositions, setHarnessPositions] = useState<Record<string, ArtboardPosition>>({});
   const [harnessInteractive, setHarnessInteractive] = useState<Record<string, boolean>>({});
-  const [harnessDialogOpen, setHarnessDialogOpen] = useState(false);
+  const [harnessDialogOpen, setHarnessDialogOpen] = useState(() => {
+    try {
+      return isDeveloperMode && new URLSearchParams(location.search).get('harness') === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (isDeveloperMode && params.get('harness') === '1') {
+      setHarnessDialogOpen(true);
+    } else if (!isDeveloperMode && harnessDialogOpen) {
+      setHarnessDialogOpen(false);
+    }
+  }, [location.search, isDeveloperMode]);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
+  const [syncResetOpen, setSyncResetOpen] = useState(false);
   const [canvasFeedback, setCanvasFeedback] = useState<CanvasFeedbackItem[]>([]);
   const [feedbackPanelOpen, setFeedbackPanelOpen] = useState(false);
   const [feedbackTargetFrame, setFeedbackTargetFrame] = useState<{
@@ -1072,26 +1092,28 @@ export function DesignWorkspace() {
               </button>
             ) : null}
 
-            <button
-              type="button"
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 sm:px-3.5 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#4338ca] transition whitespace-nowrap shrink-0"
-              onClick={() => {
-                setExportMenuOpen(false);
-                setStyleMenuOpen(false);
-                setSelectorOpen(false);
-                setHarnessDialogOpen(true);
-              }}
-              aria-label="Hubungkan Harness"
-            >
-              <Plug size={13} className="text-[#4338ca] shrink-0" aria-hidden="true" />
-              <span>Harness</span>
-              {harnessFrames.length > 0 ? (
-                <span
-                  className="w-1.5 h-1.5 rounded-full bg-[#15803d] shrink-0"
-                  aria-label={`${harnessFrames.length} frame live`}
-                />
-              ) : null}
-            </button>
+            {isDeveloperMode ? (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 sm:px-3.5 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#4338ca] transition whitespace-nowrap shrink-0 mode-inline-reveal"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  setStyleMenuOpen(false);
+                  setSelectorOpen(false);
+                  setHarnessDialogOpen(true);
+                }}
+                aria-label="Hubungkan Harness"
+              >
+                <Plug size={13} className="text-[#4338ca] shrink-0" aria-hidden="true" />
+                <span>Harness</span>
+                {harnessFrames.length > 0 ? (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-[#15803d] shrink-0"
+                    aria-label={`${harnessFrames.length} frame live`}
+                  />
+                ) : null}
+              </button>
+            ) : null}
 
             <div className="relative shrink-0">
               <button
@@ -1222,7 +1244,10 @@ export function DesignWorkspace() {
                         <button
                           type="button"
                           className="min-h-[36px] px-2 text-xs font-medium text-[#4338ca] hover:underline"
-                          onClick={handleSyncFromPrd}
+                          onClick={() => {
+                            setSelectorOpen(false);
+                            setSyncResetOpen(true);
+                          }}
                         >
                           Sinkronkan ulang
                         </button>
@@ -1260,9 +1285,11 @@ export function DesignWorkspace() {
               : null}
           </div>
 
-          <div className="shrink-0 md:order-4">
-            <ModelSelector compact align="right" />
-          </div>
+          {isDeveloperMode ? (
+            <div className="shrink-0 md:order-4 mode-inline-reveal">
+              <ModelSelector compact align="right" />
+            </div>
+          ) : null}
         </div>
 
         {/* Desktop Center View Mode Switcher */}
@@ -1356,9 +1383,17 @@ export function DesignWorkspace() {
         >
           {/* Loading / Error Status Banner anchored cleanly below top header */}
           {canvasLoading ? (
-            <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-30 bg-white/95 backdrop-blur border border-[#4338ca]/25 px-4 py-2 rounded-full shadow-md flex items-center gap-2.5 max-w-[calc(100vw-2rem)]">
-              <div className="w-3.5 h-3.5 rounded-full border-2 border-[#4338ca] border-t-transparent animate-spin shrink-0" />
-              <span className="text-xs font-medium text-[#171717] truncate">{LIVE_STAGES[stageIdx]}</span>
+            <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-30 bg-white/95 backdrop-blur border border-[#4338ca]/25 px-4 py-2 rounded-full shadow-md max-w-[calc(100vw-2rem)]">
+              <LatticeLoader
+                grid={4}
+                pattern="pulse"
+                shape="round"
+                color="#4338ca"
+                cellSize={4}
+                gap={2}
+                fontSize={12}
+                label={LIVE_STAGES[stageIdx]}
+              />
             </div>
           ) : canvasError ? (
             <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-30 bg-[#fef2f2] border border-[#fecaca] text-[#991b1b] px-4 py-2 rounded-full shadow-md text-xs font-medium max-w-[calc(100vw-2rem)] truncate">
@@ -1849,7 +1884,7 @@ export function DesignWorkspace() {
       )}
 
       {/* Open Revision Queue Indicator + Mobile Compact Zoom Pill */}
-      {viewMode === 'canvas' && isAuthenticatedUser && hasRealPrd && (openFeedbackCount > 0 || harnessFrames.length > 0) ? (
+      {isDeveloperMode && viewMode === 'canvas' && isAuthenticatedUser && hasRealPrd && (openFeedbackCount > 0 || harnessFrames.length > 0) ? (
         <button
           type="button"
           onClick={() => {
@@ -2248,6 +2283,40 @@ export function DesignWorkspace() {
       />
 
       <AuthDialog open={authDialogOpen} onClose={() => setAuthDialogOpen(false)} />
+
+      <Dialog
+        open={syncResetOpen}
+        onClose={() => setSyncResetOpen(false)}
+        narrow
+        eyebrow="RESET DARI PRD"
+        title="Timpa DESIGN.md saat ini?"
+      >
+        <div className="dialog__body space-y-4">
+          <p className="text-sm leading-relaxed text-[#525252]">
+            Tindakan ini akan menyusun ulang dan menimpa isi <code className="font-mono text-[#171717]">DESIGN.md</code> dengan
+            versi otomatis dari PRD <strong className="text-[#171717]">{dummyPrd.title}</strong>. Suntingan manual sebelumnya akan diganti.
+          </p>
+          <SlideCommit
+            key={syncResetOpen ? 'reset-open' : 'reset-closed'}
+            variant="danger"
+            label="Geser untuk reset desain"
+            committedLabel="Direset dari PRD"
+            onCommit={() => {
+              handleSyncFromPrd();
+              window.setTimeout(() => setSyncResetOpen(false), 420);
+            }}
+          />
+          <div className="flex justify-end">
+            <button
+              type="button"
+              className="btn btn--outline btn--sm"
+              onClick={() => setSyncResetOpen(false)}
+            >
+              Batal
+            </button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

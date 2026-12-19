@@ -4,6 +4,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
 import { AuthDialog } from './AuthDialog';
+import { WorkspaceModeSwitcher } from './WorkspaceModeSwitcher';
 
 interface NavItem {
   key: string;
@@ -174,6 +175,11 @@ export function Header() {
                 })}
               </nav>
 
+              <div className="mobile-menu__mode">
+                <span className="mono mobile-menu__mode-label">MODE WORKSPACE</span>
+                <WorkspaceModeSwitcher tone="dark" />
+              </div>
+
               <div className="mobile-menu__auth">
                 {isAnon ? (
                   <button
@@ -234,6 +240,10 @@ export function Header() {
       <header className="site-header" id="site-header" ref={headerRef}>
         <div className="site-header__inner">
           <div className="site-header__actions">
+            <div className="header-mode-wrap">
+              <WorkspaceModeSwitcher compact />
+            </div>
+
             <div className="header-auth-wrap">
               {isAnon ? (
                 <button

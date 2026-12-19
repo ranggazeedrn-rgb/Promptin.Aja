@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { LatticeLoader } from './ui/LatticeLoader';
 
 interface ProcessingCardProps {
   statusLabel: string;
@@ -20,12 +21,17 @@ export function ProcessingCard({
       <div className="processing" role="status" aria-live="polite">
         <div className="processing__top">
           <span className="processing__status">
-            <span className="loading-dots" aria-hidden="true">
-              <span />
-              <span />
-              <span />
-            </span>
-            <span className="mono">{statusLabel}</span>
+            <LatticeLoader
+              grid={3}
+              pattern="orbit"
+              shape="round"
+              color="#4338ca"
+              cellSize={5}
+              gap={2}
+              fontSize={12}
+              label={statusLabel}
+              className="mono"
+            />
           </span>
           {rightMeta ? <span className="mono">{rightMeta}</span> : null}
         </div>

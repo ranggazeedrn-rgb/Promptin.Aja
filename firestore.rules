@@ -40,6 +40,7 @@ service cloud.firestore {
           'title',
           'projectType',
           'idea',
+          'techStack',
           'answers',
           'skipped',
           'sections',
@@ -59,6 +60,7 @@ service cloud.firestore {
         && data.idea is string
         && data.idea.size() >= 1
         && data.idea.size() <= 2000
+        && (!('techStack' in data) || (data.techStack is string && data.techStack.size() <= 240))
         && (!('answers' in data) || (data.answers is map && data.answers.size() <= 12))
         && (!('skipped' in data) || (data.skipped is map && data.skipped.size() <= 12))
         && data.sections is list
@@ -127,7 +129,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().currentVersion >= existing().currentVersion
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'sections', 'currentVersion', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'techStack', 'sections', 'currentVersion', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(prdId) && existing().ownerAnonId == request.auth.uid;
 
       match /canvasFrames/{frameId} {
@@ -275,6 +277,24 @@ service cloud.firestore {
 
     match /bridgeTokens/{tokenId} {
       allow read, write: if false;
+    }
+
+    function isValidUserPreference(data) {
+      return data.keys().hasAll(['workspaceMode', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceMode', 'updatedAt'])
+        && data.workspaceMode in ['simple', 'developer']
+        && data.updatedAt is timestamp;
+    }
+
+    match /userPreferences/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update: if isSignedIn()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidUserPreference(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
   }
 }

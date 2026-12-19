@@ -1,6 +1,7 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { fetchAiSlots } from '../services/api';
 import type { PublicAiSlotDto } from '../types';
+import { useAuth } from './useAuth';
 
 export const DEFAULT_PUBLIC_SLOTS: PublicAiSlotDto[] = [
   {
@@ -9,7 +10,8 @@ export const DEFAULT_PUBLIC_SLOTS: PublicAiSlotDto[] = [
     description: 'Cepat untuk klarifikasi & ide awal',
     tier: 'free',
     order: 1,
-    locked: false
+    locked: false,
+    supportsThinking: false
   },
   {
     id: 'cepat',
@@ -17,7 +19,8 @@ export const DEFAULT_PUBLIC_SLOTS: PublicAiSlotDto[] = [
     description: 'Ringan untuk draf & iterasi singkat',
     tier: 'free',
     order: 2,
-    locked: false
+    locked: false,
+    supportsThinking: false
   },
   {
     id: 'standar',
@@ -25,7 +28,8 @@ export const DEFAULT_PUBLIC_SLOTS: PublicAiSlotDto[] = [
     description: 'Seimbang untuk PRD 10 bagian',
     tier: 'free',
     order: 3,
-    locked: false
+    locked: false,
+    supportsThinking: false
   },
   {
     id: 'arsitek',
@@ -33,7 +37,8 @@ export const DEFAULT_PUBLIC_SLOTS: PublicAiSlotDto[] = [
     description: 'Detail tinggi untuk PRD & panduan agent',
     tier: 'pro',
     order: 4,
-    locked: true
+    locked: true,
+    supportsThinking: false
   },
   {
     id: 'frontier',
@@ -41,14 +46,18 @@ export const DEFAULT_PUBLIC_SLOTS: PublicAiSlotDto[] = [
     description: 'Terbaik untuk DESIGN.md & Live Canvas',
     tier: 'pro',
     order: 5,
-    locked: true
+    locked: true,
+    supportsThinking: false
   }
 ];
 
 const STORAGE_KEY = 'promptin_active_model_slot';
 
 export function useAiSlot() {
+  const { user, authReady } = useAuth();
   const [slots, setSlots] = useState<PublicAiSlotDto[]>(DEFAULT_PUBLIC_SLOTS);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [isPro, setIsPro] = useState(false);
   const [loading, setLoading] = useState(false);
   const [selectedSlotId, setSelectedSlotIdState] = useState<string>(() => {
     try {
@@ -67,16 +76,24 @@ export function useAiSlot() {
       if (res?.slots && Array.isArray(res.slots) && res.slots.length > 0) {
         setSlots(res.slots);
       }
+      setIsAdmin(Boolean(res?.isAdmin));
+      setIsPro(Boolean(res?.isPro || res?.isAdmin));
     } catch {
-      // keep fallback
+      // Keep fallback locked state on network failure; never unlock on client without server check
+      setIsAdmin(false);
+      setIsPro(false);
     } finally {
       setLoading(false);
     }
   }, []);
 
+  // Re-fetch slots whenever auth state changes (e.g., admin signs in or signs out)
   useEffect(() => {
+    if (!authReady) return;
     void loadSlots();
+  }, [authReady, loadSlots, user?.uid, user?.email, user?.emailVerified]);
 
+  useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
       if (e.key === STORAGE_KEY && e.newValue) {
         setSelectedSlotIdState(e.newValue);
@@ -84,13 +101,12 @@ export function useAiSlot() {
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, [loadSlots]);
+  }, []);
 
   const setSelectedSlotId = useCallback((slotId: string) => {
     setSelectedSlotIdState(slotId);
     try {
       localStorage.setItem(STORAGE_KEY, slotId);
-      // Dispatch custom event for same-window syncing across different component trees
       window.dispatchEvent(new Event('promptin_slot_change'));
     } catch {
       // ignore
@@ -112,7 +128,8 @@ export function useAiSlot() {
     return () => window.removeEventListener('promptin_slot_change', handleSlotChange);
   }, [selectedSlotId]);
 
-  const activeSlot = slots.find((s) => s.id === selectedSlotId) || slots[0] || DEFAULT_PUBLIC_SLOTS[0];
+  const activeSlot =
+    slots.find((s) => s.id === selectedSlotId) || slots[0] || DEFAULT_PUBLIC_SLOTS[0];
 
   return {
     slots,
@@ -120,6 +137,8 @@ export function useAiSlot() {
     selectedSlotId,
     setSelectedSlotId,
     loadSlots,
-    loading
+    loading,
+    isAdmin,
+    isPro
   };
 }

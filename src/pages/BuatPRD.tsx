@@ -24,9 +24,12 @@ import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
 import { AuthDialog } from '../components/AuthDialog';
 import { ModelSelector } from '../components/ModelSelector';
+import { WorkspaceModeSwitcher } from '../components/WorkspaceModeSwitcher';
+import { LatticeLoader } from '../components/ui/LatticeLoader';
 import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
+import { useWorkspaceMode } from '../hooks/useWorkspaceMode';
 import { DESIGN_STYLE_PRESETS } from '../lib/export-builders';
 import { truncate } from '../lib/formatters';
 import { PROJECT_TYPE_ORDER, PROJECT_TYPES, SAMPLE_IDEA } from '../lib/project-data';
@@ -44,28 +47,41 @@ const MAX_IDEA_LENGTH = 2000;
 const MAX_IDEA_WARNING =
   'Batas maksimal 2.000 karakter tercapai. Ringkas sedikit idemu agar hasil lebih fokus.';
 
+const TECH_STACK_CHIPS: ReadonlyArray<string> = [
+  'React',
+  'Next.js',
+  'Express',
+  'Firebase',
+  'Supabase',
+  'Tailwind'
+];
+
 const STUDIO_TABS: ReadonlyArray<{
   id: StudioMode;
   label: string;
-  placeholder: string;
+  simplePlaceholder: string;
+  devPlaceholder: string;
 }> = [
   {
     id: 'plan',
     label: 'Plan PRD',
-    placeholder:
-      'Ceritakan ide aplikasimu, masalah yang diselesaikan, siapa penggunanya, dan fitur utama yang kamu bayangkan...'
+    simplePlaceholder: 'Ceritakan ide aplikasimu dengan bahasa sehari-hari...',
+    devPlaceholder:
+      'Jelaskan kebutuhan produk, alur data, autentikasi, API, atau batasan teknis...'
   },
   {
     id: 'design',
     label: 'Desain',
-    placeholder:
-      'Jelaskan konsep produk sekaligus arah visual, warna, tipografi, atau nuansa antarmuka yang kamu inginkan...'
+    simplePlaceholder: 'Ceritakan tampilan atau nuansa aplikasi yang kamu bayangkan...',
+    devPlaceholder:
+      'Jelaskan arah visual, token desain, komponen inti, dan target layar responsif...'
   },
   {
     id: 'chat',
     label: 'Chat',
-    placeholder:
-      'Tanya apa saja, diskusikan ide produk, atau minta saran ruang lingkup MVP sebelum membuat PRD...'
+    simplePlaceholder: 'Tanya apa saja soal ide aplikasimu dengan bahasa sehari-hari...',
+    devPlaceholder:
+      'Diskusikan arsitektur, skema data, kontrak API, autentikasi, atau trade-off teknis...'
   }
 ] as const;
 
@@ -98,6 +114,7 @@ function getGreetingName(email: string | null | undefined, isAnonymous: boolean)
 
 export function BuatPRD() {
   const [searchParams] = useSearchParams();
+  const { isDeveloperMode } = useWorkspaceMode();
   const location = useLocation();
   const navigate = useNavigate();
   const { user, ensureAnonymous } = useAuth();
@@ -113,6 +130,7 @@ export function BuatPRD() {
   const [projectType, setProjectType] = useState<ProjectTypeId>(initialType);
   const [designPreset, setDesignPreset] = useState<DesignStylePreset | null>(null);
   const [chatRoleId, setChatRoleId] = useState<ChatRoleId>('general');
+  const [techStack, setTechStack] = useState('');
   const [idea, setIdea] = useState(() => (routeState?.initialIdea?.trim() || '').slice(0, MAX_IDEA_LENGTH));
   const [ideaError, setIdeaError] = useState('');
   const [submitError, setSubmitError] = useState('');
@@ -209,10 +227,24 @@ export function BuatPRD() {
   const selectedRole =
     CHAT_ROLE_CHOICES.find((role) => role.id === chatRoleId) ?? CHAT_ROLE_CHOICES[0];
   const activeTab = STUDIO_TABS.find((t) => t.id === studioMode) ?? STUDIO_TABS[0];
+  const activePlaceholder = isDeveloperMode ? activeTab.devPlaceholder : activeTab.simplePlaceholder;
   const activeDesignMeta = designPreset
     ? DESIGN_STYLE_PRESETS.find((item) => item.id === designPreset) ?? null
     : null;
   const greetingName = getGreetingName(user?.email, Boolean(user?.isAnonymous ?? true));
+
+  const parsedStackTokens = techStack
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  const toggleTechStackChip = (chip: string) => {
+    const exists = parsedStackTokens.some((t) => t.toLowerCase() === chip.toLowerCase());
+    const nextTokens = exists
+      ? parsedStackTokens.filter((t) => t.toLowerCase() !== chip.toLowerCase())
+      : [...parsedStackTokens, chip];
+    setTechStack(nextTokens.join(', ').slice(0, 240));
+  };
 
   const latestPrd = prds
     .slice()
@@ -316,16 +348,23 @@ export function BuatPRD() {
       return;
     }
 
-    if (quota.remaining <= 0) {
+    if (!quota.isAdmin && quota.remaining <= 0) {
       setSubmitError(
         `Kuota generate hari ini habis, sisa 0 dari ${quota.limit}. Kuota kembali tersedia pukul 00.00 WIB.`
       );
       return;
     }
 
-    const finalIdea = activeDesignMeta
-      ? `${trimmed}\n[Arah visual pilihan: ${activeDesignMeta.label} — ${activeDesignMeta.summary}]`
-      : trimmed;
+    const contextNotes: string[] = [];
+    if (activeDesignMeta) {
+      contextNotes.push(
+        `[Arah visual pilihan: ${activeDesignMeta.label} — ${activeDesignMeta.summary}]`
+      );
+    }
+    if (isDeveloperMode && techStack.trim()) {
+      contextNotes.push(`[Tech Stack pilihan: ${techStack.trim()}]`);
+    }
+    const finalIdea = contextNotes.length > 0 ? `${trimmed}\n${contextNotes.join('\n')}` : trimmed;
 
     setSubmitting(true);
     try {
@@ -378,7 +417,17 @@ export function BuatPRD() {
     <div className="app-main studio-page">
       <div className="studio-glow" aria-hidden="true" />
       <div className="app-wrap studio-wrap">
-        <AppTopline label="BUAT PRD" step={1} />
+        <AppTopline
+          label="BUAT PRD"
+          step={1}
+          right={
+            <WorkspaceModeSwitcher
+              compact
+              shortLabelOnMobile
+              className="workspace-mode-switcher--topline"
+            />
+          }
+        />
 
         <div className="studio-stage">
           <header className="studio-hero">
@@ -411,7 +460,7 @@ export function BuatPRD() {
             </div>
           ) : null}
 
-          {quota.remaining <= 0 && studioMode !== 'chat' ? (
+          {!quota.isAdmin && quota.remaining <= 0 && studioMode !== 'chat' ? (
             <div className="studio-notices">
               <div className="notice notice--warn">
                 <span className="notice__mark" aria-hidden="true" />
@@ -515,11 +564,54 @@ export function BuatPRD() {
                 value={idea}
                 aria-invalid={ideaError ? 'true' : undefined}
                 aria-describedby="idea-error"
-                placeholder={activeTab.placeholder}
+                placeholder={activePlaceholder}
                 onKeyDown={handleTextareaKeyDown}
                 onPaste={handleIdeaPaste}
                 onChange={(event) => handleIdeaChange(event.target.value)}
               />
+
+              <div
+                className={`mode-collapse${isDeveloperMode ? ' is-open' : ''}`}
+                aria-hidden={!isDeveloperMode}
+                inert={!isDeveloperMode ? true : undefined}
+              >
+                <div className="mode-collapse__inner">
+                  <div className="studio-tech-strip" role="group" aria-label="Tech stack opsional">
+                    <div className="studio-tech-strip__head">
+                      <label className="mono studio-tech-strip__label" htmlFor="studio-tech-stack">
+                        TECH STACK
+                      </label>
+                      <div className="studio-tech-chips">
+                        {TECH_STACK_CHIPS.map((chip) => {
+                          const active = parsedStackTokens.some(
+                            (t) => t.toLowerCase() === chip.toLowerCase()
+                          );
+                          return (
+                            <button
+                              key={chip}
+                              type="button"
+                              className={`studio-preset-btn${active ? ' is-active' : ''}`}
+                              aria-pressed={active ? 'true' : 'false'}
+                              onClick={() => toggleTechStackChip(chip)}
+                            >
+                              {chip}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <input
+                      id="studio-tech-stack"
+                      type="text"
+                      className="input studio-tech-strip__input"
+                      maxLength={240}
+                      value={techStack}
+                      onChange={(event) => setTechStack(event.target.value)}
+                      placeholder="Opsional — mis. React, Express, Firebase"
+                    />
+                  </div>
+                </div>
+              </div>
 
               {studioMode === 'design' ? (
                 <div
@@ -589,126 +681,132 @@ export function BuatPRD() {
                     </button>
                   ) : null}
 
-                  {/* Custom DESIGN.md Dropdown Popup for Template or Chat Role */}
-                  <div className="studio-dropdown" ref={dropdownRef}>
-                    <button
-                      type="button"
-                      id={studioMode === 'chat' ? 'studio-chat-role' : 'studio-project-type'}
-                      className={`studio-dropdown__trigger${dropdownOpen ? ' is-open' : ''}`}
-                      aria-haspopup="listbox"
-                      aria-expanded={dropdownOpen}
-                      onClick={() => setDropdownOpen((prev) => !prev)}
-                    >
-                      <span className="studio-dropdown__trigger-text">
-                        {studioMode === 'chat'
-                          ? `Peran: ${selectedRole.label}`
-                          : `Template: ${selectedType.label}`}
-                      </span>
-                      <ChevronDown
-                        size={14}
-                        strokeWidth={2}
-                        className="studio-dropdown__chevron"
-                        aria-hidden="true"
-                      />
-                    </button>
+                  {/* Custom DESIGN.md Dropdown Popup for Template or Chat Role (Developer Mode only) */}
+                  {isDeveloperMode ? (
+                    <div className="studio-dropdown mode-inline-reveal" ref={dropdownRef}>
+                      <button
+                        type="button"
+                        id={studioMode === 'chat' ? 'studio-chat-role' : 'studio-project-type'}
+                        className={`studio-dropdown__trigger${dropdownOpen ? ' is-open' : ''}`}
+                        aria-haspopup="listbox"
+                        aria-expanded={dropdownOpen}
+                        onClick={() => setDropdownOpen((prev) => !prev)}
+                      >
+                        <span className="studio-dropdown__trigger-text">
+                          {studioMode === 'chat'
+                            ? `Peran: ${selectedRole.label}`
+                            : `Template: ${selectedType.label}`}
+                        </span>
+                        <ChevronDown
+                          size={14}
+                          strokeWidth={2}
+                          className="studio-dropdown__chevron"
+                          aria-hidden="true"
+                        />
+                      </button>
 
-                    {dropdownOpen && typeof document !== 'undefined'
-                      ? createPortal(
-                          <>
-                            <div
-                              className="studio-dropdown__backdrop"
-                              aria-hidden="true"
-                              onClick={() => setDropdownOpen(false)}
-                            />
-                            <div
-                              ref={menuRef}
-                              className="studio-dropdown__menu"
-                              style={{ top: `${menuPos.top}px`, left: `${menuPos.left}px` }}
-                              role="listbox"
-                              aria-label={
-                                studioMode === 'chat'
-                                  ? 'Pilih peran asisten chat'
-                                  : 'Pilih template proyek'
-                              }
-                            >
-                              <div className="studio-dropdown__sheet-head">
-                                <span className="studio-dropdown__sheet-title">
-                                  {studioMode === 'chat'
-                                    ? 'Pilih peran asisten'
-                                    : 'Pilih template proyek'}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="studio-dropdown__sheet-close"
-                                  aria-label="Tutup daftar pilihan"
-                                  onClick={() => setDropdownOpen(false)}
-                                >
-                                  <X size={16} aria-hidden="true" />
-                                </button>
+                      {dropdownOpen && typeof document !== 'undefined'
+                        ? createPortal(
+                            <>
+                              <div
+                                className="studio-dropdown__backdrop"
+                                aria-hidden="true"
+                                onClick={() => setDropdownOpen(false)}
+                              />
+                              <div
+                                ref={menuRef}
+                                className="studio-dropdown__menu"
+                                style={{ top: `${menuPos.top}px`, left: `${menuPos.left}px` }}
+                                role="listbox"
+                                aria-label={
+                                  studioMode === 'chat'
+                                    ? 'Pilih peran asisten chat'
+                                    : 'Pilih template proyek'
+                                }
+                              >
+                                <div className="studio-dropdown__sheet-head">
+                                  <span className="studio-dropdown__sheet-title">
+                                    {studioMode === 'chat'
+                                      ? 'Pilih peran asisten'
+                                      : 'Pilih template proyek'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="studio-dropdown__sheet-close"
+                                    aria-label="Tutup daftar pilihan"
+                                    onClick={() => setDropdownOpen(false)}
+                                  >
+                                    <X size={16} aria-hidden="true" />
+                                  </button>
+                                </div>
+                                {studioMode === 'chat'
+                                  ? CHAT_ROLE_CHOICES.map((role) => {
+                                      const active = role.id === chatRoleId;
+                                      return (
+                                        <button
+                                          key={role.id}
+                                          type="button"
+                                          role="option"
+                                          aria-selected={active}
+                                          className={`studio-dropdown__item${active ? ' is-active' : ''}`}
+                                          onClick={() => {
+                                            setChatRoleId(role.id);
+                                            setDropdownOpen(false);
+                                          }}
+                                        >
+                                          <div className="studio-dropdown__item-head">
+                                            <span className="studio-dropdown__item-name">
+                                              {role.label}
+                                            </span>
+                                            <span className="studio-dropdown__dot" aria-hidden="true" />
+                                          </div>
+                                          <span className="studio-dropdown__item-desc">{role.desc}</span>
+                                        </button>
+                                      );
+                                    })
+                                  : PROJECT_TYPE_ORDER.map((id) => {
+                                      const type = PROJECT_TYPES[id];
+                                      const active = projectType === type.id;
+                                      return (
+                                        <button
+                                          key={type.id}
+                                          type="button"
+                                          role="option"
+                                          aria-selected={active}
+                                          className={`studio-dropdown__item${active ? ' is-active' : ''}`}
+                                          onClick={() => {
+                                            setProjectType(type.id);
+                                            setSubmitError('');
+                                            setDropdownOpen(false);
+                                          }}
+                                        >
+                                          <div className="studio-dropdown__item-head">
+                                            <span className="studio-dropdown__item-name">
+                                              {type.label}
+                                            </span>
+                                            <span className="studio-dropdown__dot" aria-hidden="true" />
+                                          </div>
+                                          <span className="studio-dropdown__item-desc">
+                                            {type.shortDesc}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
                               </div>
-                              {studioMode === 'chat'
-                                ? CHAT_ROLE_CHOICES.map((role) => {
-                                    const active = role.id === chatRoleId;
-                                    return (
-                                      <button
-                                        key={role.id}
-                                        type="button"
-                                        role="option"
-                                        aria-selected={active}
-                                        className={`studio-dropdown__item${active ? ' is-active' : ''}`}
-                                        onClick={() => {
-                                          setChatRoleId(role.id);
-                                          setDropdownOpen(false);
-                                        }}
-                                      >
-                                        <div className="studio-dropdown__item-head">
-                                          <span className="studio-dropdown__item-name">
-                                            {role.label}
-                                          </span>
-                                          <span className="studio-dropdown__dot" aria-hidden="true" />
-                                        </div>
-                                        <span className="studio-dropdown__item-desc">{role.desc}</span>
-                                      </button>
-                                    );
-                                  })
-                                : PROJECT_TYPE_ORDER.map((id) => {
-                                    const type = PROJECT_TYPES[id];
-                                    const active = projectType === type.id;
-                                    return (
-                                      <button
-                                        key={type.id}
-                                        type="button"
-                                        role="option"
-                                        aria-selected={active}
-                                        className={`studio-dropdown__item${active ? ' is-active' : ''}`}
-                                        onClick={() => {
-                                          setProjectType(type.id);
-                                          setSubmitError('');
-                                          setDropdownOpen(false);
-                                        }}
-                                      >
-                                        <div className="studio-dropdown__item-head">
-                                          <span className="studio-dropdown__item-name">
-                                            {type.label}
-                                          </span>
-                                          <span className="studio-dropdown__dot" aria-hidden="true" />
-                                        </div>
-                                        <span className="studio-dropdown__item-desc">
-                                          {type.shortDesc}
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
-                            </div>
-                          </>,
-                          document.body
-                        )
-                      : null}
-                  </div>
+                            </>,
+                            document.body
+                          )
+                        : null}
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="studio-toolbar__right">
-                  <ModelSelector compact />
+                  {isDeveloperMode ? (
+                    <span className="mode-inline-reveal">
+                      <ModelSelector compact />
+                    </span>
+                  ) : null}
 
                   <span
                     className="studio-quota-inline tabular-nums"
@@ -756,6 +854,25 @@ export function BuatPRD() {
               </div>
               </div>
             </div>
+
+            {submitting ? (
+              <div className="mt-3 flex items-center justify-center tab-panel-enter">
+                <LatticeLoader
+                  grid={3}
+                  pattern="orbit"
+                  shape="round"
+                  color="#4338ca"
+                  cellSize={5}
+                  gap={2}
+                  fontSize={13}
+                  label={
+                    studioMode === 'chat'
+                      ? 'Menyiapkan ruang diskusi AI...'
+                      : 'Menyusun pertanyaan klarifikasi...'
+                  }
+                />
+              </div>
+            ) : null}
 
             {ideaError || submitError ? (
               <div key={`feedback-${studioMode}`} className="studio-feedback tab-panel-enter">
