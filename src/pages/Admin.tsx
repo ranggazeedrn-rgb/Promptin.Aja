@@ -413,6 +413,34 @@ export function Admin() {
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [providers, logs]);
 
+  const slotTokenItems = useMemo<ContextMeterItem[]>(() => {
+    const palette: Record<string, string> = {
+      ringkas: '#16a34a',
+      cepat: '#0ea5e9',
+      standar: '#4338ca',
+      arsitek: '#7c3aed',
+      frontier: '#db2777'
+    };
+    const bySlot = new Map<string, { tokens: number; reqs: number }>();
+    for (const log of logs) {
+      const t = Math.max(0, Number(log.tokens) || 0);
+      if (t <= 0) continue;
+      const key = (log.slotId || '').toLowerCase();
+      if (!key) continue;
+      const cur = bySlot.get(key) ?? { tokens: 0, reqs: 0 };
+      cur.tokens += t;
+      cur.reqs += 1;
+      bySlot.set(key, cur);
+    }
+    return Array.from(bySlot.entries()).map(([slot, stat]) => ({
+      id: slot,
+      label: slot.charAt(0).toUpperCase() + slot.slice(1),
+      tokens: stat.tokens,
+      meta: `${stat.reqs} req`,
+      color: palette[slot] || '#525252'
+    }));
+  }, [logs]);
+
   if (!authReady) {
     return (
       <div className="app-main">
@@ -1054,34 +1082,6 @@ export function Admin() {
       </div>
     );
   };
-
-  const slotTokenItems = useMemo<ContextMeterItem[]>(() => {
-    const palette: Record<string, string> = {
-      ringkas: '#16a34a',
-      cepat: '#0ea5e9',
-      standar: '#4338ca',
-      arsitek: '#7c3aed',
-      frontier: '#db2777'
-    };
-    const bySlot = new Map<string, { tokens: number; reqs: number }>();
-    for (const log of logs) {
-      const t = Math.max(0, Number(log.tokens) || 0);
-      if (t <= 0) continue;
-      const key = (log.slotId || '').toLowerCase();
-      if (!key) continue;
-      const cur = bySlot.get(key) ?? { tokens: 0, reqs: 0 };
-      cur.tokens += t;
-      cur.reqs += 1;
-      bySlot.set(key, cur);
-    }
-    return Array.from(bySlot.entries()).map(([slot, stat]) => ({
-      id: slot,
-      label: slot.charAt(0).toUpperCase() + slot.slice(1),
-      tokens: stat.tokens,
-      meta: `${stat.reqs} req`,
-      color: palette[slot] || '#525252'
-    }));
-  }, [logs]);
 
   const tabs: Array<{ id: AdminTab; label: string; count?: number }> = [
     { id: 'overview', label: 'Ringkasan' },
