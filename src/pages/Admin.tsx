@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
+  ChevronDown,
   Database,
   Download,
   GripVertical,
@@ -250,8 +251,16 @@ export function Admin() {
   const [deletingProvider, setDeletingProvider] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [expandedProviderIds, setExpandedProviderIds] = useState<Record<string, boolean>>({});
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<ProviderDto | null>(null);
+
+  const toggleProviderExpanded = (providerId: string) => {
+    setExpandedProviderIds((prev) => ({
+      ...prev,
+      [providerId]: !prev[providerId]
+    }));
+  };
 
   const loadAdminData = useCallback(async () => {
     setLoading(true);
@@ -1492,6 +1501,14 @@ export function Admin() {
                   const used = Math.max(0, Number(provider.usedToday) || 0);
                   const limit = Math.max(1, Number(provider.dailyLimit) || 1);
                   const usagePct = Math.min(100, Math.round((used / limit) * 100));
+                  const isExpanded = Boolean(expandedProviderIds[provider.id]);
+                  const providerLogs = logs
+                    .filter((l) => l.providerId === provider.id || l.providerName === provider.name)
+                    .slice(0, 5);
+                  const modelList =
+                    provider.availableModels && provider.availableModels.length > 0
+                      ? provider.availableModels
+                      : [provider.model];
 
                   return (
                     <li
@@ -1499,8 +1516,19 @@ export function Admin() {
                       className={`provider-card bg-white ${
                         dragId === provider.id ? 'is-dragging' : ''
                       } ${dragOverId === provider.id ? 'is-drag-over' : ''} ${
-                        !provider.isActive ? 'is-inactive opacity-80' : ''
-                      }`}
+                        isExpanded ? 'is-expanded' : ''
+                      } ${!provider.isActive ? 'is-inactive opacity-80' : ''}`}
+                      onClick={(event) => {
+                        const target = event.target as HTMLElement | null;
+                        if (
+                          target?.closest(
+                            'button, a, input, select, textarea, [data-stop-card-toggle="true"]'
+                          )
+                        ) {
+                          return;
+                        }
+                        toggleProviderExpanded(provider.id);
+                      }}
                       onDragOver={(event: DragEvent<HTMLLIElement>) => {
                         if (!dragId || dragId === provider.id) return;
                         event.preventDefault();
@@ -1594,6 +1622,31 @@ export function Admin() {
                               aria-hidden="true"
                             />
                             <span>{provider.isActive ? 'Aktif' : 'Nonaktif'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            aria-controls={`provider-extra-${provider.id}`}
+                            aria-label={
+                              isExpanded
+                                ? `Tutup detail ${provider.name}`
+                                : `Lihat metadata & log ${provider.name}`
+                            }
+                            onClick={() => toggleProviderExpanded(provider.id)}
+                            className={`inline-flex items-center justify-center w-9 h-9 rounded-full border transition ${
+                              isExpanded
+                                ? 'border-[#4338ca]/40 bg-indigo-50 text-[#4338ca]'
+                                : 'border-[#e5e5e5] bg-[#fcfbf9] text-[#525252] hover:border-[#171717] hover:text-[#171717]'
+                            }`}
+                          >
+                            <ChevronDown
+                              size={15}
+                              aria-hidden="true"
+                              className={`transition-transform duration-200 ${
+                                isExpanded ? 'rotate-180' : ''
+                              }`}
+                            />
                           </button>
                         </div>
                       </div>
@@ -1745,6 +1798,149 @@ export function Admin() {
                             <Trash2 size={13} aria-hidden="true" />
                             <span>Hapus</span>
                           </button>
+                        </div>
+                      </div>
+
+                      {/* Expandable Extra Metadata & Provider Logs */}
+                      <div
+                        id={`provider-extra-${provider.id}`}
+                        className={`provider-card__drawer${isExpanded ? ' is-open' : ''}`}
+                        aria-hidden={!isExpanded}
+                      >
+                        <div className="provider-card__drawer-inner">
+                          <div
+                            data-stop-card-toggle="true"
+                            className="pt-3 mt-1 border-t border-[#f0ede6] space-y-3.5"
+                          >
+                            <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                              <div className="rounded-xl bg-[#fcfbf9] border border-[#f0ede6] p-2.5 min-w-0">
+                                <dt className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373]">
+                                  ID Provider
+                                </dt>
+                                <dd className="font-mono text-[11px] text-[#171717] mt-1 truncate">
+                                  {provider.id}
+                                </dd>
+                              </div>
+                              <div className="rounded-xl bg-[#fcfbf9] border border-[#f0ede6] p-2.5 min-w-0">
+                                <dt className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373]">
+                                  Prioritas &amp; Jeda
+                                </dt>
+                                <dd className="font-mono text-[11px] text-[#171717] mt-1 truncate tabular-nums">
+                                  #{String(index + 1).padStart(2, '0')} ·{' '}
+                                  {isCooldown
+                                    ? `Hingga ${formatClock(new Date(provider.cooldownUntil).toISOString())}`
+                                    : 'Siap pakai'}
+                                </dd>
+                              </div>
+                              <div className="rounded-xl bg-[#fcfbf9] border border-[#f0ede6] p-2.5 min-w-0">
+                                <dt className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373]">
+                                  Dibuat
+                                </dt>
+                                <dd className="font-mono text-[11px] text-[#171717] mt-1 truncate tabular-nums">
+                                  {formatDate(provider.createdAt)} · {formatClock(provider.createdAt)}
+                                </dd>
+                              </div>
+                              <div className="rounded-xl bg-[#fcfbf9] border border-[#f0ede6] p-2.5 min-w-0">
+                                <dt className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373]">
+                                  Diperbarui
+                                </dt>
+                                <dd className="font-mono text-[11px] text-[#171717] mt-1 truncate tabular-nums">
+                                  {formatDate(provider.updatedAt)} · {formatClock(provider.updatedAt)}
+                                </dd>
+                              </div>
+                            </dl>
+
+                            <div className="space-y-1.5">
+                              <p className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373]">
+                                Daftar Model ({modelList.length})
+                              </p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {modelList.slice(0, 12).map((modelName) => (
+                                  <span
+                                    key={modelName}
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-lg border font-mono text-[11px] ${
+                                      modelName === provider.model
+                                        ? 'bg-indigo-50 border-[#4338ca]/30 text-[#4338ca] font-medium'
+                                        : 'bg-[#fcfbf9] border-[#e5e5e5] text-[#525252]'
+                                    }`}
+                                  >
+                                    {modelName}
+                                  </span>
+                                ))}
+                                {modelList.length > 12 ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#f5f4f0] font-mono text-[11px] text-[#666666]">
+                                    +{modelList.length - 12} lainnya
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373]">
+                                  Log Terbaru ({providerLogs.length})
+                                </p>
+                                {providerLogs.length > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLogProviderFilter(provider.id);
+                                      setActiveTab('logs');
+                                    }}
+                                    className="font-mono text-[11px] text-[#4338ca] hover:underline"
+                                  >
+                                    Lihat semua di tab Log
+                                  </button>
+                                ) : null}
+                              </div>
+
+                              {providerLogs.length === 0 ? (
+                                <p className="text-xs text-[#737373] rounded-xl bg-[#fcfbf9] border border-[#f0ede6] px-3 py-2.5">
+                                  Belum ada log pemakaian untuk provider ini.
+                                </p>
+                              ) : (
+                                <ul className="divide-y divide-[#f0ede6] rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] overflow-hidden">
+                                  {providerLogs.map((logItem) => {
+                                    const ok = Number(logItem.statusCode) < 400;
+                                    const kindLabel = LOG_KIND_MAP[logItem.kind] || logItem.kind;
+                                    return (
+                                      <li key={logItem.id}>
+                                        <button
+                                          type="button"
+                                          onClick={() => setSelectedLog(logItem)}
+                                          className="w-full px-3 py-2 text-left flex flex-wrap items-center justify-between gap-2 hover:bg-white transition text-xs"
+                                        >
+                                          <div className="min-w-0 flex items-center gap-2">
+                                            <span
+                                              className={`inline-flex items-center px-1.5 py-0.5 rounded-md border font-mono text-[10px] tabular-nums shrink-0 ${
+                                                ok
+                                                  ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+                                                  : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+                                              }`}
+                                            >
+                                              {logItem.statusCode}
+                                            </span>
+                                            <span className="font-medium text-[#171717] truncate">
+                                              {kindLabel}
+                                            </span>
+                                            {logItem.slotId ? (
+                                              <span className="font-mono text-[10px] text-[#666666] truncate hidden sm:inline">
+                                                · {logItem.slotId}
+                                              </span>
+                                            ) : null}
+                                          </div>
+                                          <div className="font-mono text-[11px] text-[#525252] tabular-nums shrink-0">
+                                            {(Number(logItem.latencyMs) || 0).toLocaleString('id-ID')} ms ·{' '}
+                                            {formatClock(logItem.createdAt)}
+                                          </div>
+                                        </button>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              )}
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </li>

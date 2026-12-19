@@ -1,7 +1,7 @@
 import type { PastedTextAttachment } from '../types';
 
-export const PASTE_AUTO_CONVERT_CHAR_THRESHOLD = 400;
-export const PASTE_AUTO_CONVERT_LINE_THRESHOLD = 6;
+export const PASTE_AUTO_CONVERT_CHAR_THRESHOLD = 300;
+export const PASTE_AUTO_CONVERT_LINE_THRESHOLD = 5;
 export const MAX_PASTED_ATTACHMENTS = 4;
 export const MAX_SINGLE_ATTACHMENT_CONTENT_CHARS = 16000;
 export const MAX_CHAT_MESSAGE_CHARS = 4000;
@@ -22,14 +22,57 @@ export function analyzePastedText(raw: string): PastedTextAnalysis {
   const charCount = normalized.length;
   const lineCount = normalized ? normalized.split('\n').length : 0;
   const isLong =
-    charCount > PASTE_AUTO_CONVERT_CHAR_THRESHOLD ||
-    lineCount > PASTE_AUTO_CONVERT_LINE_THRESHOLD;
+    charCount >= PASTE_AUTO_CONVERT_CHAR_THRESHOLD ||
+    lineCount >= PASTE_AUTO_CONVERT_LINE_THRESHOLD;
 
   return {
     isLong,
     normalized,
     charCount,
     lineCount
+  };
+}
+
+/**
+ * Fallback for Chrome Android / mobile clipboard managers that insert text directly
+ * via `onChange` / `input` without firing a populated `onPaste` event.
+ * Extracts the exact newly inserted slice if a single change adds >= 300 chars or >= 5 lines.
+ */
+export function extractBulkInsertedPaste(
+  prevValue: string,
+  nextValue: string
+): { inserted: string; restoredValue: string } | null {
+  if (!nextValue || nextValue.length <= prevValue.length) return null;
+
+  let prefixLen = 0;
+  const maxPrefix = Math.min(prevValue.length, nextValue.length);
+  while (prefixLen < maxPrefix && prevValue[prefixLen] === nextValue[prefixLen]) {
+    prefixLen += 1;
+  }
+
+  let suffixLen = 0;
+  const remainingPrev = prevValue.length - prefixLen;
+  const remainingNext = nextValue.length - prefixLen;
+  const maxSuffix = Math.min(remainingPrev, remainingNext);
+  while (
+    suffixLen < maxSuffix &&
+    prevValue[prevValue.length - 1 - suffixLen] === nextValue[nextValue.length - 1 - suffixLen]
+  ) {
+    suffixLen += 1;
+  }
+
+  const inserted = nextValue.slice(prefixLen, nextValue.length - suffixLen);
+  if (!inserted) return null;
+
+  const analysis = analyzePastedText(inserted);
+  if (!analysis.isLong) return null;
+
+  const restoredValue =
+    nextValue.slice(0, prefixLen) + nextValue.slice(nextValue.length - suffixLen);
+
+  return {
+    inserted,
+    restoredValue
   };
 }
 
@@ -67,7 +110,7 @@ export function formatCompactCharCount(charCount: number): string {
 export function formatAttachmentShortMeta(
   attachment: Pick<PastedTextAttachment, 'charCount' | 'lineCount'>
 ): string {
-  if (attachment.lineCount > PASTE_AUTO_CONVERT_LINE_THRESHOLD) {
+  if (attachment.lineCount >= PASTE_AUTO_CONVERT_LINE_THRESHOLD) {
     return `${attachment.lineCount} baris`;
   }
   return formatCompactCharCount(attachment.charCount);

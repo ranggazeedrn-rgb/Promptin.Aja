@@ -18,11 +18,13 @@ import {
   useState,
   type ClipboardEvent,
   type CSSProperties,
+  type FormEvent,
   type KeyboardEvent,
   type ReactNode
 } from 'react';
 import {
   analyzePastedText,
+  extractBulkInsertedPaste,
   formatAttachmentShortMeta,
   makePastedAttachment,
   MAX_PASTED_ATTACHMENTS
@@ -277,6 +279,8 @@ export function PromptBar({
   const planPulseTimerRef = useRef<number | null>(null);
   const energyRafRef = useRef<number | null>(null);
   const energyStartRef = useRef<number>(0);
+  const prevValueRef = useRef<string>(value);
+  const handledPasteRef = useRef<{ normalized: string; at: number } | null>(null);
   const [openMenu, setOpenMenu] = useState<OpenMenu>('none');
   const [isTyping, setIsTyping] = useState(false);
   const [localThinkingMode, setLocalThinkingMode] = useState<PromptThinkingMode>('default');
@@ -336,7 +340,13 @@ export function PromptBar({
     () => (attachments !== undefined ? [...attachments] : localAttachments),
     [attachments, localAttachments]
   );
+  const resolvedAttachmentsRef = useRef<PastedTextAttachment[]>(resolvedAttachments);
+  resolvedAttachmentsRef.current = resolvedAttachments;
   const hasReadyInput = Boolean(value.trim()) || resolvedAttachments.length > 0;
+
+  useEffect(() => {
+    prevValueRef.current = value;
+  }, [value]);
 
   const triggerSparkEnergy = () => {
     if (spark.sparkBoost <= 0) return;
@@ -494,7 +504,67 @@ export function PromptBar({
     window.setTimeout(() => textareaRef.current?.focus(), 20);
   };
 
-  const handleTextareaChange = (nextVal: string) => {
+  const updateAttachments = (next: PastedTextAttachment[]) => {
+    resolvedAttachmentsRef.current = next;
+    if (onChangeAttachments) {
+      onChangeAttachments(next);
+    } else {
+      setLocalAttachments(next);
+    }
+  };
+
+  const attachLongPastedText = (rawText: string) => {
+    const analysis = analyzePastedText(rawText);
+    if (!analysis.isLong) return false;
+
+    const now = Date.now();
+    if (
+      handledPasteRef.current &&
+      now - handledPasteRef.current.at < 120 &&
+      handledPasteRef.current.normalized === analysis.normalized
+    ) {
+      return true;
+    }
+    handledPasteRef.current = { normalized: analysis.normalized, at: now };
+
+    const currentList = resolvedAttachmentsRef.current;
+    if (currentList.length >= MAX_PASTED_ATTACHMENTS) {
+      onNotify?.(`Maksimal ${MAX_PASTED_ATTACHMENTS} lampiran TXT dalam satu pesan.`);
+      return true;
+    }
+
+    const { attachment, wasTruncated } = makePastedAttachment(rawText);
+    updateAttachments([...currentList, attachment]);
+    triggerSparkEnergy();
+    if (wasTruncated) {
+      onNotify?.('Teks ditempel terlalu panjang dan diringkas agar tetap aman diproses.');
+    }
+    return true;
+  };
+
+  const handleTextareaChange = (rawNextVal: string) => {
+    const prevVal = prevValueRef.current;
+
+    if (enablePasteAttachments && !busy) {
+      const bulk = extractBulkInsertedPaste(prevVal, rawNextVal);
+      if (bulk) {
+        attachLongPastedText(bulk.inserted);
+        const restored = bulk.restoredValue.slice(0, maxLength);
+        prevValueRef.current = restored;
+        if (textareaRef.current) {
+          if (textareaRef.current.value !== restored) {
+            textareaRef.current.value = restored;
+          }
+          textareaRef.current.style.height = 'auto';
+          textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 168)}px`;
+        }
+        onChange(restored);
+        return;
+      }
+    }
+
+    const nextVal = rawNextVal.length > maxLength ? rawNextVal.slice(0, maxLength) : rawNextVal;
+    prevValueRef.current = nextVal;
     onChange(nextVal);
     triggerSparkEnergy();
 
@@ -509,33 +579,33 @@ export function PromptBar({
     }
   };
 
-  const updateAttachments = (next: PastedTextAttachment[]) => {
-    if (onChangeAttachments) {
-      onChangeAttachments(next);
-    } else {
-      setLocalAttachments(next);
-    }
+  const handleBeforeInput = (event: FormEvent<HTMLTextAreaElement>) => {
+    if (!enablePasteAttachments || busy) return;
+    const native = event.nativeEvent as InputEvent | undefined;
+    if (!native || native.inputType !== 'insertFromPaste') return;
+    const data = native.data || '';
+    if (!data) return;
+    const analysis = analyzePastedText(data);
+    if (!analysis.isLong) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    attachLongPastedText(data);
   };
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     if (!enablePasteAttachments || busy) return;
-    const pasted = event.clipboardData?.getData('text') ?? '';
+    const pasted =
+      event.clipboardData?.getData('text/plain') ||
+      event.clipboardData?.getData('text') ||
+      '';
     if (!pasted) return;
     const analysis = analyzePastedText(pasted);
     if (!analysis.isLong) return;
 
     event.preventDefault();
-    if (resolvedAttachments.length >= MAX_PASTED_ATTACHMENTS) {
-      onNotify?.(`Maksimal ${MAX_PASTED_ATTACHMENTS} lampiran TXT dalam satu pesan.`);
-      return;
-    }
-
-    const { attachment, wasTruncated } = makePastedAttachment(pasted);
-    updateAttachments([...resolvedAttachments, attachment]);
-    triggerSparkEnergy();
-    if (wasTruncated) {
-      onNotify?.('Teks ditempel terlalu panjang dan diringkas agar tetap aman diproses.');
-    }
+    event.stopPropagation();
+    attachLongPastedText(pasted);
   };
 
   const submitPrompt = () => {
@@ -966,9 +1036,9 @@ export function PromptBar({
           id="chat-input-textarea"
           className="chat-input-textarea prompt-bar__textarea"
           rows={1}
-          maxLength={maxLength}
           value={value}
           disabled={busy}
+          onBeforeInput={handleBeforeInput}
           onPaste={handlePaste}
           onKeyDown={handleKeyDown}
           onChange={(event) => handleTextareaChange(event.target.value)}
