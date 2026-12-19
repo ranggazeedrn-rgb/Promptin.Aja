@@ -267,7 +267,8 @@
 }
 
 .site-header--admin {
-  background: rgba(252, 251, 249, 0.9);
+  z-index: 50;
+  background: rgba(252, 251, 249, 0.92);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid rgba(23, 23, 23, 0.06);
@@ -305,6 +306,7 @@
 }
 
 .site-header__blend--admin {
+  z-index: 55;
   mix-blend-mode: normal;
   color: #171717;
 }
@@ -1140,7 +1142,19 @@
 
 .toast__icon {
   flex: none;
-  color: #a5b4fc;
+  color: #22c55e;
+}
+
+.toast__icon--success {
+  color: #22c55e;
+}
+
+.toast__icon--error {
+  color: #ef4444;
+}
+
+.toast--error {
+  border-color: rgba(239, 68, 68, 0.36);
 }
 
 .toast.is-visible {

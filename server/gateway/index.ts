@@ -283,6 +283,8 @@ export async function runGatewayWithFallback<T>(
   throw new GatewayUnavailableError();
 }
 
+const TEST_CONNECTION_TIMEOUT_MS = 20_000;
+
 export async function testStoredProvider(provider: ProviderRecord): Promise<{
   ok: boolean;
   statusCode: number;
@@ -307,14 +309,11 @@ export async function testStoredProvider(provider: ProviderRecord): Promise<{
     baseUrl: provider.baseUrl,
     apiKey,
     model: provider.model,
-    messages: [
-      { role: 'system', content: 'Jawab sangat singkat.' },
-      { role: 'user', content: 'Balas hanya dengan: OK' }
-    ],
-    timeoutMs: config.gatewayTimeoutMs,
+    messages: [{ role: 'user', content: 'Reply with OK' }],
+    timeoutMs: TEST_CONNECTION_TIMEOUT_MS,
     jsonMode: false,
     temperature: 0,
-    maxTokens: 16
+    maxTokens: 12
   });
 
   await appendUsageLog({
@@ -350,7 +349,7 @@ export async function testStoredProvider(provider: ProviderRecord): Promise<{
     latencyMs: result.latencyMs,
     tokens: result.latencyMs ? result.tokens : 0,
     message: result.timedOut
-      ? `Uji koneksi gagal: timeout setelah ${result.latencyMs} ms.`
+      ? 'Timeout setelah 20 detik — coba ulang atau gunakan model yang lebih cepat.'
       : result.errorMessage
         ? `HTTP ${result.statusCode}: ${result.errorMessage}`
         : `Uji koneksi gagal dengan status HTTP ${result.statusCode} (${result.latencyMs} ms).`

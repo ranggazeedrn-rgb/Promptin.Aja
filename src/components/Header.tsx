@@ -72,7 +72,8 @@ export function Header() {
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
 
   const activeKey = getActiveKey(location.pathname);
-  const isAdminRoute = location.pathname === '/admin';
+  const isAdminRoute =
+    location.pathname === '/admin' || location.pathname.startsWith('/admin/');
   const isAnon = !user || user.isAnonymous;
   const accountLabel = formatShortAccountLabel(user?.email);
 
@@ -255,7 +256,11 @@ export function Header() {
       </div>
 
       <header
-        className={`site-header${isAdminRoute ? ' site-header--admin' : ''}`}
+        className={`site-header${
+          isAdminRoute
+            ? ' site-header--admin bg-[#fcfbf9]/92 backdrop-blur-md border-b border-black/5'
+            : ''
+        }`}
         id="site-header"
         ref={headerRef}
       >

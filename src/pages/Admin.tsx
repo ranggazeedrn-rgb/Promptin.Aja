@@ -642,7 +642,7 @@ export function Admin() {
         )}.`
       );
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Gagal mengubah prioritas.');
+      showToast(error instanceof Error ? error.message : 'Gagal mengubah prioritas.', 'error');
       void loadAdminData();
     }
   };
@@ -689,7 +689,12 @@ export function Admin() {
           message: res.message || 'Uji koneksi berhasil.'
         }
       }));
-      showToast(`Uji koneksi selesai untuk ${provider.name} (${res.statusCode} · ${res.latencyMs} ms).`);
+      showToast(
+        res.ok
+          ? `Uji koneksi selesai untuk ${provider.name} (${res.statusCode} · ${res.latencyMs} ms).`
+          : `Uji koneksi gagal untuk ${provider.name}.`,
+        res.ok ? 'success' : 'error'
+      );
     } catch (error) {
       const apiErr = error instanceof ApiError ? error : null;
       const errData = apiErr?.data as {
@@ -711,7 +716,7 @@ export function Admin() {
           message
         }
       }));
-      showToast(`Uji koneksi gagal untuk ${provider.name}.`);
+      showToast(`Uji koneksi gagal untuk ${provider.name}.`, 'error');
     } finally {
       setPendingTests((prev) => {
         const next = { ...prev };
@@ -742,7 +747,8 @@ export function Admin() {
       showToast(`${models.length} model diimpor dan disimpan untuk ${provider.name}.`);
     } catch (error) {
       showToast(
-        error instanceof Error ? error.message : `Gagal mengimpor model dari ${provider.name}.`
+        error instanceof Error ? error.message : `Gagal mengimpor model dari ${provider.name}.`,
+        'error'
       );
     } finally {
       setPendingModelImports((prev) => {
@@ -764,7 +770,7 @@ export function Admin() {
       showToast(`Cooldown untuk ${provider.name} berhasil direset.`);
       void syncHealth();
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Gagal mereset cooldown.');
+      showToast(error instanceof Error ? error.message : 'Gagal mereset cooldown.', 'error');
     } finally {
       setPendingCooldownResets((prev) => {
         const next = { ...prev };
@@ -790,7 +796,7 @@ export function Admin() {
         void syncHealth();
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Gagal mengubah status provider.');
+      showToast(error instanceof Error ? error.message : 'Gagal mengubah status provider.', 'error');
     }
   };
 
@@ -808,7 +814,7 @@ export function Admin() {
       }, 360);
     } catch (error) {
       setDeletingProvider(false);
-      showToast(error instanceof Error ? error.message : 'Gagal menghapus provider.');
+      showToast(error instanceof Error ? error.message : 'Gagal menghapus provider.', 'error');
       throw error;
     }
   };
@@ -879,7 +885,10 @@ export function Admin() {
       }
       showToast('Konfigurasi 5 slot model AI berhasil disimpan.');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Gagal menyimpan konfigurasi slot.');
+      showToast(
+        error instanceof Error ? error.message : 'Gagal menyimpan konfigurasi slot.',
+        'error'
+      );
     } finally {
       setSavingSlots(false);
     }
