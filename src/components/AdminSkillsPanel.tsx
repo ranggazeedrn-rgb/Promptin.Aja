@@ -719,7 +719,7 @@ export function AdminSkillsPanel({
                           <div className="rounded-xl border border-[#c7d2fe] bg-[#eef2ff] px-3.5 py-3">
                             <LatticeLoader
                               grid={3}
-                              pattern="orbit"
+                              pattern="dots"
                               shape="round"
                               color="#4338ca"
                               cellSize={5}

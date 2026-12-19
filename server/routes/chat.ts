@@ -6,9 +6,21 @@ import {
   parseChatReply,
   parsePrdBriefReply
 } from '../gateway/prompts.js';
+import {
+  isPureIdentityQuestion,
+  resolvePublicSlotMeta,
+  sanitizeIdentityLeaks,
+  STANDARD_IDENTITY_REPLY
+} from '../lib/identityGuard.js';
 import { buildOutputControlContext } from '../lib/store.js';
 import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
-import { consumeQuotaForRequest, requireDailyQuota } from '../middleware/quota.js';
+import {
+  consumeQuotaForRequest,
+  getQuotaStatusForRequest,
+  refundQuotaForRequest,
+  requireDailyQuota
+} from '../middleware/quota.js';
+import { requireAiProtection } from '../middleware/rate-limit.js';
 import { cleanInputString } from '../middleware/validate.js';
 import type {
   ChatRoleId,
@@ -118,6 +130,7 @@ function sanitizePrdContext(raw: unknown): ProjectContextPayload | null {
 chatRouter.post(
   '/chat',
   requireAuth,
+  requireAiProtection,
   requireDailyQuota,
   async (req: AuthenticatedRequest, res: Response) => {
     const uid = req.authUser?.uid;
@@ -133,6 +146,22 @@ chatRouter.post(
     const history = sanitizeHistory(body?.history);
     const prdContext = sanitizePrdContext(body?.prdContext);
     const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
+    const rawThinkingMode =
+      typeof body?.thinkingMode === 'string'
+        ? body.thinkingMode
+        : typeof body?.effort === 'string'
+          ? body.effort
+          : undefined;
+    const thinkingMode: 'default' | 'plan' | 'max' =
+      rawThinkingMode === 'max' || rawThinkingMode === 'high'
+        ? 'max'
+        : rawThinkingMode === 'plan' || rawThinkingMode === 'medium'
+          ? 'plan'
+          : rawThinkingMode === 'default' || rawThinkingMode === 'standard'
+            ? 'default'
+            : body?.thinkingEnabled === true
+              ? 'max'
+              : 'default';
 
     const access = await assertSlotAccess(slotId, req.authUser);
     if (access.error) {
@@ -145,7 +174,41 @@ chatRouter.post(
       return;
     }
 
+    const slotMeta = resolvePublicSlotMeta(slotId);
+
+    const effectiveThinkingLevel =
+      thinkingMode === 'max'
+        ? 'high'
+        : thinkingMode === 'plan'
+          ? 'medium'
+          : ROLE_THINKING_LEVEL[roleId];
+
+    // Pre-check: respond directly as Asisten Promptin.Aja without calling LLM or burning quota
+    if (isPureIdentityQuestion(message)) {
+      const quota = await getQuotaStatusForRequest(req).catch(() => undefined);
+      res.json({
+        reply: STANDARD_IDENTITY_REPLY,
+        slotKey: slotMeta.slotKey,
+        slotLabel: slotMeta.slotLabel,
+        thinkingLevel: effectiveThinkingLevel,
+        latencyMs: 0,
+        ...(quota ? { quota } : {})
+      });
+      return;
+    }
+
+    let quotaReserved = false;
     try {
+      const quota = await consumeQuotaForRequest(req);
+      if (!quota.allowed) {
+        res.status(429).json({
+          error: `Kuota harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
+          quota: quota.status
+        });
+        return;
+      }
+      quotaReserved = true;
+
       const outputControl = await buildOutputControlContext('chat', [
         'architecture',
         'copywriting',
@@ -160,7 +223,8 @@ chatRouter.post(
           history,
           customSystemInstruction,
           prdContext,
-          skillContext: outputControl.promptSuffix
+          skillContext: outputControl.promptSuffix,
+          thinkingMode
         }),
         jsonMode: false,
         temperature: outputControl.temperature,
@@ -168,22 +232,18 @@ chatRouter.post(
         parse: parseChatReply
       });
 
-      const quota = await consumeQuotaForRequest(req);
-      if (!quota.allowed) {
-        res.status(429).json({
-          error: `Kuota harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
-          quota: quota.status
-        });
-        return;
-      }
-
       res.json({
-        reply: result.data,
-        thinkingLevel: ROLE_THINKING_LEVEL[roleId],
+        reply: sanitizeIdentityLeaks(result.data),
+        slotKey: slotMeta.slotKey,
+        slotLabel: slotMeta.slotLabel,
+        thinkingLevel: effectiveThinkingLevel,
         latencyMs: result.latencyMs,
         quota: quota.status
       });
     } catch (error) {
+      if (quotaReserved) {
+        await refundQuotaForRequest(req);
+      }
       if (error instanceof GatewayUnavailableError) {
         res.status(503).json({ error: error.message });
         return;
@@ -196,6 +256,7 @@ chatRouter.post(
 chatRouter.post(
   '/chat/to-prd-brief',
   requireAuth,
+  requireAiProtection,
   requireDailyQuota,
   async (req: AuthenticatedRequest, res: Response) => {
     const uid = req.authUser?.uid;
@@ -224,7 +285,18 @@ chatRouter.post(
       return;
     }
 
+    let quotaReserved = false;
     try {
+      const quota = await consumeQuotaForRequest(req);
+      if (!quota.allowed) {
+        res.status(429).json({
+          error: `Kuota harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
+          quota: quota.status
+        });
+        return;
+      }
+      quotaReserved = true;
+
       const result = await runGatewayWithFallback({
         kind: 'chat',
         slotId: fastSlotId,
@@ -235,22 +307,18 @@ chatRouter.post(
         parse: parsePrdBriefReply
       });
 
-      const quota = await consumeQuotaForRequest(req);
-      if (!quota.allowed) {
-        res.status(429).json({
-          error: `Kuota harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
-          quota: quota.status
-        });
-        return;
-      }
-
+      const slotMeta = resolvePublicSlotMeta(fastSlotId);
       res.json({
-        brief: result.data,
-        slotId: fastSlotId,
+        brief: sanitizeIdentityLeaks(result.data),
+        slotKey: slotMeta.slotKey,
+        slotLabel: slotMeta.slotLabel,
         latencyMs: result.latencyMs,
         quota: quota.status
       });
     } catch (error) {
+      if (quotaReserved) {
+        await refundQuotaForRequest(req);
+      }
       if (error instanceof GatewayUnavailableError) {
         res.status(503).json({ error: error.message });
         return;

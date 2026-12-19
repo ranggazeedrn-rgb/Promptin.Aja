@@ -33,11 +33,11 @@ import {
   type LatticeStatus
 } from '../components/ui/LatticeLoader';
 import {
-  computePromptSpark,
   PromptBar,
+  slotSupportsThinking,
   type PromptBarCommand,
-  type PromptBarEffort,
-  type PromptBarSource
+  type PromptBarSource,
+  type PromptThinkingMode
 } from '../components/ui/PromptBar';
 import { useAiSlot } from '../hooks/useAiSlot';
 import { useAuth } from '../hooks/useAuth';
@@ -189,11 +189,11 @@ export function ChatAI() {
     isAdmin: slotsIsAdmin
   } = useAiSlot();
   const isAdminUser = Boolean(slotsIsAdmin || quota.isAdmin);
-  const [thinkingEffort, setThinkingEffort] = useState<'standard' | 'high'>('standard');
-  const activeSpark = useMemo(
-    () => computePromptSpark(activeSlot, thinkingEffort === 'high'),
-    [activeSlot, thinkingEffort]
-  );
+  const [thinkingMode, setThinkingMode] = useState<PromptThinkingMode>('default');
+  const activeThinkingMode: PromptThinkingMode = slotSupportsThinking(activeSlot)
+    ? thinkingMode
+    : 'default';
+  const isThinkingMode = activeThinkingMode !== 'default';
 
   const routeState = (location.state as ChatRouteState | null) ?? null;
 
@@ -476,7 +476,10 @@ export function ChatAI() {
             prdContext: contextPrd
               ? buildProjectContext(contextPrd, { workspaceMode })
               : null,
-            slotId: activeSlotId
+            slotId: activeSlotId,
+            thinkingEnabled: isThinkingMode,
+            thinkingMode: activeThinkingMode,
+            effort: activeThinkingMode
           },
           { signal: controller.signal }
         );
@@ -1218,18 +1221,24 @@ export function ChatAI() {
                           <span className="mono chat-msg__author">ASISTEN</span>
                         </div>
                         <LatticeLoader
-                          grid={3}
-                          pattern="orbit"
+                          grid={isThinkingMode ? 4 : 3}
+                          pattern={isThinkingMode ? 'spiral' : 'orbit'}
+                          autoCycle
+                          cyclePatterns={
+                            isThinkingMode
+                              ? ['spiral', 'pulse', 'spin']
+                              : ['orbit', 'ripple', 'dots']
+                          }
                           shape="round"
                           color="#4338ca"
                           doneColor="#22c55e"
                           errorColor="#ef4444"
-                          cellSize={6}
+                          cellSize={isThinkingMode ? 5 : 6}
                           gap={2}
                           fontSize={13}
                           status={sending ? 'working' : latticeState?.status ?? 'done'}
                           elapsed={sending ? undefined : latticeState?.elapsed}
-                          label="Berpikir..."
+                          label={isThinkingMode ? 'Menganalisis lebih dalam...' : 'Berpikir...'}
                           doneLabel="Selesai dalam"
                           errorLabel="Gagal setelah"
                         />
@@ -1250,7 +1259,7 @@ export function ChatAI() {
                     <div className="chat-brief-bar__loading" role="status" aria-live="polite">
                       <LatticeLoader
                         grid={3}
-                        pattern="orbit"
+                        pattern="snake"
                         shape="round"
                         color="#4338ca"
                         cellSize={5}
@@ -1304,13 +1313,7 @@ export function ChatAI() {
                 </div>
               ) : null}
 
-              <div
-                className={
-                  activeSpark.sparkBoost > 0
-                    ? 'prompt-glow-ring rounded-[var(--radius-lg)]'
-                    : 'rounded-[var(--radius-lg)]'
-                }
-              >
+              <div className="rounded-[var(--radius-lg)]">
                 <PromptBar
                   value={draft}
                   onChange={setDraft}
@@ -1406,17 +1409,13 @@ export function ChatAI() {
                   models={aiSlots}
                   activeModelId={selectedSlotId}
                   isAdmin={isAdminUser}
-                  efforts={
-                    activeSlot?.supportsThinking
-                      ? ([
-                          { id: 'standard', label: 'Seimbang', elevated: false },
-                          { id: 'high', label: 'Thinking+', elevated: true }
-                        ] satisfies PromptBarEffort[])
-                      : []
-                  }
-                  activeEffortId={thinkingEffort}
-                  onSelectEffort={(nextId) => {
-                    setThinkingEffort(nextId === 'high' ? 'high' : 'standard');
+                  thinkingMode={activeThinkingMode}
+                  onChangeThinkingMode={(nextMode) => {
+                    setThinkingMode(nextMode);
+                  }}
+                  thinkingEnabled={isThinkingMode}
+                  onToggleThinking={(next) => {
+                    setThinkingMode(next ? 'max' : 'default');
                   }}
                   onSelectModel={(slot) => {
                     const isLocked = isAdminUser ? false : slot.locked;

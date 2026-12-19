@@ -29,6 +29,7 @@ import { MarkdownView } from '../components/MarkdownView';
 import { PrdCompletionChart } from '../components/PrdCompletionChart';
 import { ProcessingCard } from '../components/ProcessingCard';
 import { StatePanel } from '../components/StatePanel';
+import { LatticeLoader } from '../components/ui/LatticeLoader';
 import {
   loadSubChecklist,
   saveSubChecklist,
@@ -1454,12 +1455,16 @@ export function EditorPRD() {
                           {!archived ? (
                             isBusy ? (
                               <span className="inline-loading" role="status">
-                                <span className="loading-dots" aria-hidden="true">
-                                  <span />
-                                  <span />
-                                  <span />
-                                </span>
-                                <span className="mono">Menyusun ulang</span>
+                                <LatticeLoader
+                                  grid={3}
+                                  pattern="arrow"
+                                  shape="round"
+                                  color="#4338ca"
+                                  cellSize={4}
+                                  gap={2}
+                                  fontSize={12}
+                                  label="Memperbarui bagian..."
+                                />
                               </span>
                             ) : (
                               <div className="prd-section__actions">
@@ -1660,6 +1665,9 @@ export function EditorPRD() {
                 <ProcessingCard
                   statusLabel="MEMECAH PRD"
                   rightMeta={type.label}
+                  grid={4}
+                  autoCycle
+                  cyclePatterns={['sweep', 'pulse', 'rain']}
                   title={
                     <>
                       Menyusun urutan <em>task prompt.</em>

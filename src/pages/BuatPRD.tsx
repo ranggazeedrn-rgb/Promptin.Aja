@@ -882,9 +882,7 @@ export function BuatPRD() {
                         : 'Lanjut ke Klarifikasi (Ctrl+Enter)'
                     }
                   >
-                    {submitting ? (
-                      <span className="studio-spinner" aria-hidden="true" />
-                    ) : (
+                    {submitting ? null : (
                       <ArrowUp size={17} strokeWidth={2.2} aria-hidden="true" />
                     )}
                     <span className="studio-send-btn__label">
@@ -904,7 +902,7 @@ export function BuatPRD() {
               <div className="mt-3 flex items-center justify-center tab-panel-enter">
                 <LatticeLoader
                   grid={3}
-                  pattern="orbit"
+                  pattern="ripple"
                   shape="round"
                   color="#4338ca"
                   cellSize={5}
@@ -913,7 +911,7 @@ export function BuatPRD() {
                   label={
                     studioMode === 'chat'
                       ? 'Menyiapkan ruang diskusi AI...'
-                      : 'Menyusun pertanyaan klarifikasi...'
+                      : 'Menyiapkan pertanyaan...'
                   }
                 />
               </div>

@@ -24,6 +24,7 @@ import {
 import { createPortal } from 'react-dom';
 import { DESIGN_STYLE_PRESETS, type DesignPresetMeta } from '../lib/export-builders';
 import { truncate } from '../lib/formatters';
+import { LatticeLoader } from './ui/LatticeLoader';
 import {
   ARTBOARD_SPECS,
   clampCanvasZoom,
@@ -1089,8 +1090,18 @@ export function SpatialDesignCanvas({
       {/* Live Staged AI Progress Indicator / Error Pill */}
       {canvasLoading ? (
         <div className="spatial-status-pill" role="status" aria-live="polite">
-          <div className="spinner" aria-hidden="true" />
-          <span>{LIVE_STAGES[stageIdx]}</span>
+          <LatticeLoader
+            grid={4}
+            pattern="sweep"
+            autoCycle
+            cyclePatterns={['sweep', 'pulse']}
+            shape="round"
+            color="#4338ca"
+            cellSize={4}
+            gap={2}
+            fontSize={12}
+            label={LIVE_STAGES[stageIdx]}
+          />
         </div>
       ) : canvasError ? (
         <div className="spatial-status-pill is-error" role="alert">

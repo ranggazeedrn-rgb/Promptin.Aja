@@ -290,17 +290,24 @@ export async function requestGeminiChat(
     customSystemInstruction?: string;
     prdContext?: ProjectContextPayload | null;
     slotId?: string;
+    thinkingEnabled?: boolean;
+    thinkingMode?: 'default' | 'plan' | 'max';
+    effort?: 'default' | 'plan' | 'max';
   },
   options?: { signal?: AbortSignal }
 ): Promise<{
   reply: string;
-  thinkingLevel: string;
+  slotKey?: string;
+  slotLabel?: string;
+  thinkingLevel?: string;
   latencyMs: number;
   quota?: QuotaStatus;
 }> {
   return apiFetch<{
     reply: string;
-    thinkingLevel: string;
+    slotKey?: string;
+    slotLabel?: string;
+    thinkingLevel?: string;
     latencyMs: number;
     quota?: QuotaStatus;
   }>('/api/chat', {
@@ -318,13 +325,17 @@ export async function requestPrdBriefFromChat(
   options?: { signal?: AbortSignal }
 ): Promise<{
   brief: string;
-  slotId: string;
+  slotKey?: string;
+  slotLabel?: string;
+  slotId?: string;
   latencyMs: number;
   quota?: QuotaStatus;
 }> {
   return apiFetch<{
     brief: string;
-    slotId: string;
+    slotKey?: string;
+    slotLabel?: string;
+    slotId?: string;
     latencyMs: number;
     quota?: QuotaStatus;
   }>('/api/chat/to-prd-brief', {

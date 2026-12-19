@@ -1631,7 +1631,7 @@ export function Admin() {
                         <div className="rounded-xl border border-[#c7d2fe] bg-[#eef2ff] px-3.5 py-2.5">
                           <LatticeLoader
                             grid={3}
-                            pattern={pendingTest ? 'orbit' : 'ripple'}
+                            pattern={pendingTest ? 'orbit' : 'dots'}
                             shape="round"
                             color="#4338ca"
                             cellSize={5}

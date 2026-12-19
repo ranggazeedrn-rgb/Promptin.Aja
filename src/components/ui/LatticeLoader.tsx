@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 export type LatticeStatus = 'working' | 'done' | 'error';
 export type LatticePattern3 = 'orbit' | 'ripple' | 'snake' | 'spiral' | 'dots' | 'arrow';
-export type LatticePattern4 = 'sweep' | 'spin' | 'rain' | 'pulse' | 'orbit' | 'snake';
+export type LatticePattern4 = 'sweep' | 'spin' | 'rain' | 'pulse' | 'orbit' | 'snake' | 'spiral';
 export type LatticePattern = LatticePattern3 | LatticePattern4;
 
 export interface LatticeLoaderProps {
@@ -13,6 +13,9 @@ export interface LatticeLoaderProps {
   status?: LatticeStatus;
   grid?: 3 | 4;
   pattern?: LatticePattern;
+  autoCycle?: boolean;
+  cyclePatterns?: readonly LatticePattern[];
+  cycleIntervalMs?: number;
   shape?: 'square' | 'round';
   color?: string;
   doneColor?: string;
@@ -74,31 +77,33 @@ const PATTERNS_4X4: Record<LatticePattern4, number[][]> = {
     [10, 11],
     [15, 14],
     [13, 12]
+  ],
+  spiral: [
+    [0],
+    [1],
+    [2],
+    [3],
+    [7],
+    [11],
+    [15],
+    [14],
+    [13],
+    [12],
+    [8],
+    [4],
+    [5],
+    [6],
+    [10],
+    [9]
   ]
 };
+
+const DEFAULT_CYCLE_3X3: readonly LatticePattern3[] = ['orbit', 'ripple', 'dots'];
+const DEFAULT_CYCLE_4X4: readonly LatticePattern4[] = ['sweep', 'pulse', 'rain'];
 
 function formatElapsed(ms: number): string {
   const safeMs = Math.max(0, ms);
   return `${(safeMs / 1000).toFixed(1)}s`;
-}
-
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      : false
-  );
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const onChange = () => setReduced(mq.matches);
-    onChange();
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
-
-  return reduced;
 }
 
 export function LatticeLoader({
@@ -108,6 +113,9 @@ export function LatticeLoader({
   status = 'working',
   grid = 3,
   pattern = 'orbit',
+  autoCycle = false,
+  cyclePatterns,
+  cycleIntervalMs = 3200,
   shape = 'round',
   color = '#4338ca',
   doneColor = '#22c55e',
@@ -123,32 +131,52 @@ export function LatticeLoader({
   elapsed,
   className = ''
 }: LatticeLoaderProps) {
-  const reducedMotion = usePrefersReducedMotion();
   const [frameIdx, setFrameIdx] = useState(0);
+  const [patternIdx, setPatternIdx] = useState(0);
   const [internalElapsed, setInternalElapsed] = useState(0);
   const startTimeRef = useRef<number>(Date.now());
 
+  const rotationList = useMemo<readonly LatticePattern[]>(() => {
+    if (cyclePatterns && cyclePatterns.length > 0) return cyclePatterns;
+    if (autoCycle) {
+      return grid === 4 ? DEFAULT_CYCLE_4X4 : DEFAULT_CYCLE_3X3;
+    }
+    return [pattern];
+  }, [autoCycle, cyclePatterns, grid, pattern]);
+
+  const activePattern = rotationList[patternIdx % rotationList.length] ?? pattern;
+
   const frames = useMemo(() => {
     if (grid === 4) {
-      return PATTERNS_4X4[(pattern as LatticePattern4) in PATTERNS_4X4 ? (pattern as LatticePattern4) : 'pulse'];
+      return PATTERNS_4X4[(activePattern as LatticePattern4) in PATTERNS_4X4 ? (activePattern as LatticePattern4) : 'pulse'];
     }
-    return PATTERNS_3X3[(pattern as LatticePattern3) in PATTERNS_3X3 ? (pattern as LatticePattern3) : 'orbit'];
-  }, [grid, pattern]);
+    return PATTERNS_3X3[(activePattern as LatticePattern3) in PATTERNS_3X3 ? (activePattern as LatticePattern3) : 'orbit'];
+  }, [activePattern, grid]);
 
   useEffect(() => {
     if (status !== 'working') return;
     startTimeRef.current = Date.now();
     setInternalElapsed(0);
     setFrameIdx(0);
+    setPatternIdx(0);
   }, [status]);
 
   useEffect(() => {
-    if (status !== 'working' || reducedMotion) return;
+    if (status !== 'working' || rotationList.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setPatternIdx((prev) => (prev + 1) % rotationList.length);
+      setFrameIdx(0);
+    }, Math.max(1500, cycleIntervalMs));
+    return () => window.clearInterval(timer);
+  }, [cycleIntervalMs, rotationList.length, status]);
+
+  useEffect(() => {
+    if (status !== 'working') return;
     const timer = window.setInterval(() => {
       setFrameIdx((prev) => (prev + 1) % frames.length);
     }, Math.max(40, step));
     return () => window.clearInterval(timer);
-  }, [frames.length, reducedMotion, status, step]);
+  }, [frames.length, status, step]);
 
   useEffect(() => {
     if (status !== 'working' || !showTimer || elapsed !== undefined) return;
@@ -160,12 +188,10 @@ export function LatticeLoader({
 
   const totalCells = grid * grid;
   const sidePx = grid * cellSize + (grid - 1) * gap;
-  const activeSet = useMemo(() => {
-    if (reducedMotion) {
-      return new Set(grid === 3 ? [4, 1, 7] : [5, 6, 9, 10]);
-    }
-    return new Set(frames[frameIdx % frames.length] ?? []);
-  }, [frameIdx, frames, grid, reducedMotion]);
+  const activeSet = useMemo(
+    () => new Set(frames[frameIdx % frames.length] ?? []),
+    [frameIdx, frames]
+  );
 
   const resolvedElapsed = elapsed !== undefined ? elapsed : internalElapsed;
   const activeLabel =
@@ -207,7 +233,7 @@ export function LatticeLoader({
                     borderRadius: shape === 'round' ? '999px' : '2px',
                     backgroundColor: color,
                     opacity: isLit ? 1 : idleOpacity,
-                    transform: !reducedMotion && isLit ? 'scale(1.08)' : 'scale(1)',
+                    transform: isLit ? 'scale(1.08)' : 'scale(1)',
                     boxShadow:
                       glow && isLit ? `0 0 8px 0 ${resolvedGlowColor}88` : 'none'
                   }}

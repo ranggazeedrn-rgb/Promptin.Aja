@@ -609,12 +609,13 @@ export function ExportDialog({
             {isLoading && (
               <div className="export-loading-state tab-panel-enter">
                 <LatticeLoader
-                  grid={3}
-                  pattern="ripple"
+                  grid={4}
+                  autoCycle
+                  cyclePatterns={['sweep', 'pulse', 'rain']}
                   shape="round"
                   color="#4338ca"
-                  cellSize={6}
-                  gap={3}
+                  cellSize={5}
+                  gap={2}
                   fontSize={13}
                   label={`Menyusun ${activeTabMeta.label} melalui AI...`}
                 />

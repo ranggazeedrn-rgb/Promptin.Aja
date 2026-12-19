@@ -72,7 +72,7 @@ export const DEFAULT_AI_SLOTS: AiSlotRecord[] = [
   },
   {
     id: 'frontier',
-    label: 'Frontier Frontier Pro',
+    label: 'Frontier',
     description: 'Deep reasoning dan task prompt tingkat lanjut',
     tier: 'pro',
     providerId: '',
@@ -976,6 +976,62 @@ export async function consumeQuotaEntry(
       limit: baseLimit,
       date: today
     };
+  });
+}
+
+export async function refundQuotaEntry(uid: string, ipHash: string): Promise<void> {
+  const today = todayKey();
+  const db = getAdminFirestore();
+
+  if (db && !firestoreDisabledReason) {
+    try {
+      const uidDocId = safeQuotaDocId('uid', uid);
+      const ipDocId = safeQuotaDocId('ip', ipHash);
+      const txResult = await db.runTransaction(async (tx) => {
+        const uidRef = db.collection('quotas').doc(uidDocId);
+        const ipRef = db.collection('quotas').doc(ipDocId);
+        const [uidSnap, ipSnap] = await Promise.all([tx.get(uidRef), tx.get(ipRef)]);
+        const uData = uidSnap.exists ? (uidSnap.data() as Partial<QuotaEntry>) : null;
+        const iData = ipSnap.exists ? (ipSnap.data() as Partial<QuotaEntry>) : null;
+        const uCurrent = uData?.date === today ? Math.max(0, Number(uData.count) || 0) : 0;
+        const iCurrent = iData?.date === today ? Math.max(0, Number(iData.count) || 0) : 0;
+        const uNext = Math.max(0, uCurrent - 1);
+        const iNext = Math.max(0, iCurrent - 1);
+        if (uData?.date === today) {
+          tx.set(uidRef, { type: 'uid', key: uid, date: today, count: uNext });
+        }
+        if (iData?.date === today) {
+          tx.set(ipRef, { type: 'ip', key: ipHash, date: today, count: iNext });
+        }
+        return { uCount: uNext, iCount: iNext };
+      });
+
+      if (memoryStore) {
+        memoryStore.quotasByUid[uid] = { date: today, count: txResult.uCount };
+        memoryStore.quotasByIp[ipHash] = { date: today, count: txResult.iCount };
+      }
+      return;
+    } catch (error) {
+      handleFirestoreFallback('refundQuotaEntry', error);
+    }
+  }
+
+  await withLocalQuotaLock(async () => {
+    const store = await readStore();
+    if (store.quotasByUid[uid]?.date === today) {
+      store.quotasByUid[uid] = {
+        date: today,
+        count: Math.max(0, store.quotasByUid[uid].count - 1)
+      };
+    }
+    if (store.quotasByIp[ipHash]?.date === today) {
+      store.quotasByIp[ipHash] = {
+        date: today,
+        count: Math.max(0, store.quotasByIp[ipHash].count - 1)
+      };
+    }
+    memoryStore = store;
+    writeFileStore(store);
   });
 }
 

@@ -7,6 +7,7 @@ import { Dialog } from '../components/Dialog';
 import { ExportDialog } from '../components/ExportDialog';
 import { ProcessingCard } from '../components/ProcessingCard';
 import { StatePanel } from '../components/StatePanel';
+import { LatticeLoader } from '../components/ui/LatticeLoader';
 import {
   loadSubChecklist,
   saveSubChecklist,
@@ -708,9 +709,17 @@ export function TaskPrompt() {
         >
           <div className="dialog__body">
             {loadingCode ? (
-              <div style={{ padding: '2rem', textAlign: 'center' }}>
-                <div className="spinner" style={{ margin: '0 auto 1rem' }} />
-                <p className="muted">Menyusun pratinjau kode implementasi...</p>
+              <div style={{ padding: '2rem', display: 'flex', justifyContent: 'center' }}>
+                <LatticeLoader
+                  grid={3}
+                  pattern="arrow"
+                  shape="round"
+                  color="#4338ca"
+                  cellSize={5}
+                  gap={2}
+                  fontSize={13}
+                  label="Menyusun pratinjau kode implementasi..."
+                />
               </div>
             ) : (
               <pre className="export-preview" tabIndex={0}>

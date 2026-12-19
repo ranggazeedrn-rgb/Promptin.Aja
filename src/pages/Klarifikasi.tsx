@@ -177,6 +177,9 @@ export function Klarifikasi() {
           <ProcessingCard
             statusLabel="MENYUSUN PRD"
             rightMeta="TAHAP 3 DARI 3"
+            grid={4}
+            autoCycle
+            cyclePatterns={['sweep', 'pulse', 'rain']}
             title={
               <>
                 Menyusun <em>PRD</em> pertamamu.

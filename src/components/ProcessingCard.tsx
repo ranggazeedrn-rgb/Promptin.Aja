@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { LatticeLoader } from './ui/LatticeLoader';
+import { LatticeLoader, type LatticePattern } from './ui/LatticeLoader';
 
 interface ProcessingCardProps {
   statusLabel: string;
@@ -7,6 +7,11 @@ interface ProcessingCardProps {
   title: ReactNode;
   copy: string;
   secondaryCopy?: string;
+  grid?: 3 | 4;
+  pattern?: LatticePattern;
+  autoCycle?: boolean;
+  cyclePatterns?: readonly LatticePattern[];
+  cellSize?: number;
 }
 
 export function ProcessingCard({
@@ -14,7 +19,12 @@ export function ProcessingCard({
   rightMeta,
   title,
   copy,
-  secondaryCopy
+  secondaryCopy,
+  grid = 3,
+  pattern = 'orbit',
+  autoCycle = false,
+  cyclePatterns,
+  cellSize
 }: ProcessingCardProps) {
   return (
     <div className="q-stage">
@@ -22,11 +32,13 @@ export function ProcessingCard({
         <div className="processing__top">
           <span className="processing__status">
             <LatticeLoader
-              grid={3}
-              pattern="orbit"
+              grid={grid}
+              pattern={pattern}
+              autoCycle={autoCycle}
+              cyclePatterns={cyclePatterns}
               shape="round"
               color="#4338ca"
-              cellSize={5}
+              cellSize={cellSize ?? (grid === 4 ? 4 : 5)}
               gap={2}
               fontSize={12}
               label={statusLabel}

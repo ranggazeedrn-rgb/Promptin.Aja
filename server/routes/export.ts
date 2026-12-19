@@ -12,9 +12,15 @@ import {
   ensureAgentsDesignFirstGate,
   ensureDesignFirstGate
 } from '../lib/design-first-gate.js';
+import { resolvePublicSlotMeta } from '../lib/identityGuard.js';
 import { buildOutputControlContext } from '../lib/store.js';
 import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
-import { consumeQuotaForRequest, requireDailyQuota } from '../middleware/quota.js';
+import {
+  consumeQuotaForRequest,
+  refundQuotaForRequest,
+  requireDailyQuota
+} from '../middleware/quota.js';
+import { requireAiProtection } from '../middleware/rate-limit.js';
 import {
   cleanInputString,
   isDesignStylePreset,
@@ -24,7 +30,7 @@ import {
 
 export const exportRouter = Router();
 
-exportRouter.post('/export/agents', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+exportRouter.post('/export/agents', requireAuth, requireAiProtection, async (req: AuthenticatedRequest, res: Response) => {
   const body = req.body as Record<string, unknown> | undefined;
   const format = body?.format === 'claude' ? 'claude' : body?.format === 'agents' ? 'agents' : null;
   const title = cleanInputString(body?.title, 160);
@@ -74,11 +80,14 @@ exportRouter.post('/export/agents', requireAuth, async (req: AuthenticatedReques
       parse: parseExportAgentsResponse
     });
 
+    const slotMeta = resolvePublicSlotMeta(slotId);
     res.json({
       format,
       filename,
       content: ensureAgentsDesignFirstGate(result.data, prdId),
       meta: {
+        slotKey: slotMeta.slotKey,
+        slotLabel: slotMeta.slotLabel,
         latencyMs: result.latencyMs
       }
     });
@@ -91,7 +100,7 @@ exportRouter.post('/export/agents', requireAuth, async (req: AuthenticatedReques
   }
 });
 
-exportRouter.post('/export/design', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+exportRouter.post('/export/design', requireAuth, requireAiProtection, async (req: AuthenticatedRequest, res: Response) => {
   const body = req.body as Record<string, unknown> | undefined;
   const title = cleanInputString(body?.title, 160);
   const projectType = body?.projectType;
@@ -141,12 +150,15 @@ exportRouter.post('/export/design', requireAuth, async (req: AuthenticatedReques
       parse: parseExportDesignResponse
     });
 
+    const slotMeta = resolvePublicSlotMeta(slotId);
     res.json({
       format: 'design',
       filename: 'DESIGN.md',
       stylePreset,
       content: ensureDesignFirstGate(result.data, { title, prdId }),
       meta: {
+        slotKey: slotMeta.slotKey,
+        slotLabel: slotMeta.slotLabel,
         latencyMs: result.latencyMs
       }
     });
@@ -162,6 +174,7 @@ exportRouter.post('/export/design', requireAuth, async (req: AuthenticatedReques
 exportRouter.post(
   '/design/canvas',
   requireAuth,
+  requireAiProtection,
   requireDailyQuota,
   async (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
@@ -195,7 +208,18 @@ exportRouter.post(
       return;
     }
 
+    let quotaReserved = false;
     try {
+      const quota = await consumeQuotaForRequest(req);
+      if (!quota.allowed) {
+        res.status(429).json({
+          error: `Kuota generate harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
+          quota: quota.status
+        });
+        return;
+      }
+      quotaReserved = true;
+
       const outputControl = await buildOutputControlContext('canvas', ['ui-design', 'copywriting', 'general']);
       const result = await runGatewayWithFallback({
         kind: 'design',
@@ -216,24 +240,21 @@ exportRouter.post(
         parse: parseDesignCanvasHtmlResponse
       });
 
-      const quota = await consumeQuotaForRequest(req);
-      if (!quota.allowed) {
-        res.status(429).json({
-          error: `Kuota generate harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
-          quota: quota.status
-        });
-        return;
-      }
-
+      const slotMeta = resolvePublicSlotMeta(slotId);
       res.json({
         html: result.data,
         stylePreset,
         quota: quota.status,
         meta: {
+          slotKey: slotMeta.slotKey,
+          slotLabel: slotMeta.slotLabel,
           latencyMs: result.latencyMs
         }
       });
     } catch (error) {
+      if (quotaReserved) {
+        await refundQuotaForRequest(req);
+      }
       if (error instanceof GatewayUnavailableError) {
         res.status(503).json({ error: error.message });
         return;

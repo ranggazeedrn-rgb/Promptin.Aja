@@ -537,6 +537,7 @@ export function buildChatMessages(params: {
   customSystemInstruction?: string;
   prdContext?: ProjectContextPayload | null;
   skillContext?: string;
+  thinkingMode?: 'default' | 'plan' | 'max';
 }): ChatMessage[] {
   const baseRole = CHAT_ROLE_INSTRUCTIONS[params.roleId] ?? CHAT_ROLE_INSTRUCTIONS.general;
   const modeHint =
@@ -544,7 +545,14 @@ export function buildChatMessages(params: {
       ? 'Pengguna aktif di Developer Mode: boleh menyertakan rincian arsitektur, kontrak API, skema database, dan keamanan implementasi bila relevan.'
       : 'Pengguna aktif di Simple Mode: utamakan bahasa yang mudah dipahami pemula, fokus pada alur produk, fitur utama, dan langkah praktis berikutnya.';
 
-  const systemParts: string[] = [baseRole, modeHint];
+  const thinkingHint =
+    params.thinkingMode === 'plan'
+      ? 'Mode Rencana aktif: susun alur kerja dan poin-poin penting secara terstruktur terlebih dahulu sebelum memberikan saran detail.'
+      : params.thinkingMode === 'max'
+        ? 'Mode Maks aktif: lakukan analisis lebih mendalam, timbang risiko/edge case dan trade-off utama, lalu berikan rekomendasi paling matang dan siap dieksekusi.'
+        : '';
+
+  const systemParts: string[] = [baseRole, modeHint, ...(thinkingHint ? [thinkingHint] : [])];
   if (params.roleId === 'custom' && params.customSystemInstruction?.trim()) {
     systemParts.push(
       wrapUntrustedData('Preferensi peran tambahan pengguna', params.customSystemInstruction)

@@ -1,6 +1,10 @@
 import { config } from '../config.js';
 import { decryptSecret } from '../lib/crypto.js';
 import {
+  prependIdentitySystemMessage,
+  sanitizeStructuredOutput
+} from '../lib/identityGuard.js';
+import {
   appendUsageLog,
   readStore,
   saveProvider,
@@ -192,12 +196,14 @@ export async function runGatewayWithFallback<T>(
 
   let lastErrorReason: string | undefined;
 
+  const protectedMessages = prependIdentitySystemMessage(options.messages);
+
   for (const candidate of candidates) {
     const result = await callOpenAICompatible({
       baseUrl: candidate.baseUrl,
       apiKey: candidate.apiKey,
       model: candidate.model,
-      messages: options.messages,
+      messages: protectedMessages,
       timeoutMs: config.gatewayTimeoutMs,
       jsonMode: options.jsonMode,
       temperature: options.temperature,
@@ -207,6 +213,8 @@ export async function runGatewayWithFallback<T>(
     if (result.ok) {
       const parsed = options.parse(result.content);
       if (parsed !== null) {
+        const sanitizedData =
+          options.kind === 'design' ? parsed : sanitizeStructuredOutput(parsed);
         await appendUsageLog({
           providerId: candidate.id,
           providerName: candidate.name,
@@ -221,7 +229,7 @@ export async function runGatewayWithFallback<T>(
           await markProviderSuccess(candidate.id);
         }
         return {
-          data: parsed,
+          data: sanitizedData,
           providerId: candidate.id,
           providerName: candidate.name,
           tokens: result.tokens,

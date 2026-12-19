@@ -1,21 +1,14 @@
 import type { NextFunction, Response } from 'express';
 import { hashIp } from '../lib/crypto.js';
-import { consumeQuotaEntry, getQuotaSnapshot } from '../lib/store.js';
+import { consumeQuotaEntry, getQuotaSnapshot, refundQuotaEntry } from '../lib/store.js';
 import type { QuotaStatus } from '../types.js';
-import type { AuthenticatedRequest } from './auth.js';
-
-function getClientIp(req: AuthenticatedRequest): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
-  }
-  return req.ip || req.socket.remoteAddress || 'unknown';
-}
+import { isVerifiedAdmin, type AuthenticatedRequest } from './auth.js';
+import { getSafeClientIp } from './rate-limit.js';
 
 export async function getQuotaStatusForRequest(req: AuthenticatedRequest): Promise<QuotaStatus> {
-  const isAdmin = Boolean(req.authUser?.isAdmin);
+  const isAdmin = isVerifiedAdmin(req.authUser);
   const uid = req.authUser?.uid || 'anon';
-  const ipHash = hashIp(getClientIp(req));
+  const ipHash = hashIp(getSafeClientIp(req));
   const snap = await getQuotaSnapshot(uid, ipHash);
   const isAuthenticated = Boolean(req.authUser && !req.authUser.isAnonymous);
   const baseLimit = isAdmin ? 999 : snap.limit;
@@ -48,7 +41,7 @@ export interface ConsumeQuotaResult {
 export async function consumeQuotaForRequest(
   req: AuthenticatedRequest
 ): Promise<ConsumeQuotaResult> {
-  const isAdmin = Boolean(req.authUser?.isAdmin);
+  const isAdmin = isVerifiedAdmin(req.authUser);
   if (isAdmin) {
     const status = await getQuotaStatusForRequest(req);
     return {
@@ -60,7 +53,7 @@ export async function consumeQuotaForRequest(
     };
   }
   const uid = req.authUser?.uid || 'anon';
-  const ipHash = hashIp(getClientIp(req));
+  const ipHash = hashIp(getSafeClientIp(req));
   const isAuthenticated = Boolean(req.authUser && !req.authUser.isAnonymous);
   const bonusLimit = isAuthenticated ? 2 : 0;
   const snap = await consumeQuotaEntry(uid, ipHash, bonusLimit);
@@ -90,12 +83,23 @@ export async function consumeQuotaForRequest(
   };
 }
 
+export async function refundQuotaForRequest(req: AuthenticatedRequest): Promise<void> {
+  if (isVerifiedAdmin(req.authUser)) return;
+  const uid = req.authUser?.uid || 'anon';
+  const ipHash = hashIp(getSafeClientIp(req));
+  try {
+    await refundQuotaEntry(uid, ipHash);
+  } catch {
+    // Best-effort refund; never mask original response
+  }
+}
+
 export async function requireDailyQuota(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  if (req.authUser?.isAdmin) {
+  if (isVerifiedAdmin(req.authUser)) {
     return next();
   }
   try {

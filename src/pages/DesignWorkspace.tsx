@@ -1598,7 +1598,9 @@ export function DesignWorkspace() {
             <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-30 bg-white/95 backdrop-blur border border-[#4338ca]/25 px-4 py-2 rounded-full shadow-md max-w-[calc(100vw-2rem)]">
               <LatticeLoader
                 grid={4}
-                pattern="pulse"
+                pattern="sweep"
+                autoCycle
+                cyclePatterns={['sweep', 'pulse']}
                 shape="round"
                 color="#4338ca"
                 cellSize={4}

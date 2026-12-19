@@ -32,9 +32,20 @@ export async function optionalAuth(
   next();
 }
 
+export function isVerifiedAdmin(authUser?: AuthUser): boolean {
+  return Boolean(
+    authUser &&
+      authUser.isAdmin === true &&
+      authUser.emailVerified === true &&
+      !authUser.isAnonymous &&
+      typeof authUser.email === 'string' &&
+      authUser.email.trim().length > 0
+  );
+}
+
 export async function isUserPro(authUser?: AuthUser): Promise<boolean> {
   if (!authUser) return false;
-  if (authUser.isAdmin) return true;
+  if (isVerifiedAdmin(authUser)) return true;
   const db = getAdminFirestore();
   if (!db) return false;
   try {
@@ -126,9 +137,9 @@ export function requireAdmin(
     res.status(401).json({ error: 'Autentikasi diperlukan.' });
     return;
   }
-  if (!req.authUser.isAdmin) {
+  if (!isVerifiedAdmin(req.authUser)) {
     res.status(403).json({
-      error: 'Akses ditolak. Akun ini tidak terdaftar sebagai admin.'
+      error: 'Akses ditolak. Akun ini tidak terdaftar sebagai admin atau email belum terverifikasi.'
     });
     return;
   }

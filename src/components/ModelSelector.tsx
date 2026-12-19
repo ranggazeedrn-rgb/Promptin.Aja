@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { useAiSlot } from '../hooks/useAiSlot';
 import type { PublicAiSlotDto } from '../types';
 import { PixelCard } from './ui/PixelCard';
+import { dedupeSlotLabel, getShortSlotLabel } from './ui/PromptBar';
 
 interface ModelSelectorProps {
   value?: string;
@@ -253,7 +254,7 @@ export function ModelSelector({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span className="text-[13px] font-semibold text-[#171717]">
-                              {slot.label}
+                              {dedupeSlotLabel(slot.label) || getShortSlotLabel(slot)}
                             </span>
                             <span className="rounded bg-[#f3f2ef] px-1.5 py-0.5 font-sans text-[10px] font-semibold tracking-[0.04em] text-[#525252]">
                               {isAdmin ? 'Admin' : 'Gratis'}
@@ -322,7 +323,7 @@ export function ModelSelector({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span className="text-[13px] font-semibold text-[#171717]">
-                              {slot.label}
+                              {dedupeSlotLabel(slot.label) || getShortSlotLabel(slot)}
                             </span>
                             <span className="rounded bg-[#e0e7ff] px-1.5 py-0.5 font-sans text-[10px] font-bold tracking-[0.05em] text-[#4338ca]">
                               {isAdmin ? 'Admin' : 'Pro'}
@@ -360,14 +361,14 @@ export function ModelSelector({
         }`}
         aria-haspopup="true"
         aria-expanded={isOpen}
-        title={`Model saat ini: ${currentSlot.label} (${
+        title={`Model saat ini: ${getShortSlotLabel(currentSlot)} (${
           isAdmin ? 'Admin' : currentSlot.tier === 'pro' ? 'Pro' : 'Gratis'
         })`}
       >
         <span className="hidden sm:inline font-sans text-[11px] font-medium uppercase tracking-[0.05em] text-[#666666]">
           Model:
         </span>
-        <span className="truncate font-semibold text-[#171717]">{currentSlot.label}</span>
+        <span className="truncate font-semibold text-[#171717]">{getShortSlotLabel(currentSlot)}</span>
         {isAdmin ? (
           <span className="rounded bg-[#eef2ff] px-1.5 py-0.5 font-sans text-[10px] font-semibold tracking-[0.04em] text-[#4338ca]">
             Admin

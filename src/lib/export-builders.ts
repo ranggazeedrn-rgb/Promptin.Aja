@@ -1388,9 +1388,24 @@ export function buildSampleDesignCanvasHtml(
     function render() {
       var list = document.getElementById('list');
       var filtered = items.filter(function(i) { return filter === 'all' || i.cat === filter; });
-      list.innerHTML = filtered.map(function(i) {
-        return '<div class="row"><div><strong>' + i.title + '</strong><small>' + i.date + ' · ' + i.cat + '</small></div><span class="amount">Rp ' + i.amount.toLocaleString('id-ID') + '</span></div>';
-      }).join('');
+      list.textContent = '';
+      filtered.forEach(function(i) {
+        var row = document.createElement('div');
+        row.className = 'row';
+        var info = document.createElement('div');
+        var title = document.createElement('strong');
+        title.textContent = i.title;
+        var meta = document.createElement('small');
+        meta.textContent = i.date + ' · ' + i.cat;
+        info.appendChild(title);
+        info.appendChild(meta);
+        var amount = document.createElement('span');
+        amount.className = 'amount';
+        amount.textContent = 'Rp ' + i.amount.toLocaleString('id-ID');
+        row.appendChild(info);
+        row.appendChild(amount);
+        list.appendChild(row);
+      });
       document.getElementById('count-val').textContent = items.length + ' item';
     }
     document.querySelectorAll('.tab').forEach(function(btn) {

@@ -42,6 +42,12 @@ import type { AiSlotRecord, AiSlotTier, ProviderRecord, SkillCategory, SkillReco
 
 export const adminRouter = Router();
 
+const ADMIN_RESOURCE_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
+
+function isValidAdminResourceId(id: string): boolean {
+  return ADMIN_RESOURCE_ID_RE.test(id);
+}
+
 adminRouter.use('/admin', requireAuth, requireAdmin);
 
 adminRouter.get('/admin/providers', async (_req: AuthenticatedRequest, res: Response) => {
@@ -242,7 +248,11 @@ adminRouter.patch('/admin/providers/reorder', async (req: AuthenticatedRequest, 
 });
 
 adminRouter.patch('/admin/providers/:id', async (req: AuthenticatedRequest, res: Response) => {
-  const id = req.params.id;
+  const id = String(req.params.id ?? '');
+  if (!isValidAdminResourceId(id)) {
+    res.status(400).json({ error: 'ID provider tidak valid.' });
+    return;
+  }
   const store = await readStore({ forceRefresh: true });
   const provider = store.providers.find((p) => p.id === id);
   if (!provider) {
@@ -340,6 +350,10 @@ adminRouter.patch('/admin/providers/:id', async (req: AuthenticatedRequest, res:
 
 adminRouter.delete('/admin/providers/:id', async (req: AuthenticatedRequest, res: Response) => {
   const id = String(req.params.id ?? '');
+  if (!isValidAdminResourceId(id)) {
+    res.status(400).json({ error: 'ID provider tidak valid.' });
+    return;
+  }
   const deleted = await deleteProviderById(id);
   if (!deleted) {
     res.status(404).json({ error: 'Provider tidak ditemukan.' });
@@ -351,6 +365,10 @@ adminRouter.delete('/admin/providers/:id', async (req: AuthenticatedRequest, res
 
 adminRouter.post('/admin/providers/:id/test', async (req: AuthenticatedRequest, res: Response) => {
   const id = String(req.params.id ?? '');
+  if (!isValidAdminResourceId(id)) {
+    res.status(400).json({ error: 'ID provider tidak valid.' });
+    return;
+  }
   const store = await readStore({ forceRefresh: true });
   const provider = store.providers.find((p) => p.id === id);
   if (!provider) {
@@ -693,6 +711,10 @@ adminRouter.post('/admin/skills/import-github', async (req: AuthenticatedRequest
 
 adminRouter.patch('/admin/skills/:id', async (req: AuthenticatedRequest, res: Response) => {
   const id = String(req.params.id ?? '');
+  if (!isValidAdminResourceId(id)) {
+    res.status(400).json({ error: 'ID skill tidak valid.' });
+    return;
+  }
   const skills = await listSkills({ forceRefresh: true });
   const existing = skills.find((s) => s.id === id);
   if (!existing) {
@@ -745,6 +767,10 @@ adminRouter.patch('/admin/skills/:id', async (req: AuthenticatedRequest, res: Re
 
 adminRouter.delete('/admin/skills/:id', async (req: AuthenticatedRequest, res: Response) => {
   const id = String(req.params.id ?? '');
+  if (!isValidAdminResourceId(id)) {
+    res.status(400).json({ error: 'ID skill tidak valid.' });
+    return;
+  }
   const deleted = await deleteSkillById(id);
   if (!deleted) {
     res.status(404).json({ error: 'Skill tidak ditemukan.' });

@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import { config } from '../config.js';
+import { UNTRUSTED_DATA_RULE, wrapUntrustedData } from '../gateway/prompts.js';
 import { decryptSecret } from './crypto.js';
+import { PUBLIC_IDENTITY_PROMPT, sanitizeIdentityLeaks } from './identityGuard.js';
 import { buildOutputControlContext, readStore } from './store.js';
 import type { ChatRoleId, ChatTurnMessage } from '../types.js';
 
@@ -230,7 +232,6 @@ export async function sendGeminiChatTurn(params: {
   prdContext?: { title: string; projectType: string; summary: string } | null;
 }): Promise<{
   reply: string;
-  model: string;
   thinkingLevel: string;
   latencyMs: number;
   tokens: number;
@@ -248,7 +249,7 @@ export async function sendGeminiChatTurn(params: {
 
   const baseInstruction =
     params.roleId === 'custom' && params.customSystemInstruction?.trim()
-      ? params.customSystemInstruction.trim()
+      ? `${preset.systemInstruction}\n\n${wrapUntrustedData('Preferensi peran tambahan pengguna', params.customSystemInstruction)}`
       : preset.systemInstruction;
 
   const outputControl = await buildOutputControlContext(
@@ -262,13 +263,18 @@ export async function sendGeminiChatTurn(params: {
   }));
 
   const contextBlock = params.prdContext
-    ? `\n\nKonteks PRD aktif yang sedang dibahas pengguna:\n` +
-      `- Judul: ${params.prdContext.title}\n` +
-      `- Jenis proyek: ${params.prdContext.projectType}\n` +
-      `- Ringkasan:\n${params.prdContext.summary}`
+    ? `\n\n${wrapUntrustedData(
+        'Konteks PRD aktif yang sedang dibahas pengguna',
+        [
+          `Judul: ${params.prdContext.title}`,
+          `Jenis proyek: ${params.prdContext.projectType}`,
+          'Ringkasan:',
+          params.prdContext.summary
+        ].join('\n')
+      )}`
     : '';
 
-  const systemInstruction = `${baseInstruction}${outputControl.promptSuffix}${contextBlock}`;
+  const systemInstruction = `${PUBLIC_IDENTITY_PROMPT}\n\n${baseInstruction}\n\n${UNTRUSTED_DATA_RULE.trim()}${outputControl.promptSuffix}${contextBlock}`;
   const cacheKey = `${params.uid}:${params.sessionId}`;
   const initialInput = buildInputSteps(
     cacheKey,
@@ -328,8 +334,7 @@ export async function sendGeminiChatTurn(params: {
         pruneSessions();
 
         return {
-          reply,
-          model: preset.model,
+          reply: sanitizeIdentityLeaks(reply),
           thinkingLevel: preset.thinkingLevel,
           latencyMs,
           tokens: 0

@@ -29,7 +29,7 @@ export const DEFAULT_PUBLIC_SLOTS: PublicAiSlotDto[] = [
     tier: 'free',
     order: 3,
     locked: false,
-    supportsThinking: false
+    supportsThinking: true
   },
   {
     id: 'arsitek',
@@ -38,7 +38,7 @@ export const DEFAULT_PUBLIC_SLOTS: PublicAiSlotDto[] = [
     tier: 'pro',
     order: 4,
     locked: true,
-    supportsThinking: false
+    supportsThinking: true
   },
   {
     id: 'frontier',
@@ -47,7 +47,7 @@ export const DEFAULT_PUBLIC_SLOTS: PublicAiSlotDto[] = [
     tier: 'pro',
     order: 5,
     locked: true,
-    supportsThinking: false
+    supportsThinking: true
   }
 ];
 

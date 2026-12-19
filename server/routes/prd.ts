@@ -8,13 +8,16 @@ import {
   parseRegenerateResponse,
   parseTasksResponse
 } from '../gateway/prompts.js';
+import { resolvePublicSlotMeta } from '../lib/identityGuard.js';
 import { buildOutputControlContext } from '../lib/store.js';
 import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import {
   consumeQuotaForRequest,
   getQuotaStatusForRequest,
+  refundQuotaForRequest,
   requireDailyQuota
 } from '../middleware/quota.js';
+import { requireAiProtection } from '../middleware/rate-limit.js';
 import {
   cleanInputString,
   isProjectType,
@@ -34,6 +37,7 @@ prdRouter.get('/quota', requireAuth, async (req: AuthenticatedRequest, res: Resp
 prdRouter.post(
   '/prd/generate',
   requireAuth,
+  requireAiProtection,
   requireDailyQuota,
   async (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
@@ -62,7 +66,18 @@ prdRouter.post(
       return;
     }
 
+    let quotaReserved = false;
     try {
+      const quota = await consumeQuotaForRequest(req);
+      if (!quota.allowed) {
+        res.status(429).json({
+          error: `Kuota generate harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
+          quota: quota.status
+        });
+        return;
+      }
+      quotaReserved = true;
+
       const outputControl = await buildOutputControlContext('prd', ['architecture', 'copywriting', 'general']);
       const result = await runGatewayWithFallback({
         kind: 'generate',
@@ -74,15 +89,7 @@ prdRouter.post(
         parse: parseGeneratePrdResponse
       });
 
-      const quota = await consumeQuotaForRequest(req);
-      if (!quota.allowed) {
-        res.status(429).json({
-          error: `Kuota generate harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
-          quota: quota.status
-        });
-        return;
-      }
-
+      const slotMeta = resolvePublicSlotMeta(slotId);
       res.json({
         prd: {
           title: result.data.title,
@@ -94,11 +101,16 @@ prdRouter.post(
         },
         quota: quota.status,
         meta: {
+          slotKey: slotMeta.slotKey,
+          slotLabel: slotMeta.slotLabel,
           latencyMs: result.latencyMs,
           tokens: result.tokens
         }
       });
     } catch (error) {
+      if (quotaReserved) {
+        await refundQuotaForRequest(req);
+      }
       if (error instanceof GatewayUnavailableError) {
         res.status(503).json({ error: error.message });
         return;
@@ -111,6 +123,7 @@ prdRouter.post(
 prdRouter.post(
   '/prd/regenerate-section',
   requireAuth,
+  requireAiProtection,
   async (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
     const title = cleanInputString(body?.title, 160);
@@ -169,11 +182,14 @@ prdRouter.post(
         parse: parseRegenerateResponse
       });
 
+      const slotMeta = resolvePublicSlotMeta(slotId);
       res.json({
         sectionId: def.id,
         title: def.title,
         content: result.data,
         meta: {
+          slotKey: slotMeta.slotKey,
+          slotLabel: slotMeta.slotLabel,
           latencyMs: result.latencyMs,
           tokens: result.tokens
         }
@@ -191,6 +207,7 @@ prdRouter.post(
 prdRouter.post(
   '/prd/tasks',
   requireAuth,
+  requireAiProtection,
   async (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
     const title = cleanInputString(body?.title, 160);
@@ -231,9 +248,12 @@ prdRouter.post(
         parse: parseTasksResponse
       });
 
+      const slotMeta = resolvePublicSlotMeta(slotId);
       res.json({
         tasks: result.data,
         meta: {
+          slotKey: slotMeta.slotKey,
+          slotLabel: slotMeta.slotLabel,
           latencyMs: result.latencyMs,
           tokens: result.tokens
         }

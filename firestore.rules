@@ -136,9 +136,11 @@ service cloud.firestore {
         allow get: if isSignedIn()
           && isValidId(prdId)
           && isValidId(frameId)
+          && exists(/databases/$(database)/documents/prds/$(prdId))
           && get(/databases/$(database)/documents/prds/$(prdId)).data.ownerAnonId == request.auth.uid;
         allow list: if isSignedIn()
           && isValidId(prdId)
+          && exists(/databases/$(database)/documents/prds/$(prdId))
           && get(/databases/$(database)/documents/prds/$(prdId)).data.ownerAnonId == request.auth.uid;
         allow write: if false;
       }
@@ -147,9 +149,11 @@ service cloud.firestore {
         allow get: if isSignedIn()
           && isValidId(prdId)
           && isValidId(feedbackId)
+          && exists(/databases/$(database)/documents/prds/$(prdId))
           && get(/databases/$(database)/documents/prds/$(prdId)).data.ownerAnonId == request.auth.uid;
         allow list: if isSignedIn()
           && isValidId(prdId)
+          && exists(/databases/$(database)/documents/prds/$(prdId))
           && get(/databases/$(database)/documents/prds/$(prdId)).data.ownerAnonId == request.auth.uid;
         allow write: if false;
       }
@@ -158,6 +162,7 @@ service cloud.firestore {
         allow get: if isSignedIn()
           && isValidId(prdId)
           && isValidId(docId)
+          && exists(/databases/$(database)/documents/prds/$(prdId))
           && get(/databases/$(database)/documents/prds/$(prdId)).data.ownerAnonId == request.auth.uid;
         allow list, write: if false;
       }
