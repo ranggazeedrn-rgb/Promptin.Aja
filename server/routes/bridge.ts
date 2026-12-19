@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import {
   BRIDGE_TOKEN_PREFIX,
+  assertBridgeTokenPrdScope,
   createBridgeFeedback,
   createBridgeTokenForUser,
   deleteBridgeCanvasFrame,
@@ -8,6 +9,7 @@ import {
   getBridgeProject,
   handleBridgeMcpJsonRpc,
   listBridgeFeedback,
+  listBridgeProjectsForUser,
   listBridgeTokensForUser,
   revertBridgeCanvasFrame,
   revokeBridgeTokenForUser,
@@ -23,13 +25,10 @@ import {
   requireNonAnonymousAuth,
   type AuthenticatedRequest
 } from '../middleware/auth.js';
-import type { CanvasFeedbackStatus } from '../types.js';
+import type { BridgeAuthContext, BridgeTokenScope, CanvasFeedbackStatus } from '../types.js';
 
 interface BridgeAgentRequest extends Request {
-  bridgeAuth?: {
-    tokenId: string;
-    uid: string;
-  };
+  bridgeAuth?: BridgeAuthContext;
 }
 
 async function requireBridgeToken(
@@ -95,8 +94,13 @@ bridgeRouter.post(
   requireNonAnonymousAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
+    const scope: BridgeTokenScope = body?.scope === 'project' ? 'project' : 'account';
+    const prdId = typeof body?.prdId === 'string' ? body.prdId : null;
     try {
-      const result = await createBridgeTokenForUser(req.authUser!.uid, body?.name);
+      const result = await createBridgeTokenForUser(req.authUser!.uid, body?.name, {
+        scope,
+        prdId
+      });
       if (!result.ok) {
         res.status(result.status).json({ error: result.error });
         return;
@@ -152,6 +156,11 @@ bridgeRouter.put(
         const verified = await verifyBridgeToken(rawToken);
         if (!verified) {
           res.status(401).json({ error: 'Token Harness tidak valid atau sudah dicabut.' });
+          return;
+        }
+        const scopeCheck = assertBridgeTokenPrdScope(verified, prdId);
+        if (!scopeCheck.ok) {
+          res.status(scopeCheck.status).json({ error: scopeCheck.error });
           return;
         }
         uid = verified.uid;
@@ -304,10 +313,35 @@ bridgeRouter.delete(
 // ==========================================
 
 bridgeRouter.get(
+  '/projects',
+  requireBridgeToken,
+  async (req: BridgeAgentRequest, res: Response) => {
+    try {
+      const allowedPrdId =
+        req.bridgeAuth!.scope === 'project' ? req.bridgeAuth!.prdId : null;
+      const result = await listBridgeProjectsForUser(req.bridgeAuth!.uid, { allowedPrdId });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ projects: result.data });
+    } catch (error) {
+      console.error('[Bridge List Projects Error]', error instanceof Error ? error.message : 'unknown');
+      res.status(503).json({ error: 'Gagal mengambil daftar proyek dari server.' });
+    }
+  }
+);
+
+bridgeRouter.get(
   '/projects/:prdId',
   requireBridgeToken,
   async (req: BridgeAgentRequest, res: Response) => {
     const prdId = String(req.params.prdId || '').trim();
+    const scopeCheck = assertBridgeTokenPrdScope(req.bridgeAuth!, prdId);
+    if (!scopeCheck.ok) {
+      res.status(scopeCheck.status).json({ error: scopeCheck.error });
+      return;
+    }
     try {
       const result = await getBridgeProject(prdId, req.bridgeAuth!.uid);
       if (!result.ok) {
@@ -327,6 +361,11 @@ bridgeRouter.post(
   requireBridgeToken,
   async (req: BridgeAgentRequest, res: Response) => {
     const prdId = String(req.params.prdId || '').trim();
+    const scopeCheck = assertBridgeTokenPrdScope(req.bridgeAuth!, prdId);
+    if (!scopeCheck.ok) {
+      res.status(scopeCheck.status).json({ error: scopeCheck.error });
+      return;
+    }
     try {
       const result = await upsertBridgeCanvasFrame(prdId, req.bridgeAuth!.uid, req.body);
       if (!result.ok) {
@@ -347,6 +386,11 @@ bridgeRouter.delete(
   async (req: BridgeAgentRequest, res: Response) => {
     const prdId = String(req.params.prdId || '').trim();
     const frameId = String(req.params.frameId || '').trim();
+    const scopeCheck = assertBridgeTokenPrdScope(req.bridgeAuth!, prdId);
+    if (!scopeCheck.ok) {
+      res.status(scopeCheck.status).json({ error: scopeCheck.error });
+      return;
+    }
     try {
       const result = await deleteBridgeCanvasFrame(prdId, req.bridgeAuth!.uid, frameId);
       if (!result.ok) {
@@ -366,6 +410,11 @@ bridgeRouter.get(
   requireBridgeToken,
   async (req: BridgeAgentRequest, res: Response) => {
     const prdId = String(req.params.prdId || '').trim();
+    const scopeCheck = assertBridgeTokenPrdScope(req.bridgeAuth!, prdId);
+    if (!scopeCheck.ok) {
+      res.status(scopeCheck.status).json({ error: scopeCheck.error });
+      return;
+    }
     const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : 'all';
     const statusFilter: 'open' | 'resolved' | 'all' =
       rawStatus === 'open' || rawStatus === 'resolved' ? rawStatus : 'all';
@@ -389,6 +438,11 @@ bridgeRouter.patch(
   async (req: BridgeAgentRequest, res: Response) => {
     const prdId = String(req.params.prdId || '').trim();
     const feedbackId = String(req.params.feedbackId || '').trim();
+    const scopeCheck = assertBridgeTokenPrdScope(req.bridgeAuth!, prdId);
+    if (!scopeCheck.ok) {
+      res.status(scopeCheck.status).json({ error: scopeCheck.error });
+      return;
+    }
     const body = req.body as Record<string, unknown> | undefined;
     const nextStatus: CanvasFeedbackStatus = body?.status === 'open' ? 'open' : 'resolved';
     try {
@@ -415,7 +469,7 @@ bridgeRouter.post(
   requireBridgeToken,
   async (req: BridgeAgentRequest, res: Response) => {
     try {
-      const rpc = await handleBridgeMcpJsonRpc(req.bridgeAuth!.uid, req.body);
+      const rpc = await handleBridgeMcpJsonRpc(req.bridgeAuth!, req.body);
       if (rpc.body === null) {
         res.status(rpc.statusCode).end();
         return;

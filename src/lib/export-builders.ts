@@ -9,6 +9,10 @@ import type {
   ProjectTypeId,
   TaskPromptItem
 } from '../types';
+import {
+  buildAgentsDesignFirstGateSummary,
+  buildDesignFirstGateBlock
+} from './design-first-gate';
 import { formatDateTime, truncate } from './formatters';
 import { PROJECT_TYPES, SAMPLE_ANSWERS, SAMPLE_IDEA, SECTION_DEFS } from './project-data';
 
@@ -572,6 +576,7 @@ function buildAgentsMarkdown(prd: PrdDocument, sections: PrdSection[], versionNu
   return (
     `# AGENTS.md\n\n` +
     `Panduan kerja untuk AI coding tools berdasarkan PRD **${prd.title}** (${info.type.label}, versi ${versionNumber}).\n\n` +
+    `${buildAgentsDesignFirstGateSummary(prd.id)}\n\n` +
     `## Aturan wajib\n\n` +
     `- Baca ringkasan dan batas ruang lingkup di dokumen ini sebelum mengubah kode.\n` +
     `- Kerjakan satu task kecil dalam satu waktu. Jangan mencampur beberapa tahap dalam satu perubahan besar.\n` +
@@ -595,6 +600,7 @@ function buildClaudeMarkdown(prd: PrdDocument, sections: PrdSection[], versionNu
   return (
     `# CLAUDE.md\n\n` +
     `Panduan kerja untuk Claude Code berdasarkan PRD **${prd.title}** (${info.type.label}, versi ${versionNumber}).\n\n` +
+    `${buildAgentsDesignFirstGateSummary(prd.id)}\n\n` +
     `## Ringkasan proyek\n\n${get('ringkasan')}\n\n` +
     `## Perintah proyek\n\n` +
     `- Belum ada perintah yang terverifikasi dari PRD ini. Periksa package.json atau dokumentasi proyek sebelum menjalankan perintah build, test, atau lint.\n` +
@@ -789,6 +795,7 @@ export function buildDesignMarkdown(
   const cleanedDirection = direction.trim();
 
   return (
+    `${buildDesignFirstGateBlock({ title: prd.title, prdId: prd.id })}\n\n---\n\n` +
     `# DESIGN.md · ${prd.title}\n\n` +
     `> Panduan sistem desain antarmuka untuk **${prd.title}** (${info.type.label}, PRD versi ${versionNumber}).\n` +
     `> ${selectedPreset ? `Preset gaya: **${selectedPreset.label}**` : 'Arah visual: **Sesuai deskripsi & PRD**'} · Dibuat dengan Promptin.Aja.\n\n` +

@@ -336,10 +336,14 @@ export interface OutputConfigDto {
   updatedAt?: string;
 }
 
+export type BridgeTokenScope = 'account' | 'project';
+
 export interface BridgeTokenDto {
   id: string;
   name: string;
   prefix: string;
+  scope?: BridgeTokenScope;
+  prdId?: string | null;
   createdAt: string;
   lastUsedAt: string | null;
 }

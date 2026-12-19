@@ -42,6 +42,11 @@ import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
 import { useWorkspaceMode } from '../hooks/useWorkspaceMode';
 import { copyText } from '../lib/clipboard';
+import {
+  buildDesignPromptForAgent,
+  buildFullstackPromptAfterAcc,
+  ensureDesignFirstGate
+} from '../lib/design-first-gate';
 import { formatDateTime, truncate } from '../lib/formatters';
 import {
   DESIGN_STYLE_PRESETS,
@@ -176,10 +181,19 @@ export function DesignWorkspace() {
   const [canvasRevision, setCanvasRevision] = useState('');
   const [canvasLoading, setCanvasLoading] = useState(false);
   const [canvasError, setCanvasError] = useState<string | null>(null);
+  const [copiedGatePromptKey, setCopiedGatePromptKey] = useState<'design' | 'build' | null>(null);
 
   // Harness Bridge live frames, feedback queue & dialogs
   const isAuthenticatedUser = Boolean(user && !user.isAnonymous);
   const [harnessFrames, setHarnessFrames] = useState<HarnessCanvasFrame[]>([]);
+  const [harnessAnimMap, setHarnessAnimMap] = useState<
+    Record<string, 'entering' | 'updating' | 'updating-alt'>
+  >({});
+  const [canvasPulse, setCanvasPulse] = useState<'updating' | 'updating-alt' | null>(null);
+  const prevHarnessSigRef = useRef<Map<string, string>>(new Map());
+  const harnessAnimTimersRef = useRef<Map<string, number>>(new Map());
+  const prevCanvasHtmlSigRef = useRef<string>('');
+  const canvasPulseTimerRef = useRef<number | null>(null);
   const [harnessPositions, setHarnessPositions] = useState<Record<string, ArtboardPosition>>({});
   const [harnessInteractive, setHarnessInteractive] = useState<Record<string, boolean>>({});
   const [harnessDialogOpen, setHarnessDialogOpen] = useState(() => {
@@ -296,7 +310,10 @@ export function DesignWorkspace() {
         );
       } else {
         setDesignMd(
-          `# DESIGN.md\n\n> Arah visual: ${nextDirection || 'Ditentukan dari deskripsi produk.'}\n`
+          ensureDesignFirstGate(
+            `# DESIGN.md\n\n> Arah visual: ${nextDirection || 'Ditentukan dari deskripsi produk.'}\n`,
+            { prdId: activePrdId || null }
+          )
         );
       }
       setCanvasHtml('');
@@ -322,7 +339,11 @@ export function DesignWorkspace() {
       setCanvasHtml('');
       setCanvasRevision('');
     } else {
-      setDesignMd('# DESIGN.md\n\n> Pilih PRD atau mulai buat ide produk baru.\n');
+      setDesignMd(
+        ensureDesignFirstGate('# DESIGN.md\n\n> Pilih PRD atau mulai buat ide produk baru.\n', {
+          prdId: activePrdId || null
+        })
+      );
     }
   }, [activePrdId, currentPrd, location.pathname, location.state, navigate]);
 
@@ -394,18 +415,101 @@ export function DesignWorkspace() {
     };
   }, [harnessFrames.length]);
 
+  // Pulse built-in desktop & mobile frames when generated canvas HTML is added or updated
+  useEffect(() => {
+    const nextSig = canvasHtml ? `${canvasHtml.length}:${canvasHtml.slice(0, 64)}:${canvasHtml.slice(-64)}` : '';
+    const prevSig = prevCanvasHtmlSigRef.current;
+    prevCanvasHtmlSigRef.current = nextSig;
+    if (!nextSig || nextSig === prevSig) return;
+
+    setCanvasPulse((curr) => (curr === 'updating' ? 'updating-alt' : 'updating'));
+    if (canvasPulseTimerRef.current !== null) {
+      window.clearTimeout(canvasPulseTimerRef.current);
+    }
+    canvasPulseTimerRef.current = window.setTimeout(() => {
+      setCanvasPulse(null);
+      canvasPulseTimerRef.current = null;
+    }, 560);
+  }, [canvasHtml]);
+
+  useEffect(() => {
+    const timersRef = harnessAnimTimersRef.current;
+    return () => {
+      for (const timer of timersRef.values()) {
+        window.clearTimeout(timer);
+      }
+      timersRef.clear();
+      if (canvasPulseTimerRef.current !== null) {
+        window.clearTimeout(canvasPulseTimerRef.current);
+      }
+    };
+  }, []);
+
   // Real-time Firestore onSnapshot for external Harness frames, feedback queue, and reverse DESIGN.md sync
   useEffect(() => {
     if (!authReady || !isAuthenticatedUser || !hasRealPrd || !currentPrd?.id) {
       setHarnessFrames([]);
+      setHarnessAnimMap({});
+      prevHarnessSigRef.current = new Map();
       setCanvasFeedback([]);
       return;
     }
 
     const prdKey = currentPrd.id;
+    prevHarnessSigRef.current = new Map();
+    setHarnessAnimMap({});
+
     const unsubFrames = subscribeCanvasFrames(
       prdKey,
       (frames) => {
+        const prevSigs = prevHarnessSigRef.current;
+        const nextSigs = new Map<string, string>();
+        const changed: Array<{ frameId: string; mode: 'entering' | 'updating' }> = [];
+
+        for (const frame of frames) {
+          const sig = `${frame.updatedAt || ''}|${frame.width}x${frame.height}|${frame.html.length}`;
+          nextSigs.set(frame.frameId, sig);
+          const prevSig = prevSigs.get(frame.frameId);
+          if (prevSig === undefined) {
+            changed.push({ frameId: frame.frameId, mode: 'entering' });
+          } else if (prevSig !== sig) {
+            changed.push({ frameId: frame.frameId, mode: 'updating' });
+          }
+        }
+        prevHarnessSigRef.current = nextSigs;
+
+        if (changed.length > 0) {
+          setHarnessAnimMap((curr) => {
+            const next = { ...curr };
+            for (const item of changed) {
+              if (item.mode === 'entering') {
+                next[item.frameId] = 'entering';
+              } else {
+                next[item.frameId] =
+                  curr[item.frameId] === 'updating' ? 'updating-alt' : 'updating';
+              }
+            }
+            return next;
+          });
+
+          for (const item of changed) {
+            const existingTimer = harnessAnimTimersRef.current.get(item.frameId);
+            if (existingTimer !== undefined) {
+              window.clearTimeout(existingTimer);
+            }
+            const timer = window.setTimeout(() => {
+              harnessAnimTimersRef.current.delete(item.frameId);
+              setHarnessAnimMap((curr) => {
+                if (!(item.frameId in curr)) return curr;
+                const copy = { ...curr };
+                delete copy[item.frameId];
+                return copy;
+              });
+            }, 560);
+            harnessAnimTimersRef.current.set(item.frameId, timer);
+          }
+        }
+
         setHarnessFrames(frames);
         setHarnessPositions((prev) =>
           computeHarnessFramePositions(frames, prev, manualHarnessPositionsRef.current)
@@ -908,14 +1012,26 @@ export function DesignWorkspace() {
     showToast('DESIGN.md disinkronkan ulang dari PRD.');
   };
 
+  const displayDesignMd = useMemo(
+    () =>
+      ensureDesignFirstGate(
+        designMd || `# DESIGN.md · ${dummyPrd.title}\n\nBelum ada konten DESIGN.md yang dihasilkan.`,
+        {
+          title: dummyPrd.title,
+          prdId: hasRealPrd && currentPrd ? currentPrd.id : null
+        }
+      ),
+    [currentPrd, designMd, dummyPrd.title, hasRealPrd]
+  );
+
   const handleCopyDesignMd = () => {
-    copyText(designMd)
+    copyText(displayDesignMd)
       .then(() => showToast('DESIGN.md disalin ke papan klip.'))
       .catch(() => showToast('Gagal menyalin DESIGN.md.'));
   };
 
   const handleDownloadDesignMd = () => {
-    const blob = new Blob([designMd], { type: 'text/markdown;charset=utf-8' });
+    const blob = new Blob([displayDesignMd], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -923,6 +1039,32 @@ export function DesignWorkspace() {
     a.click();
     URL.revokeObjectURL(url);
     showToast('DESIGN.md diunduh.');
+  };
+
+  const handleCopyGatePrompt = (mode: 'design' | 'build') => {
+    const text =
+      mode === 'design'
+        ? buildDesignPromptForAgent({
+            title: dummyPrd.title,
+            prdId: currentPrd?.id || null,
+            hasRealPrd
+          })
+        : buildFullstackPromptAfterAcc({
+            title: dummyPrd.title,
+            prdId: currentPrd?.id || null,
+            hasRealPrd
+          });
+    copyText(text)
+      .then(() => {
+        setCopiedGatePromptKey(mode);
+        showToast(
+          mode === 'design' ? 'Prompt Desain Tersalin.' : 'Prompt lanjut build tersalin.'
+        );
+        window.setTimeout(() => {
+          setCopiedGatePromptKey((curr) => (curr === mode ? null : curr));
+        }, 1800);
+      })
+      .catch(() => showToast('Gagal menyalin prompt otomatis.'));
   };
 
   const handleCopyHtml = () => {
@@ -1148,6 +1290,31 @@ export function DesignWorkspace() {
                           className="spatial-popover__item"
                           role="menuitem"
                           onClick={() => {
+                            handleCopyGatePrompt('design');
+                            setExportMenuOpen(false);
+                          }}
+                        >
+                          <Sparkles size={14} aria-hidden="true" />
+                          <span>Salin Prompt Desain → OpenCode</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="spatial-popover__item"
+                          role="menuitem"
+                          onClick={() => {
+                            handleCopyGatePrompt('build');
+                            setExportMenuOpen(false);
+                          }}
+                        >
+                          <Check size={14} aria-hidden="true" />
+                          <span>Salin Prompt Build (Setelah ACC)</span>
+                        </button>
+                        <div className="spatial-popover__rule" aria-hidden="true" />
+                        <button
+                          type="button"
+                          className="spatial-popover__item"
+                          role="menuitem"
+                          onClick={() => {
                             handleCopyDesignMd();
                             setExportMenuOpen(false);
                           }}
@@ -1364,7 +1531,52 @@ export function DesignWorkspace() {
               </div>
             </div>
 
-            <MarkdownView content={designMd || 'Belum ada konten DESIGN.md yang dihasilkan.'} />
+            <div className="mb-6 rounded-2xl border border-[#c7d2fe] bg-[#eef2ff]/65 p-4 space-y-2.5">
+              <div>
+                <p className="font-mono text-[0.65rem] font-semibold tracking-[0.06em] text-[#3730a3] uppercase">
+                  DESIGN-FIRST GATE · 2 TAHAP
+                </p>
+                <p className="font-sans text-xs text-[#1e1b4b] leading-relaxed mt-0.5">
+                  Arahkan OpenCode / Claude Code / Cursor untuk mengirim desain ke Live Canvas dulu dan menunggu ACC sebelum membuat file kode lokal.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleCopyGatePrompt('design')}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full bg-[#4338ca] text-white text-xs font-medium hover:bg-[#312e81] transition cursor-pointer"
+                >
+                  {copiedGatePromptKey === 'design' ? (
+                    <Check size={14} aria-hidden="true" />
+                  ) : (
+                    <Copy size={14} aria-hidden="true" />
+                  )}
+                  <span>
+                    {copiedGatePromptKey === 'design'
+                      ? 'Prompt Desain Tersalin'
+                      : 'Salin Prompt Desain → OpenCode'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopyGatePrompt('build')}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full border border-[#c7d2fe] bg-white text-[#3730a3] text-xs font-medium hover:border-[#4338ca] transition cursor-pointer"
+                >
+                  {copiedGatePromptKey === 'build' ? (
+                    <Check size={14} aria-hidden="true" />
+                  ) : (
+                    <Copy size={14} aria-hidden="true" />
+                  )}
+                  <span>
+                    {copiedGatePromptKey === 'build'
+                      ? 'Prompt Build Tersalin'
+                      : 'Salin Prompt Lanjut Build (Setelah ACC)'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <MarkdownView content={displayDesignMd} />
           </div>
         </div>
       ) : (
@@ -1550,7 +1762,7 @@ export function DesignWorkspace() {
 
             {/* FRAME 02: Desktop Screen (1280x800) */}
             <article
-              className={`spatial-frame${topArtboardId === 'desktop' ? ' is-top' : ''}${frameVisibility(1) ? ' is-revealed' : ' is-pending'}`}
+              className={`spatial-frame${topArtboardId === 'desktop' ? ' is-top' : ''}${frameVisibility(1) ? ' is-revealed' : ' is-pending'}${canvasPulse ? ` is-${canvasPulse}` : ''}`}
               style={{
                 width: ARTBOARD_SPECS[1].width,
                 transform: `translate3d(${positions.desktop.x}px, ${positions.desktop.y}px, 0)`
@@ -1640,7 +1852,7 @@ export function DesignWorkspace() {
 
             {/* FRAME 03: Mobile Screen (390x844) */}
             <article
-              className={`spatial-frame${topArtboardId === 'mobile' ? ' is-top' : ''}${frameVisibility(2) ? ' is-revealed' : ' is-pending'}`}
+              className={`spatial-frame${topArtboardId === 'mobile' ? ' is-top' : ''}${frameVisibility(2) ? ' is-revealed' : ' is-pending'}${canvasPulse ? ` is-${canvasPulse}` : ''}`}
               style={{
                 width: ARTBOARD_SPECS[2].width,
                 transform: `translate3d(${positions.mobile.x}px, ${positions.mobile.y}px, 0)`
@@ -1784,10 +1996,11 @@ export function DesignWorkspace() {
                 y: 920
               };
               const isInteractive = Boolean(harnessInteractive[frame.frameId]);
+              const animState = harnessAnimMap[frame.frameId];
               return (
                 <article
                   key={frame.frameId}
-                  className={`spatial-frame is-revealed${topArtboardId === artboardKey ? ' is-top' : ''}`}
+                  className={`spatial-frame is-revealed${animState ? ` is-${animState}` : ''}${topArtboardId === artboardKey ? ' is-top' : ''}`}
                   style={{
                     width: frame.width,
                     transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`

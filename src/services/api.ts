@@ -244,6 +244,7 @@ export async function requestAgentExport(payload: {
   title: string;
   projectType: ProjectTypeId;
   sections: PrdSection[];
+  prdId?: string;
   slotId?: string;
 }): Promise<{ format: 'agents' | 'claude'; filename: string; content: string }> {
   return apiFetch<{ format: 'agents' | 'claude'; filename: string; content: string }>(
@@ -261,6 +262,7 @@ export async function requestDesignExport(payload: {
   sections: PrdSection[];
   stylePreset?: DesignStylePreset | null;
   direction?: string;
+  prdId?: string;
   slotId?: string;
 }): Promise<{
   format: 'design';
@@ -609,14 +611,21 @@ export async function fetchBridgeTokens(): Promise<{ tokens: BridgeTokenDto[] }>
   });
 }
 
-export async function createBridgeToken(name: string): Promise<{
+export async function createBridgeToken(
+  name: string,
+  options?: { scope?: 'account' | 'project'; prdId?: string | null }
+): Promise<{
   token: string;
   record: BridgeTokenDto;
 }> {
   return apiFetch<{ token: string; record: BridgeTokenDto }>('/api/bridge/tokens', {
     method: 'POST',
     allowAnonymous: false,
-    body: { name }
+    body: {
+      name,
+      scope: options?.scope ?? 'account',
+      ...(options?.prdId ? { prdId: options.prdId } : {})
+    }
   });
 }
 

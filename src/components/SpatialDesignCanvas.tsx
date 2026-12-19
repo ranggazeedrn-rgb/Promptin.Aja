@@ -110,6 +110,9 @@ export function SpatialDesignCanvas({
   const [stageIdx, setStageIdx] = useState(0);
   const [revealedCount, setRevealedCount] = useState(4);
   const prevLoadingRef = useRef(false);
+  const [canvasPulse, setCanvasPulse] = useState<'updating' | 'updating-alt' | null>(null);
+  const prevCanvasHtmlSigRef = useRef<string>('');
+  const canvasPulseTimerRef = useRef<number | null>(null);
 
   const panStartRef = useRef<{ pointerId: number; clientX: number; clientY: number; camX: number; camY: number } | null>(null);
   const dragStartRef = useRef<{
@@ -159,6 +162,33 @@ export function SpatialDesignCanvas({
     const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const h = typeof window !== 'undefined' ? window.innerHeight : 800;
     setCamera(computeFitCamera(customPositions ?? positionsRef.current, w, h));
+  }, []);
+
+  // Pulse desktop & mobile frames when generated canvas HTML is added or updated
+  useEffect(() => {
+    const nextSig = canvasHtml
+      ? `${canvasHtml.length}:${canvasHtml.slice(0, 64)}:${canvasHtml.slice(-64)}`
+      : '';
+    const prevSig = prevCanvasHtmlSigRef.current;
+    prevCanvasHtmlSigRef.current = nextSig;
+    if (!nextSig || nextSig === prevSig) return;
+
+    setCanvasPulse((curr) => (curr === 'updating' ? 'updating-alt' : 'updating'));
+    if (canvasPulseTimerRef.current !== null) {
+      window.clearTimeout(canvasPulseTimerRef.current);
+    }
+    canvasPulseTimerRef.current = window.setTimeout(() => {
+      setCanvasPulse(null);
+      canvasPulseTimerRef.current = null;
+    }, 560);
+  }, [canvasHtml]);
+
+  useEffect(() => {
+    return () => {
+      if (canvasPulseTimerRef.current !== null) {
+        window.clearTimeout(canvasPulseTimerRef.current);
+      }
+    };
   }, []);
 
   // Fit artboards cleanly whenever canvas opens or PRD switches
@@ -696,7 +726,7 @@ export function SpatialDesignCanvas({
           <article
             className={`spatial-frame${topArtboardId === 'desktop' ? ' is-top' : ''}${
               frameVisibility(1) ? ' is-revealed' : ' is-pending'
-            }`}
+            }${canvasPulse ? ` is-${canvasPulse}` : ''}`}
             style={{
               width: ARTBOARD_SPECS[1].width,
               transform: `translate3d(${positions.desktop.x}px, ${positions.desktop.y}px, 0)`
@@ -792,7 +822,7 @@ export function SpatialDesignCanvas({
           <article
             className={`spatial-frame${topArtboardId === 'mobile' ? ' is-top' : ''}${
               frameVisibility(2) ? ' is-revealed' : ' is-pending'
-            }`}
+            }${canvasPulse ? ` is-${canvasPulse}` : ''}`}
             style={{
               width: ARTBOARD_SPECS[2].width,
               transform: `translate3d(${positions.mobile.x}px, ${positions.mobile.y}px, 0)`

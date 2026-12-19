@@ -1,9 +1,11 @@
+import { Plug } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
 import { AuthDialog } from './AuthDialog';
+import { HarnessBridgeDialog } from './HarnessBridgeDialog';
 import { WorkspaceModeSwitcher } from './WorkspaceModeSwitcher';
 
 interface NavItem {
@@ -63,6 +65,7 @@ export function Header() {
   const { showToast } = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
 
   const headerRef = useRef<HTMLElement | null>(null);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
@@ -195,15 +198,28 @@ export function Header() {
                 ) : (
                   <div className="mobile-menu__account">
                     <span className="mono">{user?.email || 'Akun Aktif'}</span>
-                    <button
-                      type="button"
-                      className="btn btn--outline-dark btn--xs"
-                      onClick={() => {
-                        void handleSignOut();
-                      }}
-                    >
-                      Keluar
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className="btn btn--on-dark btn--xs inline-flex items-center gap-1"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setMcpOpen(true);
+                        }}
+                      >
+                        <Plug size={12} aria-hidden="true" />
+                        <span>MCP Global</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--outline-dark btn--xs"
+                        onClick={() => {
+                          void handleSignOut();
+                        }}
+                      >
+                        Keluar
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -262,6 +278,14 @@ export function Header() {
                   <button
                     type="button"
                     className="header-account-pill__logout"
+                    onClick={() => setMcpOpen(true)}
+                    title="Buka setup MCP Global Akun (Setup 1×)"
+                  >
+                    MCP
+                  </button>
+                  <button
+                    type="button"
+                    className="header-account-pill__logout"
                     onClick={() => {
                       void handleSignOut();
                     }}
@@ -290,6 +314,12 @@ export function Header() {
       {mobileMenuPortal}
 
       <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} />
+      <HarnessBridgeDialog
+        open={mcpOpen}
+        onClose={() => setMcpOpen(false)}
+        user={user}
+        onOpenAuth={() => setAuthOpen(true)}
+      />
     </>
   );
 }

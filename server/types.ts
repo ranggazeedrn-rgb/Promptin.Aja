@@ -197,12 +197,16 @@ export interface AuthUser {
   provider: string;
 }
 
+export type BridgeTokenScope = 'account' | 'project';
+
 export interface BridgeTokenRecord {
   id: string;
   uid: string;
   name: string;
   prefix: string;
   tokenHash: string;
+  scope?: BridgeTokenScope;
+  prdId?: string | null;
   createdAt: string;
   lastUsedAt: string | null;
 }
@@ -211,8 +215,28 @@ export interface PublicBridgeTokenDto {
   id: string;
   name: string;
   prefix: string;
+  scope: BridgeTokenScope;
+  prdId: string | null;
   createdAt: string;
   lastUsedAt: string | null;
+}
+
+export interface BridgeAuthContext {
+  tokenId: string;
+  uid: string;
+  scope: BridgeTokenScope;
+  prdId: string | null;
+}
+
+export interface BridgeProjectSummaryDto {
+  prdId: string;
+  id: string;
+  title: string;
+  projectType: ProjectTypeId;
+  currentVersion: number;
+  updatedAt: string;
+  mode: 'prd';
+  frameCount: number;
 }
 
 export type CanvasFrameKind = 'desktop' | 'mobile' | 'tablet' | 'component' | 'custom';

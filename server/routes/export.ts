@@ -8,6 +8,10 @@ import {
   parseExportAgentsResponse,
   parseExportDesignResponse
 } from '../gateway/prompts.js';
+import {
+  ensureAgentsDesignFirstGate,
+  ensureDesignFirstGate
+} from '../lib/design-first-gate.js';
 import { buildOutputControlContext } from '../lib/store.js';
 import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { consumeQuotaForRequest, requireDailyQuota } from '../middleware/quota.js';
@@ -26,6 +30,7 @@ exportRouter.post('/export/agents', requireAuth, async (req: AuthenticatedReques
   const title = cleanInputString(body?.title, 160);
   const projectType = body?.projectType;
   const sections = sanitizePrdSections(body?.sections);
+  const prdId = cleanInputString(body?.prdId, 120) || null;
   const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
 
   const access = await assertSlotAccess(slotId, req.authUser);
@@ -72,7 +77,7 @@ exportRouter.post('/export/agents', requireAuth, async (req: AuthenticatedReques
     res.json({
       format,
       filename,
-      content: result.data,
+      content: ensureAgentsDesignFirstGate(result.data, prdId),
       meta: {
         latencyMs: result.latencyMs
       }
@@ -93,6 +98,7 @@ exportRouter.post('/export/design', requireAuth, async (req: AuthenticatedReques
   const sections = sanitizePrdSections(body?.sections);
   const stylePreset = isDesignStylePreset(body?.stylePreset) ? body.stylePreset : null;
   const direction = cleanInputString(body?.direction, 240);
+  const prdId = cleanInputString(body?.prdId, 120) || null;
   const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
 
   const access = await assertSlotAccess(slotId, req.authUser);
@@ -139,7 +145,7 @@ exportRouter.post('/export/design', requireAuth, async (req: AuthenticatedReques
       format: 'design',
       filename: 'DESIGN.md',
       stylePreset,
-      content: result.data,
+      content: ensureDesignFirstGate(result.data, { title, prdId }),
       meta: {
         latencyMs: result.latencyMs
       }

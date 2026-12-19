@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Globe2,
   KeyRound,
   LogIn,
   Plug,
@@ -16,6 +17,10 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { createPortal } from 'react-dom';
 import { useToast } from '../hooks/useToast';
 import { copyText } from '../lib/clipboard';
+import {
+  buildDesignPromptForAgent,
+  buildFullstackPromptAfterAcc
+} from '../lib/design-first-gate';
 import { formatDateTime } from '../lib/formatters';
 import { createBridgeToken, fetchBridgeTokens, revokeBridgeToken } from '../services/api';
 import type { AuthUserState, BridgeTokenDto } from '../types';
@@ -25,10 +30,10 @@ interface HarnessBridgeDialogProps {
   open: boolean;
   onClose: () => void;
   user: AuthUserState | null;
-  prdId: string;
-  prdTitle: string;
-  hasRealPrd: boolean;
-  liveFramesCount: number;
+  prdId?: string;
+  prdTitle?: string;
+  hasRealPrd?: boolean;
+  liveFramesCount?: number;
   onOpenAuth: () => void;
 }
 
@@ -53,8 +58,8 @@ export function HarnessBridgeDialog({
   user,
   prdId,
   prdTitle,
-  hasRealPrd,
-  liveFramesCount,
+  hasRealPrd = false,
+  liveFramesCount = 0,
   onOpenAuth
 }: HarnessBridgeDialogProps) {
   const { showToast } = useToast();
@@ -116,7 +121,7 @@ export function HarnessBridgeDialog({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
-  const targetPrdId = hasRealPrd ? prdId : '<PRD_ID>';
+  const targetPrdId = hasRealPrd && prdId ? prdId : '<PRD_ID>';
   const tokenPlaceholder = freshToken || 'pa_live_TOKEN_ANDA';
 
   const latestUsedToken = useMemo(() => {
@@ -134,7 +139,7 @@ export function HarnessBridgeDialog({
     return latest;
   }, [tokens]);
 
-  // Verified MCP client configs matching POST /api/bridge/mcp & Authorization: Bearer pa_live_...
+  // Global account MCP configs (setup once — NOT bound to a single prdId)
   const openCodeConfigJson = useMemo(
     () =>
       JSON.stringify(
@@ -165,7 +170,7 @@ export function HarnessBridgeDialog({
     [tokenPlaceholder]
   );
 
-  // Verified Cursor / generic mcpServers config
+  // Verified Cursor / generic mcpServers config (global, no prdId lock)
   const cursorConfigJson = useMemo(
     () =>
       JSON.stringify(
@@ -186,6 +191,7 @@ export function HarnessBridgeDialog({
   );
 
   const restEndpoints = useMemo<ReadonlyArray<RestEndpointDoc>>(() => {
+    const projectsListUrl = `${PUBLIC_ORIGIN}/api/bridge/projects`;
     const projectUrl = `${PUBLIC_ORIGIN}/api/bridge/projects/${targetPrdId}`;
     const feedbackUrl = `${PUBLIC_ORIGIN}/api/bridge/projects/${targetPrdId}/feedback?status=open`;
     const framesUrl = `${PUBLIC_ORIGIN}/api/bridge/projects/${targetPrdId}/frames`;
@@ -194,6 +200,14 @@ export function HarnessBridgeDialog({
     const designUrl = `${PUBLIC_ORIGIN}/api/bridge/projects/${targetPrdId}/design`;
 
     return [
+      {
+        id: 'get-projects',
+        method: 'GET',
+        mode: 'read',
+        path: '/api/bridge/projects',
+        summary: 'Daftar seluruh PRD milik akun (prdId, title, updatedAt, frameCount).',
+        curl: `curl -s "${projectsListUrl}" \\\n  -H "Authorization: Bearer ${tokenPlaceholder}"`
+      },
       {
         id: 'get-project',
         method: 'GET',
@@ -269,24 +283,48 @@ export function HarnessBridgeDialog({
     [restEndpoints]
   );
 
-  const safeAgentRules = useMemo(
+  const safeAgentRules = useMemo(() => {
+    const contextLine =
+      hasRealPrd && prdTitle && prdId
+        ? `Aturan Aman Promptin.Aja (proyek aktif saat ini: "${prdTitle}", prdId: ${prdId})`
+        : 'Aturan Aman Promptin.Aja (MCP Global Akun)';
+
+    return [
+      contextLine,
+      '',
+      '1. Panggil list_projects (atau GET /api/bridge/projects) terlebih dahulu untuk melihat semua proyek PRD milik akun saya.',
+      '2. Tanyakan dan minta konfirmasi saya proyek (prdId) mana yang dipilih sebelum mengambil detail atau melakukan tindakan.',
+      '3. Selalu gunakan mode BACA (list_projects, get_project, list_frames, list_canvas_feedback / GET) terlebih dahulu.',
+      '4. DESIGN-FIRST GATE: Jika diminta membuat aplikasi/desain, kerjakan Tahap 1 di Live Design Canvas (#/desain/:prdId) dengan push_canvas_frame dulu — DILARANG menulis file kode lokal sebelum saya menyetujui desain.',
+      '5. JANGAN memanggil tool/endpoint tulis lain (update_design_md, resolve_canvas_feedback, delete_canvas_frame / PUT, PATCH, DELETE) sebelum saya meminta secara eksplisit.'
+    ].join('\n');
+  }, [hasRealPrd, prdId, prdTitle]);
+
+  const designFirstPrompt = useMemo(
     () =>
-      [
-        `Aturan Aman untuk Proyek Promptin.Aja: "${prdTitle}" (prdId: ${targetPrdId})`,
-        '',
-        '- Selalu gunakan mode BACA (GET / get_project_blueprint / list_canvas_feedback) terlebih dahulu untuk memahami proyek dan kanvas.',
-        '- JANGAN memanggil endpoint tulis (POST/PUT/PATCH/DELETE) atau tool tulis (push_canvas_frame / update_design_md / resolve_canvas_feedback / delete_canvas_frame) sebelum saya meminta secara eksplisit.',
-        '- Sebelum mengirim perubahan ke kanvas, tampilkan ringkasan singkat rencana perubahan dan minta konfirmasi saya terlebih dahulu.',
-        '- Kerjakan hanya 1 perintah spesifik yang saya minta, jangan menjalankan perintah tambahan di luar instruksi.'
-      ].join('\n'),
-    [prdTitle, targetPrdId]
+      buildDesignPromptForAgent({
+        title: prdTitle,
+        prdId,
+        hasRealPrd
+      }),
+    [hasRealPrd, prdId, prdTitle]
+  );
+
+  const buildAfterAccPrompt = useMemo(
+    () =>
+      buildFullstackPromptAfterAcc({
+        title: prdTitle,
+        prdId,
+        hasRealPrd
+      }),
+    [hasRealPrd, prdId, prdTitle]
   );
 
   const activeMcpSnippet = useMemo(() => {
     if (mcpClient === 'opencode') {
       return {
         fileLabel: 'opencode.json',
-        hint: 'Salin ke file opencode.json di folder proyekmu, lalu restart OpenCode.',
+        hint: 'Salin ke file opencode.json, lalu restart OpenCode. Tidak perlu diubah per proyek.',
         code: openCodeConfigJson,
         copyKey: 'mcp-opencode',
         copyLabel: 'Salin opencode.json'
@@ -295,7 +333,7 @@ export function HarnessBridgeDialog({
     if (mcpClient === 'claude') {
       return {
         fileLabel: 'Terminal (Claude Code)',
-        hint: 'Jalankan 1 baris perintah ini di terminal, lalu verifikasi dengan claude mcp list.',
+        hint: 'Jalankan 1 baris ini sekali di terminal, lalu cek dengan claude mcp list.',
         code: claudeCodeCommand,
         copyKey: 'mcp-claude',
         copyLabel: 'Salin Perintah'
@@ -303,7 +341,7 @@ export function HarnessBridgeDialog({
     }
     return {
       fileLabel: '.cursor/mcp.json',
-      hint: 'Tempel ke .cursor/mcp.json (atau menu MCP Settings di editor lain), lalu restart editor.',
+      hint: 'Tempel ke .cursor/mcp.json (atau menu MCP editor lain), lalu restart editor.',
       code: cursorConfigJson,
       copyKey: 'mcp-cursor',
       copyLabel: 'Salin mcp.json'
@@ -313,15 +351,15 @@ export function HarnessBridgeDialog({
   const handleCreateToken = async (e: FormEvent) => {
     e.preventDefault();
     if (creating || !isAuthenticatedUser) return;
-    const cleanName = tokenName.trim() || 'Agen Lokal';
+    const cleanName = tokenName.trim() || 'OpenCode HP';
     setCreating(true);
     setTokenError(null);
     try {
-      const res = await createBridgeToken(cleanName);
+      const res = await createBridgeToken(cleanName, { scope: 'account' });
       setFreshToken(res.token);
       setTokens((prev) => [res.record, ...prev]);
       setTokenName('');
-      showToast('Token dibuat. Salin sekarang sebelum panel ditutup.');
+      showToast('Token Akun Global dibuat. Salin sekarang sebelum panel ditutup.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal membuat token.';
       setTokenError(msg);
@@ -384,7 +422,7 @@ export function HarnessBridgeDialog({
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 font-mono text-[0.6875rem] font-medium tracking-[0.06em] text-[#4338ca] uppercase">
                 <Plug size={12} aria-hidden="true" />
-                <span>HARNESS BRIDGE</span>
+                <span>HARNESS BRIDGE · MCP GLOBAL</span>
               </span>
               {liveFramesCount > 0 ? (
                 <span className="inline-flex items-center gap-1 font-mono text-[0.65rem] tracking-[0.04em] px-2 py-0.5 rounded-full bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0]">
@@ -397,19 +435,21 @@ export function HarnessBridgeDialog({
               id="harness-bridge-title"
               className="font-serif text-xl sm:text-2xl font-normal text-[#171717] mt-1 leading-tight"
             >
-              Panduan Sambung Agen AI
+              MCP Global Akun (Setup 1×)
             </h2>
-            <p className="font-sans text-xs text-[#666666] mt-1 truncate">
-              Proyek: <strong className="text-[#171717] font-medium">{prdTitle}</strong>{' '}
-              <span className="font-mono text-[0.6875rem] tracking-[0.04em] text-[#737373]">
-                ({targetPrdId})
-              </span>
+            <p className="font-sans text-xs text-[#525252] mt-1 leading-relaxed">
+              Cukup pasang sekali di OpenCode / Claude Code / Cursor. Agen otomatis bisa membaca semua PRD milik akunmu.
             </p>
+            {hasRealPrd && prdTitle && prdId ? (
+              <p className="font-mono text-[0.65rem] tracking-[0.04em] text-[#737373] mt-1 truncate">
+                Proyek aktif saat ini: <strong className="text-[#171717]">{prdTitle}</strong> ({prdId})
+              </p>
+            ) : null}
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup dialog Harness Bridge"
+            aria-label="Tutup dialog MCP Global"
             className="w-11 h-11 shrink-0 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] hover:border-[#171717] flex items-center justify-center text-[#171717] transition cursor-pointer"
           >
             <X size={16} aria-hidden="true" />
@@ -424,7 +464,7 @@ export function HarnessBridgeDialog({
                 LOGIN DIPERLUKAN
               </p>
               <p className="font-sans text-sm text-[#171717] leading-relaxed">
-                Masuk dengan akun Google, GitHub, atau Email untuk membuat token koneksi pribadi dan menyambungkan OpenCode, Claude Code, atau Cursor ke Live Design Canvas ini.
+                Masuk dengan akun Google, GitHub, atau Email untuk membuat Token Akun Global (setup 1×) yang bisa membaca seluruh PRD milikmu dari OpenCode, Claude Code, atau Cursor.
               </p>
               <button
                 type="button"
@@ -440,12 +480,6 @@ export function HarnessBridgeDialog({
             </div>
           ) : (
             <>
-              {!hasRealPrd ? (
-                <div className="bg-[#fffbeb] border border-[#fde68a] text-[#92400e] rounded-2xl p-3.5 text-xs leading-relaxed">
-                  Pilih atau buat PRD tersimpan terlebih dahulu agar agen punya ID proyek asli untuk dibaca dan dikirimi frame.
-                </div>
-              ) : null}
-
               {/* Honest Live Activity Summary */}
               <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#e5e5e5] rounded-2xl px-4 py-3">
                 <div className="min-w-0">
@@ -481,7 +515,65 @@ export function HarnessBridgeDialog({
                 </button>
               </div>
 
-              {/* STEP 1: Create Token */}
+              {/* Design-First Gate Quick Prompts */}
+              <section className="rounded-2xl border border-[#c7d2fe] bg-[#eef2ff]/65 p-4 space-y-2.5 min-w-0">
+                <div className="min-w-0">
+                  <p className="font-mono text-[0.65rem] font-semibold tracking-[0.06em] text-[#3730a3] uppercase">
+                    DESIGN-FIRST GATE · 2 TAHAP
+                  </p>
+                  <p className="font-sans text-xs text-[#1e1b4b] leading-relaxed mt-0.5">
+                    Suruh agen membuat frame di Live Design Canvas dulu dan berhenti sebelum menyentuh file kode lokal.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopy(
+                        designFirstPrompt,
+                        'design-first-prompt',
+                        'Prompt Desain Tersalin.'
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full bg-[#4338ca] text-white text-xs font-medium hover:bg-[#312e81] transition cursor-pointer"
+                  >
+                    {copiedKey === 'design-first-prompt' ? (
+                      <Check size={14} aria-hidden="true" />
+                    ) : (
+                      <Copy size={14} aria-hidden="true" />
+                    )}
+                    <span>
+                      {copiedKey === 'design-first-prompt'
+                        ? 'Prompt Desain Tersalin'
+                        : 'Salin Prompt Desain → OpenCode'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopy(
+                        buildAfterAccPrompt,
+                        'build-after-acc-prompt',
+                        'Prompt lanjut build tersalin.'
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full border border-[#c7d2fe] bg-white text-[#3730a3] text-xs font-medium hover:border-[#4338ca] transition cursor-pointer"
+                  >
+                    {copiedKey === 'build-after-acc-prompt' ? (
+                      <Check size={14} aria-hidden="true" />
+                    ) : (
+                      <Copy size={14} aria-hidden="true" />
+                    )}
+                    <span>
+                      {copiedKey === 'build-after-acc-prompt'
+                        ? 'Prompt Build Tersalin'
+                        : 'Salin Prompt Lanjut Build (Setelah ACC)'}
+                    </span>
+                  </button>
+                </div>
+              </section>
+
+              {/* STEP 1: Create Global Account Token */}
               <section className="bg-white border border-[#e5e5e5] rounded-2xl p-4 space-y-3 min-w-0">
                 <div className="flex items-start gap-2.5">
                   <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#4338ca] text-white font-mono text-xs font-semibold shrink-0 mt-0.5">
@@ -489,10 +581,10 @@ export function HarnessBridgeDialog({
                   </span>
                   <div className="min-w-0">
                     <h3 className="font-serif text-lg font-normal text-[#171717] leading-snug">
-                      Buat Token Koneksi
+                      Buat Token Akun Global
                     </h3>
                     <p className="font-sans text-xs text-[#666666] leading-relaxed mt-0.5">
-                      Token dipakai agar agen bisa mengakses proyek ini atas namamu.{' '}
+                      1 token memberi akses ke seluruh PRD milik akunmu (aman, terisolasi per akun).{' '}
                       <strong className="text-[#92400e] font-medium">
                         Jangan bagikan ke publik atau commit ke GitHub.
                       </strong>
@@ -505,10 +597,10 @@ export function HarnessBridgeDialog({
                     type="text"
                     value={tokenName}
                     onChange={(e) => setTokenName(e.target.value)}
-                    placeholder="Nama perangkat/agen (mis. OpenCode Laptop)"
+                    placeholder="Label token (mis. OpenCode HP atau Laptop)"
                     maxLength={60}
                     disabled={creating}
-                    aria-label="Nama token Harness"
+                    aria-label="Label token akun global"
                     className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] text-sm text-[#171717] placeholder:text-[#8c8c8c] focus:outline-none focus:border-[#4338ca]"
                   />
                   <button
@@ -517,7 +609,7 @@ export function HarnessBridgeDialog({
                     className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-5 rounded-full bg-[#171717] text-white text-xs sm:text-sm font-medium hover:bg-[#4338ca] transition disabled:opacity-50 shrink-0 whitespace-nowrap cursor-pointer"
                   >
                     <KeyRound size={14} aria-hidden="true" />
-                    <span>{creating ? 'Membuat…' : 'Buat Token'}</span>
+                    <span>{creating ? 'Membuat…' : 'Buat Token Global'}</span>
                   </button>
                 </form>
 
@@ -534,12 +626,12 @@ export function HarnessBridgeDialog({
                   <div className="rounded-xl border border-[#c7d2fe] bg-[#eef2ff] p-3.5 space-y-2.5 min-w-0">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-mono text-[0.6875rem] font-medium tracking-[0.06em] text-[#3730a3] uppercase">
-                        TOKEN BARU · TAMPIL 1× SAJA
+                        TOKEN GLOBAL BARU · TAMPIL 1× SAJA
                       </span>
                       <button
                         type="button"
                         onClick={() =>
-                          void handleCopy(freshToken, 'token', 'Token disalin ke papan klip.')
+                          void handleCopy(freshToken, 'token', 'Token akun global disalin.')
                         }
                         className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full bg-[#4338ca] text-white text-xs font-medium hover:bg-[#312e81] transition shrink-0 cursor-pointer"
                       >
@@ -555,7 +647,7 @@ export function HarnessBridgeDialog({
                       {freshToken}
                     </code>
                     <p className="text-xs text-[#3730a3] leading-relaxed">
-                      Salin token ini sekarang — nilai lengkapnya otomatis sudah terpasang pada contoh di Langkah 2. Setelah panel ditutup, token tidak bisa dilihat lagi.
+                      Token otomatis sudah terpasang pada contoh config di Langkah 2. Simpan sekarang karena tidak bisa dilihat lagi setelah panel ditutup.
                     </p>
                   </div>
                 ) : null}
@@ -566,11 +658,12 @@ export function HarnessBridgeDialog({
                     <p className="text-xs text-[#666666] py-1">Memuat daftar token…</p>
                   ) : tokens.length === 0 ? (
                     <p className="text-xs text-[#666666] py-1">
-                      Belum ada token aktif. Klik <strong>Buat Token</strong> di atas untuk memulai.
+                      Belum ada token aktif. Klik <strong>Buat Token Global</strong> di atas untuk memulai.
                     </p>
                   ) : (
                     tokens.map((tok) => {
                       const isConfirming = confirmRevokeId === tok.id;
+                      const isLegacyProject = tok.scope === 'project' && Boolean(tok.prdId);
                       return (
                         <div
                           key={tok.id}
@@ -582,6 +675,22 @@ export function HarnessBridgeDialog({
                                 <span className="font-sans text-xs sm:text-sm font-medium text-[#171717] truncate">
                                   {tok.name}
                                 </span>
+                                <span
+                                  className={`inline-flex items-center gap-1 font-mono text-[0.625rem] tracking-[0.04em] px-1.5 py-0.5 rounded border shrink-0 ${
+                                    isLegacyProject
+                                      ? 'bg-[#fffbeb] text-[#92400e] border-[#fde68a]'
+                                      : 'bg-[#eef2ff] text-[#3730a3] border-[#c7d2fe]'
+                                  }`}
+                                >
+                                  {isLegacyProject ? (
+                                    <span>1 Proyek</span>
+                                  ) : (
+                                    <>
+                                      <Globe2 size={10} aria-hidden="true" />
+                                      <span>Akun Global</span>
+                                    </>
+                                  )}
+                                </span>
                                 <code className="font-mono text-[0.65rem] tracking-[0.04em] text-[#525252] bg-white border border-[#e5e5e5] rounded px-1.5 py-0.5 shrink-0">
                                   {tok.prefix}
                                 </code>
@@ -590,6 +699,7 @@ export function HarnessBridgeDialog({
                                 {tok.lastUsedAt
                                   ? `Terakhir dipakai ${formatDateTime(tok.lastUsedAt)}`
                                   : 'Belum ada panggilan terdeteksi'}
+                                {isLegacyProject && tok.prdId ? ` · Terikat ${tok.prdId}` : ''}
                               </p>
                             </div>
                             <button
@@ -626,7 +736,7 @@ export function HarnessBridgeDialog({
                 </div>
               </section>
 
-              {/* STEP 2: Choose Connection Method */}
+              {/* STEP 2: One-time Global Setup */}
               <section className="bg-white border border-[#e5e5e5] rounded-2xl p-4 space-y-3.5 min-w-0">
                 <div className="flex items-start gap-2.5">
                   <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#4338ca] text-white font-mono text-xs font-semibold shrink-0 mt-0.5">
@@ -634,11 +744,10 @@ export function HarnessBridgeDialog({
                   </span>
                   <div className="min-w-0">
                     <h3 className="font-serif text-lg font-normal text-[#171717] leading-snug">
-                      Pilih Cara Sambung
+                      Pasang Config 1× Saja (Global)
                     </h3>
                     <p className="font-sans text-xs text-[#666666] leading-relaxed mt-0.5">
-                      Pilih <strong>MCP</strong> untuk koneksi otomatis yang ramah pemula, atau{' '}
-                      <strong>REST API</strong> jika ingin memanggil endpoint secara manual.
+                      Snippet di bawah tidak mengunci satu <code className="font-mono text-[#171717]">prdId</code>. Agen otomatis bisa melihat seluruh PRD akunmu lewat endpoint tunggal.
                     </p>
                   </div>
                 </div>
@@ -680,7 +789,7 @@ export function HarnessBridgeDialog({
                 {integrationTab === 'mcp' ? (
                   <div className="space-y-3 min-w-0 tab-panel-enter">
                     <p className="text-xs text-[#404040] bg-[#eef2ff]/60 border border-[#c7d2fe]/70 rounded-xl px-3 py-2.5 leading-relaxed">
-                      MCP membuat agen bisa langsung membaca konteks proyek &amp; kanvas secara otomatis lewat perintah natural, tanpa kamu perlu menyalin cURL manual.
+                      MCP membuat agen bisa langsung mendaftar semua PRD akunmu, membaca blueprint, dan melihat kanvas lewat perintah natural — tanpa menyalin cURL manual.
                     </p>
 
                     {/* Client Sub-tabs */}
@@ -758,7 +867,7 @@ export function HarnessBridgeDialog({
 
                       {!freshToken ? (
                         <p className="text-[0.72rem] text-[#737373]">
-                          Ganti <code className="font-mono text-[#171717]">pa_live_TOKEN_ANDA</code> dengan token asli dari Langkah 1 (jika baru saja membuat token, nilainya otomatis terisi).
+                          Ganti <code className="font-mono text-[#171717]">pa_live_TOKEN_ANDA</code> dengan Token Akun Global dari Langkah 1.
                         </p>
                       ) : null}
                     </div>
@@ -766,7 +875,7 @@ export function HarnessBridgeDialog({
                     {/* Exact Server MCP Tools Split: BACA vs TULIS */}
                     <div className="rounded-xl border border-[#e5e5e5] bg-[#f7f5ef] p-3 space-y-2.5 min-w-0">
                       <p className="font-mono text-[0.65rem] uppercase tracking-[0.06em] text-[#525252]">
-                        Tools MCP Tersedia di Server (POST /api/bridge/mcp)
+                        Tools MCP Tersedia (POST /api/bridge/mcp)
                       </p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div className="rounded-lg bg-white border border-[#bbf7d0] p-2.5 space-y-1">
@@ -774,13 +883,16 @@ export function HarnessBridgeDialog({
                             BACA · AMAN
                           </span>
                           <ul className="font-mono text-[0.6875rem] text-[#171717] space-y-0.5 pt-0.5">
-                            <li className="break-all">get_project_blueprint</li>
+                            <li className="break-all">list_projects</li>
+                            <li className="break-all">get_project</li>
+                            <li className="break-all">list_frames</li>
                             <li className="break-all">list_canvas_feedback</li>
+                            <li className="break-all text-[#737373]">get_project_blueprint</li>
                           </ul>
                         </div>
                         <div className="rounded-lg bg-white border border-[#fde68a] p-2.5 space-y-1">
                           <span className="inline-block font-mono text-[0.625rem] font-semibold tracking-[0.06em] text-[#92400e] bg-[#fffbeb] px-1.5 py-0.5 rounded uppercase">
-                            TULIS · UBAH KANVAS
+                            TULIS · KONFIRMASI DULU
                           </span>
                           <ul className="font-mono text-[0.6875rem] text-[#171717] space-y-0.5 pt-0.5">
                             <li className="break-all">push_canvas_frame</li>
@@ -799,7 +911,7 @@ export function HarnessBridgeDialog({
                       <code className="font-mono text-[#171717] break-all">
                         Authorization: Bearer pa_live_...
                       </code>
-                      . Endpoint dipisah antara mode <strong>BACA</strong> (aman) dan <strong>TULIS</strong> (mengubah kanvas/dokumen).
+                      . Mulai dari <code className="font-mono text-[#171717]">GET /api/bridge/projects</code> untuk mengambil daftar proyek akunmu.
                     </p>
 
                     {/* READ Endpoints */}
@@ -912,7 +1024,7 @@ export function HarnessBridgeDialog({
                         <span>Tempel &ldquo;Aturan Aman untuk Agen&rdquo;</span>
                       </h3>
                       <p className="font-sans text-xs text-[#666666] leading-relaxed mt-0.5">
-                        Kirim pesan ini di awal chat OpenCode, Claude Code, atau Cursor agar agen tidak mengubah kanvas tanpa izinmu.
+                        Minta agen memanggil <code className="font-mono text-[#171717]">list_projects</code> dulu, konfirmasi proyek, dan jangan ubah kanvas tanpa izinmu.
                       </p>
                     </div>
                   </div>
@@ -945,7 +1057,7 @@ export function HarnessBridgeDialog({
                 <p className="flex items-start gap-1.5 text-[0.72rem] text-[#92400e] bg-[#fffbeb] border border-[#fde68a] rounded-xl px-3 py-2 leading-relaxed">
                   <AlertTriangle size={13} className="shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
-                    Aturan ini membantu memandu agen eksternal agar selalu konfirmasi dulu sebelum memanggil endpoint tulis.
+                    Token akun global hanya dapat mengakses PRD milik akunmu sendiri; permintaan lintas akun otomatis ditolak server (403).
                   </span>
                 </p>
               </section>
@@ -957,16 +1069,15 @@ export function HarnessBridgeDialog({
                 </h3>
                 <ol className="list-decimal list-inside space-y-1.5 font-sans text-xs text-[#404040] leading-relaxed">
                   <li>
-                    <strong>Restart agen</strong> setelah menyimpan file konfigurasi (atau jalankan{' '}
+                    <strong>Restart agen</strong> setelah menyimpan config (atau jalankan{' '}
                     <code className="font-mono text-[#171717]">claude mcp list</code> di terminal).
                   </li>
                   <li>
-                    Minta agen <strong>membaca judul proyek</strong> dengan mode baca saja (contoh:
-                    &ldquo;Panggil <code className="font-mono text-[#171717]">get_project_blueprint</code> untuk{' '}
-                    <code className="font-mono text-[#171717] break-all">{targetPrdId}</code> tanpa mengubah apa pun&rdquo;).
+                    Minta agen memanggil <code className="font-mono text-[#171717]">list_projects</code>{' '}
+                    untuk melihat daftar PRD akunmu (mode baca saja).
                   </li>
                   <li>
-                    Klik <strong>Segarkan</strong> di atas — jika berhasil, status panggilan terakhir dan frame/aktivitas akan muncul tanpa error.
+                    Klik <strong>Segarkan</strong> di atas — waktu panggilan terakhir asli dari server akan muncul tanpa error.
                   </li>
                 </ol>
               </section>

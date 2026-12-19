@@ -3,8 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import type {
+  BridgeAuthContext,
   BridgeProjectDto,
+  BridgeProjectSummaryDto,
   BridgeTokenRecord,
+  BridgeTokenScope,
   CanvasFeedbackRecord,
   CanvasFeedbackStatus,
   CanvasFrameKind,
@@ -17,6 +20,7 @@ import type {
   PublicCanvasFeedbackDto,
   PublicCanvasFrameDto
 } from '../types.js';
+import { ensureDesignFirstGate } from './design-first-gate.js';
 import { getAdminFirestore } from './firebase-auth.js';
 
 export const BRIDGE_TOKEN_PREFIX = 'pa_live_';
@@ -123,11 +127,49 @@ export function generateBridgeToken(): {
   return { rawToken, prefix, tokenHash };
 }
 
+function normalizeTokenScope(rawScope: unknown, rawPrdId: unknown): {
+  scope: BridgeTokenScope;
+  prdId: string | null;
+} {
+  const cleanPrdId =
+    typeof rawPrdId === 'string' && rawPrdId.trim() ? rawPrdId.trim() : null;
+  if (rawScope === 'project') {
+    return { scope: 'project', prdId: cleanPrdId };
+  }
+  if (rawScope === 'account') {
+    return { scope: 'account', prdId: null };
+  }
+  // Backward compatibility: legacy tokens with prdId stay bound to that single project
+  if (cleanPrdId) {
+    return { scope: 'project', prdId: cleanPrdId };
+  }
+  return { scope: 'account', prdId: null };
+}
+
+export function assertBridgeTokenPrdScope(
+  auth: BridgeAuthContext,
+  prdId: string
+): BridgeServiceResult<true> {
+  if (auth.scope === 'project') {
+    if (!auth.prdId || auth.prdId !== prdId) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Token lama ini dibatasi hanya untuk 1 proyek PRD. Buat Token Akun Global untuk mengakses seluruh proyek milik akun Anda.'
+      };
+    }
+  }
+  return { ok: true, data: true };
+}
+
 export function toPublicBridgeToken(record: BridgeTokenRecord): PublicBridgeTokenDto {
+  const normalized = normalizeTokenScope(record.scope, record.prdId);
   return {
     id: record.id,
     name: record.name,
     prefix: record.prefix,
+    scope: normalized.scope,
+    prdId: normalized.prdId,
     createdAt: record.createdAt,
     lastUsedAt: record.lastUsedAt ?? null
   };
@@ -361,6 +403,8 @@ export function synthesizeBridgeProjectDocs(
     .join('\n\n');
   const prdMarkdown = prdBody ? `${prdHeader}\n${prdBody}\n` : prdHeader;
 
+  const prdId = typeof prdData.id === 'string' && prdData.id.trim() ? prdData.id.trim() : null;
+
   const trimmedCustomDesign = typeof customDesignMd === 'string' ? customDesignMd.trim() : '';
   if (trimmedCustomDesign) {
     return {
@@ -371,7 +415,7 @@ export function synthesizeBridgeProjectDocs(
       updatedAt,
       sections,
       prdMarkdown,
-      designMarkdown: trimmedCustomDesign
+      designMarkdown: ensureDesignFirstGate(trimmedCustomDesign, { title, prdId })
     };
   }
 
@@ -379,7 +423,7 @@ export function synthesizeBridgeProjectDocs(
   const flowSec = sections.find((s) => s.id === 'alur')?.content || '';
   const featuresSec = sections.find((s) => s.id === 'fitur')?.content || '';
 
-  const designMarkdown =
+  const rawDesignMarkdown =
     `# DESIGN.md · ${title}\n\n` +
     `> Panduan sistem desain antarmuka untuk **${title}** (${typeLabel}, PRD versi ${currentVersion}).\n\n` +
     `## 1. Konteks Produk\n\n${summarySec}\n\n` +
@@ -397,7 +441,7 @@ export function synthesizeBridgeProjectDocs(
     updatedAt,
     sections,
     prdMarkdown,
-    designMarkdown
+    designMarkdown: ensureDesignFirstGate(rawDesignMarkdown, { title, prdId })
   };
 }
 
@@ -451,12 +495,15 @@ function mapDocToTokenRecord(id: string, data: Record<string, unknown>): BridgeT
   ) {
     return null;
   }
+  const normalized = normalizeTokenScope(data.scope, data.prdId);
   return {
     id,
     uid: data.uid,
     name: data.name,
     prefix: data.prefix,
     tokenHash: data.tokenHash,
+    scope: normalized.scope,
+    prdId: normalized.prdId,
     createdAt: data.createdAt,
     lastUsedAt: typeof data.lastUsedAt === 'string' ? data.lastUsedAt : null
   };
@@ -483,11 +530,26 @@ export async function listBridgeTokensForUser(uid: string): Promise<PublicBridge
 
 export async function createBridgeTokenForUser(
   uid: string,
-  rawName: unknown
+  rawName: unknown,
+  options?: { scope?: BridgeTokenScope; prdId?: string | null }
 ): Promise<BridgeServiceResult<{ token: string; record: PublicBridgeTokenDto }>> {
   const nameCheck = validateTokenName(rawName);
   if (!nameCheck.ok) {
     return { ok: false, status: 400, error: nameCheck.error };
+  }
+
+  const scope: BridgeTokenScope = options?.scope === 'project' ? 'project' : 'account';
+  let boundPrdId: string | null = null;
+  if (scope === 'project') {
+    const candidatePrdId = typeof options?.prdId === 'string' ? options.prdId.trim() : '';
+    if (!isValidBridgeDocId(candidatePrdId)) {
+      return { ok: false, status: 400, error: 'ID proyek PRD wajib valid untuk token proyek.' };
+    }
+    const owned = await loadOwnedPrdDoc(candidatePrdId, uid);
+    if (!owned.ok) {
+      return owned;
+    }
+    boundPrdId = candidatePrdId;
   }
 
   const existing = await listBridgeTokensForUser(uid);
@@ -509,6 +571,8 @@ export async function createBridgeTokenForUser(
     name: nameCheck.value,
     prefix,
     tokenHash,
+    scope,
+    prdId: boundPrdId,
     createdAt,
     lastUsedAt: null
   };
@@ -568,7 +632,7 @@ export async function revokeBridgeTokenForUser(
 
 export async function verifyBridgeToken(
   rawToken: string
-): Promise<{ tokenId: string; uid: string } | null> {
+): Promise<BridgeAuthContext | null> {
   if (
     typeof rawToken !== 'string' ||
     !rawToken.startsWith(BRIDGE_TOKEN_PREFIX) ||
@@ -605,7 +669,13 @@ export async function verifyBridgeToken(
       // Ignore non-critical lastUsedAt timestamp update failure
     }
 
-    return { tokenId: mapped.id, uid: mapped.uid };
+    const normalized = normalizeTokenScope(mapped.scope, mapped.prdId);
+    return {
+      tokenId: mapped.id,
+      uid: mapped.uid,
+      scope: normalized.scope,
+      prdId: normalized.prdId
+    };
   }
 
   const list = readTokenFallbackStore();
@@ -613,7 +683,13 @@ export async function verifyBridgeToken(
   if (!matched) return null;
   matched.lastUsedAt = nowIso;
   writeTokenFallbackStore(list);
-  return { tokenId: matched.id, uid: matched.uid };
+  const normalized = normalizeTokenScope(matched.scope, matched.prdId);
+  return {
+    tokenId: matched.id,
+    uid: matched.uid,
+    scope: normalized.scope,
+    prdId: normalized.prdId
+  };
 }
 
 function mapDocToCanvasFrame(id: string, prdId: string, data: Record<string, unknown>): CanvasFrameRecord | null {
@@ -727,6 +803,108 @@ export async function getBridgeProject(
       frames
     }
   };
+}
+
+function coerceIsoTimestamp(value: unknown): string {
+  if (typeof value === 'string' && value.trim()) return value;
+  if (value && typeof (value as { toDate?: () => Date }).toDate === 'function') {
+    try {
+      return (value as { toDate: () => Date }).toDate().toISOString();
+    } catch {
+      return new Date().toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
+export async function listBridgeProjectsForUser(
+  uid: string,
+  options?: { allowedPrdId?: string | null }
+): Promise<BridgeServiceResult<BridgeProjectSummaryDto[]>> {
+  const db = getAdminFirestore();
+  if (!db) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Firestore Admin SDK belum dikonfigurasi di server.'
+    };
+  }
+
+  const docsToSummarize: Array<{ id: string; data: Record<string, unknown> }> = [];
+  if (options?.allowedPrdId) {
+    const owned = await loadOwnedPrdDoc(options.allowedPrdId, uid);
+    if (!owned.ok) return owned;
+    docsToSummarize.push({ id: options.allowedPrdId, data: owned.data.prdData });
+  } else {
+    const snap = await db.collection('prds').where('ownerAnonId', '==', uid).limit(50).get();
+    for (const docSnap of snap.docs) {
+      docsToSummarize.push({ id: docSnap.id, data: docSnap.data() ?? {} });
+    }
+  }
+
+  const summaries: BridgeProjectSummaryDto[] = await Promise.all(
+    docsToSummarize.map(async ({ id, data }) => {
+      let frameCount = 0;
+      try {
+        const countSnap = await db.collection('prds').doc(id).collection('canvasFrames').count().get();
+        const rawCount = countSnap.data()?.count;
+        if (typeof rawCount === 'number' && Number.isFinite(rawCount)) {
+          frameCount = rawCount;
+        }
+      } catch {
+        frameCount = 0;
+      }
+
+      const projectType: ProjectTypeId =
+        typeof data.projectType === 'string' && VALID_PROJECT_TYPES.has(data.projectType as ProjectTypeId)
+          ? (data.projectType as ProjectTypeId)
+          : 'web-crud';
+
+      return {
+        prdId: id,
+        id,
+        title: typeof data.title === 'string' && data.title.trim() ? data.title.trim() : 'PRD Tanpa Judul',
+        projectType,
+        currentVersion:
+          typeof data.currentVersion === 'number' && Number.isFinite(data.currentVersion)
+            ? data.currentVersion
+            : 1,
+        updatedAt: coerceIsoTimestamp(data.updatedAt || data.createdAt),
+        mode: 'prd',
+        frameCount
+      };
+    })
+  );
+
+  summaries.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  return { ok: true, data: summaries };
+}
+
+export async function listBridgeFramesForProject(
+  prdId: string,
+  uid: string
+): Promise<BridgeServiceResult<{ prdId: string; frames: PublicCanvasFrameDto[] }>> {
+  const owned = await loadOwnedPrdDoc(prdId, uid);
+  if (!owned.ok) return owned;
+
+  const db = getAdminFirestore()!;
+  const framesSnap = await db
+    .collection('prds')
+    .doc(prdId)
+    .collection('canvasFrames')
+    .limit(MAX_FRAMES_PER_PRD)
+    .get();
+
+  const frames: PublicCanvasFrameDto[] = [];
+  for (const frameDoc of framesSnap.docs) {
+    const mapped = mapDocToCanvasFrame(frameDoc.id, prdId, frameDoc.data());
+    if (mapped) {
+      frames.push(toPublicCanvasFrame(mapped));
+    }
+  }
+  frames.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+  return { ok: true, data: { prdId, frames } };
 }
 
 export async function saveBridgeDesignDoc(
@@ -1099,13 +1277,66 @@ export async function deleteBridgeFeedback(
 
 export const MCP_TOOLS: McpToolDefinition[] = [
   {
-    name: 'get_project_blueprint',
+    name: 'list_projects',
     description:
-      'Ambil blueprint proyek PRD (prdMarkdown, designMarkdown, metadata, dan daftar frame canvas aktif).',
+      'BACA (aman): Daftar seluruh proyek PRD milik akun pemilik token (prdId, title, updatedAt, projectType, frameCount). Panggil tool ini lebih dulu untuk mengetahui proyek yang tersedia.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'get_project',
+    description:
+      'BACA (aman): Ambil isi PRD.md, DESIGN.md, metadata, dan daftar frame aktif untuk satu proyek PRD milik akun (wajib prdId).',
     inputSchema: {
       type: 'object',
       properties: {
-        prdId: { type: 'string', description: 'ID proyek PRD dari URL #/desain/:prdId' }
+        prdId: { type: 'string', description: 'ID proyek PRD dari hasil list_projects' }
+      },
+      required: ['prdId'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'list_frames',
+    description:
+      'BACA (aman): Ambil daftar frame Live Design Canvas milik satu proyek PRD (wajib prdId).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prdId: { type: 'string', description: 'ID proyek PRD dari hasil list_projects' }
+      },
+      required: ['prdId'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'get_project_blueprint',
+    description:
+      'BACA (aman, alias get_project): Ambil blueprint proyek PRD (prdMarkdown, designMarkdown, metadata, dan daftar frame canvas aktif).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prdId: { type: 'string', description: 'ID proyek PRD dari hasil list_projects atau URL #/desain/:prdId' }
+      },
+      required: ['prdId'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'list_canvas_feedback',
+    description: 'BACA (aman): Baca antrean catatan revisi yang ditulis pengguna di Live Design Canvas.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prdId: { type: 'string', description: 'ID proyek PRD' },
+        status: {
+          type: 'string',
+          enum: ['open', 'resolved', 'all'],
+          description: 'Filter status catatan revisi (default: open)'
+        }
       },
       required: ['prdId'],
       additionalProperties: false
@@ -1114,7 +1345,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'push_canvas_frame',
     description:
-      'Kirim atau perbarui 1 frame UI/UX HTML (maks. 150 KB) ke Live Design Canvas secara real-time.',
+      'TULIS (mengubah kanvas): Kirim atau perbarui 1 frame UI/UX HTML (maks. 150 KB) ke Live Design Canvas. HANYA panggil jika pengguna meminta secara eksplisit dan sudah mengonfirmasi rencana perubahan.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1136,7 +1367,8 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'delete_canvas_frame',
-    description: 'Hapus 1 frame UI/UX milik proyek dari Live Design Canvas.',
+    description:
+      'TULIS (hapus permanen): Hapus 1 frame UI/UX dari Live Design Canvas. HANYA panggil jika pengguna meminta secara eksplisit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1148,25 +1380,9 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
-    name: 'list_canvas_feedback',
-    description: 'Baca antrean catatan revisi yang ditulis pengguna di Live Design Canvas.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        prdId: { type: 'string', description: 'ID proyek PRD' },
-        status: {
-          type: 'string',
-          enum: ['open', 'resolved', 'all'],
-          description: 'Filter status catatan revisi (default: open)'
-        }
-      },
-      required: ['prdId'],
-      additionalProperties: false
-    }
-  },
-  {
     name: 'resolve_canvas_feedback',
-    description: 'Tandai catatan revisi sebagai resolved setelah frame diperbarui.',
+    description:
+      'TULIS (ubah status revisi): Tandai catatan revisi sebagai resolved/open. HANYA panggil jika pengguna meminta secara eksplisit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1185,7 +1401,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'update_design_md',
     description:
-      'Simpan dan sinkronkan balik DESIGN.md yang sudah disempurnakan agent ke tab DESIGN.md proyek (maks. 100 KB).',
+      'TULIS (timpa DESIGN.md): Simpan DESIGN.md yang diperbarui ke proyek (maks. 100 KB). HANYA panggil jika pengguna meminta secara eksplisit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1201,38 +1417,61 @@ export const MCP_TOOLS: McpToolDefinition[] = [
 export type McpToolExecutor = (
   uid: string,
   toolName: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  auth?: BridgeAuthContext
 ) => Promise<BridgeServiceResult<unknown>>;
 
-export const defaultMcpToolExecutor: McpToolExecutor = async (uid, toolName, args) => {
+export const defaultMcpToolExecutor: McpToolExecutor = async (uid, toolName, args, auth) => {
+  const effectiveAuth: BridgeAuthContext = auth ?? {
+    tokenId: 'direct',
+    uid,
+    scope: 'account',
+    prdId: null
+  };
+
+  if (toolName === 'list_projects') {
+    const allowedPrdId = effectiveAuth.scope === 'project' ? effectiveAuth.prdId : null;
+    const res = await listBridgeProjectsForUser(effectiveAuth.uid, { allowedPrdId });
+    if (!res.ok) return res;
+    return { ok: true, data: { projects: res.data } };
+  }
+
   const prdId = typeof args.prdId === 'string' ? args.prdId.trim() : '';
   if (!prdId) {
     return { ok: false, status: 400, error: 'Argumen prdId wajib diisi.' };
   }
 
+  const scopeCheck = assertBridgeTokenPrdScope(effectiveAuth, prdId);
+  if (!scopeCheck.ok) {
+    return scopeCheck;
+  }
+
   switch (toolName) {
+    case 'get_project':
     case 'get_project_blueprint':
-      return getBridgeProject(prdId, uid);
+      return getBridgeProject(prdId, effectiveAuth.uid);
+    case 'list_frames':
+      return listBridgeFramesForProject(prdId, effectiveAuth.uid);
     case 'push_canvas_frame':
-      return upsertBridgeCanvasFrame(prdId, uid, args);
+      return upsertBridgeCanvasFrame(prdId, effectiveAuth.uid, args);
     case 'delete_canvas_frame': {
       const frameId = typeof args.frameId === 'string' ? args.frameId.trim() : '';
-      return deleteBridgeCanvasFrame(prdId, uid, frameId);
+      return deleteBridgeCanvasFrame(prdId, effectiveAuth.uid, frameId);
     }
     case 'list_canvas_feedback': {
       const rawStatus = args.status;
       const statusFilter: 'open' | 'resolved' | 'all' =
         rawStatus === 'resolved' || rawStatus === 'all' ? rawStatus : 'open';
-      return listBridgeFeedback(prdId, uid, statusFilter);
+      return listBridgeFeedback(prdId, effectiveAuth.uid, statusFilter);
     }
     case 'resolve_canvas_feedback': {
       const feedbackId = typeof args.feedbackId === 'string' ? args.feedbackId.trim() : '';
       const nextStatus: CanvasFeedbackStatus = args.status === 'open' ? 'open' : 'resolved';
-      return updateBridgeFeedbackStatus(prdId, uid, feedbackId, nextStatus);
+      return updateBridgeFeedbackStatus(prdId, effectiveAuth.uid, feedbackId, nextStatus);
     }
     case 'update_design_md': {
       const content = args.designMarkdown ?? args.content ?? args.markdown;
-      return saveBridgeDesignDoc(prdId, uid, content, 'agent');
+      return saveBridgeDesignDoc(prdId, effectiveAuth.uid, content, 'agent');
     }
     default:
       return { ok: false, status: 404, error: `Tool MCP "${toolName}" tidak dikenali.` };
@@ -1245,10 +1484,15 @@ export interface McpJsonRpcResponse {
 }
 
 export async function handleBridgeMcpJsonRpc(
-  uid: string,
+  uidOrAuth: string | BridgeAuthContext,
   rawPayload: unknown,
   executor: McpToolExecutor = defaultMcpToolExecutor
 ): Promise<McpJsonRpcResponse> {
+  const auth: BridgeAuthContext =
+    typeof uidOrAuth === 'string'
+      ? { tokenId: 'direct', uid: uidOrAuth, scope: 'account', prdId: null }
+      : uidOrAuth;
+  const uid = auth.uid;
   if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
     return {
       statusCode: 400,
@@ -1350,7 +1594,7 @@ export async function handleBridgeMcpJsonRpc(
       };
     }
 
-    const outcome = await executor(uid, toolName, args);
+    const outcome = await executor(uid, toolName, args, auth);
     if (!outcome.ok) {
       return {
         statusCode: 200,

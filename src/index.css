@@ -10778,17 +10778,77 @@ body:has(.spatial-canvas-overlay) .toast {
   background: #ffffff;
   box-shadow: 0 12px 34px rgba(23, 23, 23, 0.055);
   overflow: hidden;
-  transition: opacity 0.45s var(--ease), transform 0.55s var(--ease);
+  transform-origin: 50% 45%;
+  transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .spatial-frame.is-pending .spatial-frame__body {
   opacity: 0;
-  transform: translate3d(0, 14px, 0) scale(0.985);
+  transform: translate3d(0, 14px, 0) scale(0.95);
 }
 
 .spatial-frame.is-revealed .spatial-frame__body {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
+}
+
+@keyframes spatialFrameScaleIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.93);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes spatialFrameScaleUpdate {
+  0% {
+    opacity: 0.92;
+    transform: scale(0.965);
+    box-shadow: 0 0 0 0 rgba(67, 56, 202, 0.26), 0 12px 34px rgba(23, 23, 23, 0.055);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(1.012);
+    box-shadow: 0 0 0 8px rgba(67, 56, 202, 0), 0 16px 38px rgba(67, 56, 202, 0.11);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 12px 34px rgba(23, 23, 23, 0.055);
+  }
+}
+
+@keyframes spatialFrameScaleUpdateAlt {
+  0% {
+    opacity: 0.92;
+    transform: scale(0.965);
+    box-shadow: 0 0 0 0 rgba(67, 56, 202, 0.26), 0 12px 34px rgba(23, 23, 23, 0.055);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(1.012);
+    box-shadow: 0 0 0 8px rgba(67, 56, 202, 0), 0 16px 38px rgba(67, 56, 202, 0.11);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 12px 34px rgba(23, 23, 23, 0.055);
+  }
+}
+
+.spatial-frame.is-entering .spatial-frame__body {
+  animation: spatialFrameScaleIn 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.spatial-frame.is-updating .spatial-frame__body {
+  animation: spatialFrameScaleUpdate 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.spatial-frame.is-updating-alt .spatial-frame__body {
+  animation: spatialFrameScaleUpdateAlt 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .spatial-frame__device {

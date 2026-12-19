@@ -1,4 +1,6 @@
 import {
+  Check,
+  Copy,
   Eye,
   FileCode,
   FileText,
@@ -10,6 +12,12 @@ import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
 import { useWorkspaceMode } from '../hooks/useWorkspaceMode';
 import { copyText, downloadMarkdownFile } from '../lib/clipboard';
+import {
+  buildDesignPromptForAgent,
+  buildFullstackPromptAfterAcc,
+  ensureAgentsDesignFirstGate,
+  ensureDesignFirstGate
+} from '../lib/design-first-gate';
 import {
   buildExportDoc,
   buildSampleDesignCanvasHtml,
@@ -125,6 +133,7 @@ export function ExportDialog({
   const [canvasRevision, setCanvasRevision] = useState('');
   const [canvasLoading, setCanvasLoading] = useState(false);
   const [canvasError, setCanvasError] = useState<string | null>(null);
+  const [copiedPromptKey, setCopiedPromptKey] = useState<'design' | 'build' | null>(null);
 
   // Reset generated docs & canvas when switching to a different PRD or version
   useEffect(() => {
@@ -211,6 +220,7 @@ export function ExportDialog({
         sections,
         stylePreset: presetToApply,
         direction: directionToApply,
+        prdId: prd.sample ? undefined : prd.id,
         slotId: activeSlotId
       });
 
@@ -224,7 +234,10 @@ export function ExportDialog({
         filename: res?.filename || base.filename,
         label: base.label,
         description: base.description,
-        content: res?.content?.trim() || base.content
+        content: ensureDesignFirstGate(res?.content?.trim() || base.content, {
+          title: prd.title,
+          prdId: prd.id
+        })
       };
 
       setGeneratedDocs((prev) => ({ ...prev, design: newDoc }));
@@ -315,6 +328,7 @@ export function ExportDialog({
         title: prd.title,
         projectType: prd.projectType,
         sections,
+        prdId: prd.sample ? undefined : prd.id,
         slotId: activeSlotId
       });
 
@@ -324,7 +338,7 @@ export function ExportDialog({
         filename: res?.filename || base.filename,
         label: base.label,
         description: base.description,
-        content: res?.content?.trim() || base.content
+        content: ensureAgentsDesignFirstGate(res?.content?.trim() || base.content, prd.id)
       };
 
       setGeneratedDocs((prev) => ({ ...prev, [kind]: newDoc }));
@@ -380,6 +394,34 @@ export function ExportDialog({
   const handleDownloadDesignDoc = () => {
     downloadMarkdownFile(designSummaryDoc.filename, designSummaryDoc.content);
     showToast(`${designSummaryDoc.filename} diunduh.`);
+  };
+
+  const handleCopyGatePrompt = (mode: 'design' | 'build') => {
+    const text =
+      mode === 'design'
+        ? buildDesignPromptForAgent({
+            title: prd.title,
+            prdId: prd.id,
+            hasRealPrd: !prd.sample
+          })
+        : buildFullstackPromptAfterAcc({
+            title: prd.title,
+            prdId: prd.id,
+            hasRealPrd: !prd.sample
+          });
+    copyText(text)
+      .then(() => {
+        setCopiedPromptKey(mode);
+        showToast(
+          mode === 'design' ? 'Prompt Desain Tersalin.' : 'Prompt lanjut build tersalin.'
+        );
+        window.setTimeout(() => {
+          setCopiedPromptKey((curr) => (curr === mode ? null : curr));
+        }, 1800);
+      })
+      .catch(() => {
+        showToast('Gagal menyalin prompt otomatis.');
+      });
   };
 
   const handleCopyCanvasHtml = () => {
@@ -629,6 +671,47 @@ export function ExportDialog({
                   <p className="export-note" id="export-desc">
                     {doc.description}
                   </p>
+                )}
+                {active === 'design' && (
+                  <div className="mb-3 rounded-xl border border-[#c7d2fe] bg-[#eef2ff]/65 p-3 space-y-2">
+                    <p className="font-sans text-xs text-[#1e1b4b] leading-relaxed">
+                      <strong>Design-First Gate:</strong> Salin prompt agar agen merancang frame di Live Design Canvas dulu dan berhenti meminta ACC sebelum menulis file lokal.
+                    </p>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyGatePrompt('design')}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full bg-[#4338ca] text-white text-xs font-medium hover:bg-[#312e81] transition cursor-pointer"
+                      >
+                        {copiedPromptKey === 'design' ? (
+                          <Check size={14} aria-hidden="true" />
+                        ) : (
+                          <Copy size={14} aria-hidden="true" />
+                        )}
+                        <span>
+                          {copiedPromptKey === 'design'
+                            ? 'Prompt Desain Tersalin'
+                            : 'Salin Prompt Desain → OpenCode'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyGatePrompt('build')}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full border border-[#c7d2fe] bg-white text-[#3730a3] text-xs font-medium hover:border-[#4338ca] transition cursor-pointer"
+                      >
+                        {copiedPromptKey === 'build' ? (
+                          <Check size={14} aria-hidden="true" />
+                        ) : (
+                          <Copy size={14} aria-hidden="true" />
+                        )}
+                        <span>
+                          {copiedPromptKey === 'build'
+                            ? 'Prompt Build Tersalin'
+                            : 'Salin Prompt Lanjut Build (Setelah ACC)'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
                 )}
                 <pre
                   className="export-preview"

@@ -340,8 +340,8 @@ export function buildExportAgentsMessages(
       role: 'system',
       content:
         `Kamu menyusun file ${filename} berbahasa Indonesia sebagai panduan kerja AI coding tool berdasarkan PRD. ` +
-        'Sertakan aturan wajib, ringkasan proyek, fitur Must, batasan Out of scope, tech stack, serta alur kerja bertahap. ' +
-        'Jangan mengarang perintah CLI/skrip yang tidak ada di PRD. ' +
+        'Sertakan aturan wajib, alur Design-First Gate 2 tahap (Tahap 1: jika MCP Promptin.Aja terhubung, panggil get_project / list_frames lalu kirim frame ke Live Design Canvas memakai push_canvas_frame dan BERHENTI sebelum menulis file lokal; Tahap 2: setelah ACC pengguna, baca list_frames & list_canvas_feedback lalu build fullstack), ringkasan proyek, fitur Must, batasan Out of scope, tech stack, serta alur kerja bertahap. ' +
+        'Jangan mengarang perintah CLI/skrip atau nama tool MCP yang tidak ada di atas. ' +
         'Kembalikan HANYA JSON valid: { "content": "isi markdown lengkap" }.' +
         UNTRUSTED_DATA_RULE +
         skillContext
@@ -402,6 +402,7 @@ export function buildExportDesignMessages(params: {
       content:
         'Kamu adalah product designer dan design-system architect senior untuk Promptin.Aja. ' +
         'Susun file DESIGN.md berbahasa Indonesia yang konkret, konsisten, dan siap dipakai sebagai panduan visual oleh AI coding tools (vibe coding) berdasarkan PRD proyek ini. ' +
+        'Bagian awal wajib mengikuti prinsip DESIGN-FIRST GATE 2 tahap (Tahap 1: agen merancang frame ke Live Design Canvas via MCP get_project & push_canvas_frame tanpa menyentuh file lokal lalu berhenti meminta ACC; Tahap 2: build fullstack lokal setelah ACC pengguna). ' +
         'Wajib mencakup bagian-bagian berikut dengan nilai konkret (bukan deskripsi abstrak):\n' +
         '1. Ringkasan Gaya & Prinsip Visual (arah visual, kepribadian antarmuka, dan hierarki informasi)\n' +
         '2. Palet Warna (tabel token dengan kode HEX pasti untuk latar utama, latar permukaan/kartu, teks utama, teks sekunder, border, aksen utama, dan status sukses/peringatan/error beserta aturan kontras)\n' +

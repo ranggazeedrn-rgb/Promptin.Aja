@@ -6,6 +6,7 @@ import {
   MAX_FEEDBACK_MESSAGE_CHARS,
   MAX_HARNESS_FRAME_HTML_BYTES,
   MCP_TOOLS,
+  assertBridgeTokenPrdScope,
   computePreviousHtmlForFrame,
   createBridgeTokenForUser,
   generateBridgeToken,
@@ -111,6 +112,42 @@ test('toPublicBridgeToken and toPublicCanvasFrame strip internal fields', () => 
   });
   assert.equal('tokenHash' in publicToken, false);
   assert.equal('uid' in publicToken, false);
+  assert.equal(publicToken.scope, 'account');
+  assert.equal(publicToken.prdId, null);
+
+  const legacyPublic = toPublicBridgeToken({
+    id: 'bt_legacy',
+    uid: 'user-123',
+    name: 'Legacy Project Token',
+    prefix: 'pa_live_legacy...',
+    tokenHash: 'secret-sha256-hash',
+    prdId: 'prd-old-1',
+    createdAt: '2026-12-18T00:00:00.000Z',
+    lastUsedAt: null
+  });
+  assert.equal(legacyPublic.scope, 'project');
+  assert.equal(legacyPublic.prdId, 'prd-old-1');
+
+  const accountScopeOk = assertBridgeTokenPrdScope(
+    { tokenId: 'bt_1', uid: 'u1', scope: 'account', prdId: null },
+    'prd-any'
+  );
+  assert.equal(accountScopeOk.ok, true);
+
+  const projectScopeOk = assertBridgeTokenPrdScope(
+    { tokenId: 'bt_2', uid: 'u1', scope: 'project', prdId: 'prd-allowed' },
+    'prd-allowed'
+  );
+  assert.equal(projectScopeOk.ok, true);
+
+  const projectScopeDenied = assertBridgeTokenPrdScope(
+    { tokenId: 'bt_2', uid: 'u1', scope: 'project', prdId: 'prd-allowed' },
+    'prd-other'
+  );
+  assert.equal(projectScopeDenied.ok, false);
+  if (!projectScopeDenied.ok) {
+    assert.equal(projectScopeDenied.status, 403);
+  }
 
   const publicFrame = toPublicCanvasFrame({
     id: 'mobile-home',
@@ -145,13 +182,22 @@ test('synthesizeBridgeProjectDocs generates PRD & DESIGN markdown cleanly', () =
     null
   );
   assert.ok(docs.prdMarkdown.includes('# Kasir Warung Pintar'));
+  assert.ok(docs.designMarkdown.includes('DESIGN-FIRST GATE'));
+  assert.ok(docs.designMarkdown.includes('get_project'));
+  assert.ok(docs.designMarkdown.includes('push_canvas_frame'));
   assert.ok(docs.designMarkdown.includes('# DESIGN.md · Kasir Warung Pintar'));
+  assert.ok(
+    docs.designMarkdown.indexOf('DESIGN-FIRST GATE') <
+      docs.designMarkdown.indexOf('# DESIGN.md · Kasir Warung Pintar')
+  );
 
   const customDocs = synthesizeBridgeProjectDocs(
-    { title: 'Kasir Warung Pintar', projectType: 'mobile-app', sections: [] },
+    { id: 'prd-warung-1', title: 'Kasir Warung Pintar', projectType: 'mobile-app', sections: [] },
     '# DESIGN.md Custom\nPalet #4338CA'
   );
-  assert.equal(customDocs.designMarkdown, '# DESIGN.md Custom\nPalet #4338CA');
+  assert.ok(customDocs.designMarkdown.includes('DESIGN-FIRST GATE'));
+  assert.ok(customDocs.designMarkdown.includes('prd-warung-1'));
+  assert.ok(customDocs.designMarkdown.endsWith('# DESIGN.md Custom\nPalet #4338CA'));
 });
 
 test('bridge token create, list, verify, ownership, and revoke lifecycle works end-to-end', async () => {
@@ -165,6 +211,8 @@ test('bridge token create, list, verify, ownership, and revoke lifecycle works e
   try {
     assert.ok(created.data.token.startsWith(BRIDGE_TOKEN_PREFIX));
     assert.equal(created.data.record.name, 'OpenCode Test');
+    assert.equal(created.data.record.scope, 'account');
+    assert.equal(created.data.record.prdId, null);
 
     const listA = await listBridgeTokensForUser(uidA);
     assert.equal(listA.length, 1);
@@ -173,6 +221,7 @@ test('bridge token create, list, verify, ownership, and revoke lifecycle works e
     const verified = await verifyBridgeToken(created.data.token);
     assert.ok(verified);
     assert.equal(verified?.uid, uidA);
+    assert.equal(verified?.scope, 'account');
 
     const badVerify = await verifyBridgeToken('pa_live_invalid_token_value_12345');
     assert.equal(badVerify, null);
@@ -272,15 +321,47 @@ test('handleBridgeMcpJsonRpc exposes all 6 tools and dispatches tool calls safel
   assert.equal(listRes.statusCode, 200);
   const toolNames = MCP_TOOLS.map((t) => t.name);
   assert.deepEqual(toolNames, [
+    'list_projects',
+    'get_project',
+    'list_frames',
     'get_project_blueprint',
+    'list_canvas_feedback',
     'push_canvas_frame',
     'delete_canvas_frame',
-    'list_canvas_feedback',
     'resolve_canvas_feedback',
     'update_design_md'
   ]);
 
-  let capturedCall: { uid: string; toolName: string; args: Record<string, unknown> } | null = null;
+  let capturedCall: {
+    uid: string;
+    toolName: string;
+    args: Record<string, unknown>;
+    scope?: string;
+  } | null = null;
+  const listProjectsRes = await handleBridgeMcpJsonRpc(
+    { tokenId: 'bt_acc', uid: 'uid-1', scope: 'account', prdId: null },
+    {
+      jsonrpc: '2.0',
+      id: 22,
+      method: 'tools/call',
+      params: {
+        name: 'list_projects',
+        arguments: {}
+      }
+    },
+    async (uid, toolName, args, auth) => {
+      capturedCall = { uid, toolName, args, scope: auth?.scope };
+      return { ok: true, data: { projects: [] } };
+    }
+  );
+  assert.equal(listProjectsRes.statusCode, 200);
+  assert.deepEqual(capturedCall, {
+    uid: 'uid-1',
+    toolName: 'list_projects',
+    args: {},
+    scope: 'account'
+  });
+
   const callRes = await handleBridgeMcpJsonRpc(
     'uid-1',
     {
@@ -292,8 +373,8 @@ test('handleBridgeMcpJsonRpc exposes all 6 tools and dispatches tool calls safel
         arguments: { prdId: 'prd-1', feedbackId: 'fb_123' }
       }
     },
-    async (uid, toolName, args) => {
-      capturedCall = { uid, toolName, args };
+    async (uid, toolName, args, auth) => {
+      capturedCall = { uid, toolName, args, scope: auth?.scope };
       return { ok: true, data: { id: 'fb_123', status: 'resolved' } };
     }
   );
@@ -301,7 +382,8 @@ test('handleBridgeMcpJsonRpc exposes all 6 tools and dispatches tool calls safel
   assert.deepEqual(capturedCall, {
     uid: 'uid-1',
     toolName: 'resolve_canvas_feedback',
-    args: { prdId: 'prd-1', feedbackId: 'fb_123' }
+    args: { prdId: 'prd-1', feedbackId: 'fb_123' },
+    scope: 'account'
   });
 
   const unknownTool = await handleBridgeMcpJsonRpc('uid-1', {
