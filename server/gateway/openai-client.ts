@@ -14,6 +14,7 @@ export interface OpenAICompatibleRequest {
   jsonMode?: boolean;
   temperature?: number;
   maxTokens?: number;
+  allowReasoningFallback?: boolean;
 }
 
 export type GatewayErrorReason =
@@ -41,10 +42,13 @@ export interface OpenAICompatibleModelsResult {
   error?: string;
 }
 
-interface OpenAICompatibleResponseJson {
+export interface OpenAICompatibleResponseJson {
   choices?: Array<{
+    finish_reason?: string | null;
     message?: {
-      content?: string | Array<{ type?: string; text?: string }>;
+      content?: string | Array<{ type?: string; text?: string }> | null;
+      reasoning_content?: string | Array<{ type?: string; text?: string }> | null;
+      reasoning?: string | null;
     };
   }>;
   usage?: {
@@ -129,15 +133,48 @@ function classifyUpstreamError(statusCode: number, rawText: string): GatewayErro
   return 'server_error';
 }
 
-function extractMessageContent(data: OpenAICompatibleResponseJson): string {
-  const content = data.choices?.[0]?.message?.content;
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content
+function flattenTextParts(
+  raw: string | Array<{ type?: string; text?: string }> | null | undefined
+): string {
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw)) {
+    return raw
       .map((part) => (typeof part?.text === 'string' ? part.text : ''))
       .join('')
       .trim();
   }
+  return '';
+}
+
+function extractMessageContent(data: OpenAICompatibleResponseJson): string {
+  return flattenTextParts(data.choices?.[0]?.message?.content);
+}
+
+export function extractPingConnectionContent(data: OpenAICompatibleResponseJson): string {
+  const content = extractMessageContent(data).trim();
+  if (content) return content;
+
+  const choice = data.choices?.[0];
+  const reasoningContent = flattenTextParts(choice?.message?.reasoning_content).trim();
+  if (reasoningContent) return reasoningContent;
+
+  const reasoning = typeof choice?.message?.reasoning === 'string' ? choice.message.reasoning.trim() : '';
+  if (reasoning) return reasoning;
+
+  if (typeof choice?.finish_reason === 'string' && choice.finish_reason.trim()) {
+    return 'OK';
+  }
+
+  const usage = data.usage;
+  if (
+    usage &&
+    ((typeof usage.total_tokens === 'number' && usage.total_tokens > 0) ||
+      (typeof usage.completion_tokens === 'number' && usage.completion_tokens > 0) ||
+      (typeof usage.prompt_tokens === 'number' && usage.prompt_tokens > 0))
+  ) {
+    return 'OK';
+  }
+
   return '';
 }
 
@@ -221,7 +258,9 @@ async function executeOnce(
       };
     }
 
-    const content = extractMessageContent(parsed);
+    const content = params.allowReasoningFallback
+      ? extractPingConnectionContent(parsed)
+      : extractMessageContent(parsed);
     const totalTokens =
       typeof parsed.usage?.total_tokens === 'number'
         ? parsed.usage.total_tokens
