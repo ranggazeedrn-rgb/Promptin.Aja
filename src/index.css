@@ -1180,7 +1180,7 @@ body:has(.spatial-canvas-overlay) .toast {
   justify-content: space-between;
   min-height: 100dvh;
   padding-top: calc(var(--header-h) + clamp(1.75rem, 5vh, 3.75rem));
-  padding-bottom: calc(clamp(3.75rem, 9vh, 6rem) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(clamp(2.25rem, 4.5vh, 3.75rem) + env(safe-area-inset-bottom, 0px));
   overflow: hidden;
   background-color: #fcfbf9;
   isolation: isolate;
@@ -1280,109 +1280,9 @@ body:has(.spatial-canvas-overlay) .toast {
   }
 }
 
-/* Soft prism light streaks drifting behind Landing hero content */
-.hero__prism-streaks {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.hero__prism-streak {
-  position: absolute;
-  display: block;
-  border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(99, 102, 241, 0.35) 38%,
-    rgba(192, 132, 252, 0.45) 62%,
-    transparent 100%
-  );
-  filter: blur(1px);
-  opacity: 0;
-  will-change: transform, opacity;
-  animation-name: prism-streak-glide;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-}
-
-.hero__prism-streak--1 {
-  top: 18%;
-  left: -10%;
-  width: 240px;
-  height: 2px;
-  animation-duration: 13s;
-  animation-delay: -2s;
-}
-
-.hero__prism-streak--2 {
-  top: 42%;
-  left: 8%;
-  width: 170px;
-  height: 1.5px;
-  animation-duration: 10.5s;
-  animation-delay: -6.5s;
-}
-
-.hero__prism-streak--3 {
-  top: 66%;
-  left: -4%;
-  width: 260px;
-  height: 2px;
-  animation-duration: 15.5s;
-  animation-delay: -9s;
-}
-
-.hero__prism-streak--4 {
-  top: 30%;
-  left: 34%;
-  width: 195px;
-  height: 1.5px;
-  animation-duration: 12s;
-  animation-delay: -4s;
-}
-
-.hero__prism-streak--5 {
-  top: 76%;
-  left: 28%;
-  width: 145px;
-  height: 1.5px;
-  animation-duration: 9.5s;
-  animation-delay: -1.5s;
-}
-
-@keyframes prism-streak-glide {
-  0% {
-    opacity: 0;
-    transform: translate3d(-12vw, 18vh, 0) rotate(-32deg);
-  }
-  18% {
-    opacity: 0.72;
-  }
-  72% {
-    opacity: 0.58;
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(78vw, -36vh, 0) rotate(-32deg);
-  }
-}
-
-.hero__grain {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  opacity: 0.022;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 180px 180px;
-}
-
 .hero__inner {
   position: relative;
-  z-index: 3;
+  z-index: 10;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1484,29 +1384,62 @@ body:has(.spatial-canvas-overlay) .toast {
   white-space: nowrap;
 }
 
-.hero__wave {
+.hero__horizon-stage {
   position: absolute;
+  left: 50%;
   bottom: 0;
-  left: 0;
-  z-index: 2;
+  transform: translateX(-50%);
   width: 100%;
-  height: clamp(5rem, 13vh, 8.25rem);
-  overflow: hidden;
+  height: 100%;
   pointer-events: none;
+  z-index: 1;
+  overflow: hidden;
 }
 
-.wave-curve {
-  width: 120%;
-  height: 200%;
-  border-radius: 50% 50% 0 0;
-  background: var(--cream);
-  box-shadow: 0 -1px 0 rgba(23, 23, 23, 0.045);
-  transform: translate(-10%, 24%);
+.hero__horizon-dome {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translate(-50%, 73%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 22%, rgba(0, 0, 0, 0) 34%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 22%, rgba(0, 0, 0, 0) 34%);
+}
+
+@media (min-width: 640px) {
+  .hero__horizon-dome {
+    transform: translate(-50%, 74%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 21%, rgba(0, 0, 0, 0) 32%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 21%, rgba(0, 0, 0, 0) 32%);
+  }
+}
+
+@media (min-width: 1024px) {
+  .hero__horizon-dome {
+    transform: translate(-50%, 75%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 20%, rgba(0, 0, 0, 0) 31%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 20%, rgba(0, 0, 0, 0) 31%);
+  }
+}
+
+.hero__horizon-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: clamp(3.5rem, 8vh, 5.75rem);
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(252, 251, 249, 0) 0%,
+    rgba(252, 251, 249, 0.72) 64%,
+    #fcfbf9 100%
+  );
 }
 
 .hero__cta {
   position: relative;
-  z-index: 3;
+  z-index: 10;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -5255,10 +5188,6 @@ body:has(.spatial-canvas-overlay) .toast {
     letter-spacing: 0.05em;
   }
 
-  .hero__wave {
-    height: clamp(4.25rem, 11vh, 5.75rem);
-  }
-
   .hero__cta {
     margin-top: 1.5rem;
   }
@@ -5346,13 +5275,8 @@ body:has(.spatial-canvas-overlay) .toast {
 
   .btn--pulse,
   .hero__mesh span,
-  .hero__prism-streak,
   .landing-ambient-glow {
     animation: none !important;
-  }
-
-  .hero__prism-streak {
-    opacity: 0 !important;
   }
 
   .blueprint-card:hover .blueprint-card__canvas,
@@ -9833,13 +9757,6 @@ body:has(.spatial-canvas-overlay) .toast {
     linear-gradient(to right, rgba(23, 23, 23, 0.14) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(23, 23, 23, 0.14) 1px, transparent 1px);
   background-size: 32px 32px, 128px 128px, 128px 128px;
-}
-
-.hero__arch-grid {
-  z-index: 1;
-  opacity: 0.06;
-  mask-image: radial-gradient(ellipse 76% 68% at 50% 44%, #000 30%, transparent 86%);
-  -webkit-mask-image: radial-gradient(ellipse 76% 68% at 50% 44%, #000 30%, transparent 86%);
 }
 
 .landing-blueprint {
@@ -14822,6 +14739,210 @@ body:has(.spatial-canvas-overlay) .toast {
   .agent-gate {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* ==========================================================================
+   Cobe Globe & Landing MCP / Harness Bridge Band
+   ========================================================================== */
+.cobe-globe {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  margin-inline: auto;
+  overflow: visible;
+  border-radius: 9999px;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.cobe-globe__aura {
+  position: absolute;
+  inset: 6%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle at 50% 48%,
+    rgba(99, 102, 241, 0.14) 0%,
+    rgba(196, 181, 253, 0.11) 42%,
+    rgba(252, 251, 249, 0) 72%
+  );
+  pointer-events: none;
+  z-index: 0;
+}
+
+.cobe-globe__canvas {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: pan-y;
+}
+
+.cobe-globe.is-dragging .cobe-globe__canvas {
+  cursor: grabbing;
+}
+
+.cobe-globe--ambient,
+.cobe-globe--ambient .cobe-globe__canvas {
+  cursor: default;
+  pointer-events: none;
+  touch-action: auto;
+}
+
+.cobe-globe__labels {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.cobe-globe__label {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-family: var(--font-mono, 'IBM Plex Mono', monospace);
+  font-size: 0.625rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  line-height: 1.35;
+  text-transform: uppercase;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: left, top, opacity, transform;
+}
+
+.cobe-globe__label--marker {
+  color: #171717;
+  background: rgba(252, 251, 249, 0.9);
+  border: 1px solid rgba(67, 56, 202, 0.18);
+  box-shadow: 0 4px 12px rgba(23, 23, 23, 0.06);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.cobe-globe__label--arc {
+  color: #4338ca;
+  background: rgba(238, 242, 255, 0.88);
+  border: 1px solid rgba(99, 102, 241, 0.22);
+}
+
+.cobe-globe__label-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: #4338ca;
+  flex-shrink: 0;
+}
+
+.landing-connect {
+  margin-top: 20px;
+  padding: 24px 26px;
+  border-radius: 24px;
+  border: 1px solid #e5e5e5;
+  background: rgba(255, 255, 255, 0.78);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px 28px;
+}
+
+.landing-connect__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.landing-connect__eyebrow {
+  font-size: 0.6875rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #4338ca;
+}
+
+.landing-connect__title {
+  margin: 0;
+  font-family: var(--font-serif, 'Newsreader', serif);
+  font-size: clamp(1.5rem, 2.2vw, 2rem);
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: #171717;
+}
+
+.landing-connect__title em {
+  font-style: italic;
+}
+
+.landing-connect__desc {
+  margin: 0;
+  max-width: 54ch;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: #525252;
+}
+
+.landing-connect__aside {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+  min-width: 0;
+}
+
+.landing-connect__specs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  color: #525252;
+}
+
+.landing-connect__cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+@media (max-width: 820px) {
+  .landing-connect {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 20px 18px;
+    border-radius: 20px;
+    gap: 16px;
+  }
+
+  .landing-connect__copy {
+    flex: none;
+    width: 100%;
+  }
+
+  .landing-connect__aside {
+    align-items: flex-start;
+    width: 100%;
+  }
+}
+
+@media (max-width: 430px) {
+  .landing-connect {
+    padding: 18px 14px;
   }
 }
 

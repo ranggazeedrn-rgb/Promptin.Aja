@@ -3,8 +3,22 @@ import { useRef, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import { Footer } from '../components/Footer';
 import { AgentRelay } from '../components/ui/AgentRelay';
+import { Globe, type GlobeArc, type GlobeMarker } from '../components/ui/cobe-globe';
 import { PixelCard } from '../components/ui/PixelCard';
 import { useReveal } from '../hooks/useReveal';
+
+const HERO_HORIZON_MARKERS: GlobeMarker[] = [
+  { id: 'jakarta', location: [-6.2088, 106.8456], size: 0.055 },
+  { id: 'singapura', location: [1.3521, 103.8198], size: 0.045 },
+  { id: 'tokyo', location: [35.6762, 139.6503], size: 0.045 },
+  { id: 'sf', location: [37.7749, -122.4194], size: 0.05 }
+];
+
+const HERO_HORIZON_ARCS: GlobeArc[] = [
+  { id: 'jkt-sg', from: [-6.2088, 106.8456], to: [1.3521, 103.8198] },
+  { id: 'sg-tyo', from: [1.3521, 103.8198], to: [35.6762, 139.6503] },
+  { id: 'tyo-sf', from: [35.6762, 139.6503], to: [37.7749, -122.4194] }
+];
 
 interface BlueprintDeliverable {
   num: string;
@@ -70,7 +84,7 @@ export function Landing() {
   return (
     <div className="landing" ref={rootRef}>
       <section
-        className="hero flex flex-col justify-between min-h-[100dvh]"
+        className="hero relative overflow-hidden flex flex-col justify-between min-h-[100dvh]"
         id="beranda"
         aria-labelledby="hero-title"
       >
@@ -79,16 +93,7 @@ export function Landing() {
           <span className="mesh--b" />
           <span className="mesh--c" />
         </div>
-        <div className="hero__prism-streaks" aria-hidden="true">
-          <span className="hero__prism-streak hero__prism-streak--1" />
-          <span className="hero__prism-streak hero__prism-streak--2" />
-          <span className="hero__prism-streak hero__prism-streak--3" />
-          <span className="hero__prism-streak hero__prism-streak--4" />
-          <span className="hero__prism-streak hero__prism-streak--5" />
-        </div>
-        <div className="landing-arch-grid hero__arch-grid" aria-hidden="true" />
-        <div className="hero__grain" aria-hidden="true" />
-        <div className="hero__inner container">
+        <div className="hero__inner container relative z-10">
           <h1 className="hero__title font-serif" id="hero-title" data-reveal>
             <span className="hero__line">Tulis ide,</span>
             <span className="hero__line">
@@ -122,7 +127,7 @@ export function Landing() {
         </div>
 
         <div
-          className="hero__cta"
+          className="hero__cta relative z-10 pb-16 sm:pb-24"
           data-reveal
           style={{ '--reveal-delay': '190ms' } as CSSProperties}
         >
@@ -131,9 +136,22 @@ export function Landing() {
           </Link>
         </div>
 
-        <div className="hero__wave" aria-hidden="true">
-          <div className="wave-curve" />
+        <div className="hero__horizon-stage" aria-hidden="true">
+          <div className="hero__horizon-dome w-[780px] sm:w-[1160px] lg:w-[1440px] max-w-none opacity-[0.72]">
+            <Globe
+              markers={HERO_HORIZON_MARKERS}
+              arcs={HERO_HORIZON_ARCS}
+              dark={0}
+              mapBrightness={9}
+              opacity={0.85}
+              speed={0.0018}
+              showLabels={false}
+              interactive={false}
+              showAura={false}
+            />
+          </div>
         </div>
+        <div className="hero__horizon-fade" aria-hidden="true" />
       </section>
 
       <section
@@ -305,6 +323,38 @@ export function Landing() {
                 }
               ]}
             />
+
+            <div
+              className="landing-connect"
+              data-reveal
+              style={{ '--reveal-delay': '120ms' } as CSSProperties}
+            >
+              <div className="landing-connect__copy">
+                <span className="mono landing-connect__eyebrow">MCP &amp; HARNESS BRIDGE</span>
+                <h3 className="landing-connect__title serif">
+                  Terhubung ke alur <em>kerjamu.</em>
+                </h3>
+                <p className="landing-connect__desc">
+                  Hubungkan spesifikasi PRD.md dan DESIGN.md langsung ke coding agent pilihanmu
+                  lewat REST dan MCP—dari draf pertama hingga pratinjau frame di Live Canvas tanpa
+                  pindah konteks.
+                </p>
+              </div>
+
+              <div className="landing-connect__aside">
+                <div className="landing-connect__specs mono">
+                  <span>REST API</span>
+                  <span aria-hidden="true">·</span>
+                  <span>MCP SERVER</span>
+                  <span aria-hidden="true">·</span>
+                  <span>LIVE CANVAS</span>
+                </div>
+                <Link className="btn btn--ghost landing-connect__cta" to="/cara-kerja">
+                  <span>Pelajari alur jembatan</span>
+                  <ArrowRight size={15} aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
           </div>
 
           <div
