@@ -32,6 +32,7 @@ import {
   LatticeLoader,
   type LatticeStatus
 } from '../components/ui/LatticeLoader';
+import { PastedTextPreviewModal } from '../components/ui/PastedTextPreviewModal';
 import {
   PromptBar,
   slotSupportsThinking,
@@ -57,6 +58,10 @@ import {
 import { copyText } from '../lib/clipboard';
 import { getSamplePrd } from '../lib/export-builders';
 import { formatRelative, truncate } from '../lib/formatters';
+import {
+  buildChatPayloadWithAttachments,
+  formatAttachmentShortMeta
+} from '../lib/pasted-text';
 import { buildProjectContext } from '../lib/project-context';
 import { requestGeminiChat, requestPrdBriefFromChat } from '../services/api';
 import {
@@ -64,7 +69,13 @@ import {
   loadChatSessionsFromFirestore,
   saveChatSessionToFirestore
 } from '../services/firestore';
-import type { ChatMessageItem, ChatRoleId, ChatSessionRecord, PrdDocument } from '../types';
+import type {
+  ChatMessageItem,
+  ChatRoleId,
+  ChatSessionRecord,
+  PastedTextAttachment,
+  PrdDocument
+} from '../types';
 
 interface RoleOption {
   id: ChatRoleId;
@@ -236,6 +247,8 @@ export function ChatAI() {
   const [sessions, setSessions] = useState<ChatSessionRecord[]>(initialBootstrapRef.current.sessions);
   const [activeSessionId, setActiveSessionId] = useState<string>(initialBootstrapRef.current.activeId);
   const [draft, setDraft] = useState('');
+  const [pastedAttachments, setPastedAttachments] = useState<PastedTextAttachment[]>([]);
+  const [previewAttachment, setPreviewAttachment] = useState<PastedTextAttachment | null>(null);
   const [sending, setSending] = useState(false);
   const [buildingBrief, setBuildingBrief] = useState(false);
   const [briefError, setBriefError] = useState<string | null>(null);
@@ -409,9 +422,18 @@ export function ChatAI() {
   );
 
   const sendMessage = useCallback(
-    async (rawText: string, overridePrdId?: string, overrideSessionId?: string) => {
-      const text = rawText.trim();
-      if (!text || sending) return;
+    async (
+      rawText: string,
+      overridePrdId?: string,
+      overrideSessionId?: string,
+      rawAttachments?: PastedTextAttachment[]
+    ) => {
+      const instruction = rawText.trim();
+      const attachments = (rawAttachments ?? []).filter((item) => item.content.trim().length > 0);
+      if ((!instruction && attachments.length === 0) || sending) return;
+
+      const payloadMessage = buildChatPayloadWithAttachments(instruction, attachments);
+      if (!payloadMessage) return;
 
       const targetSessionId = overrideSessionId || activeSession.id;
       const targetSession =
@@ -424,7 +446,9 @@ export function ChatAI() {
       const userMsg: ChatMessageItem = {
         id: `u_${Date.now().toString(36)}`,
         role: 'user',
-        text,
+        text: payloadMessage,
+        ...(instruction ? { displayText: instruction } : {}),
+        ...(attachments.length > 0 ? { attachments } : {}),
         createdAt: new Date().toISOString()
       };
 
@@ -452,6 +476,7 @@ export function ChatAI() {
         )
       );
       setDraft('');
+      setPastedAttachments([]);
       setChatError(null);
       setSending(true);
       const startedAtMs = Date.now();
@@ -467,7 +492,7 @@ export function ChatAI() {
           {
             sessionId: targetSessionId,
             roleId: targetSession.roleId,
-            message: text,
+            message: payloadMessage,
             history: priorHistory,
             customSystemInstruction:
               targetSession.roleId === 'custom'
@@ -538,7 +563,8 @@ export function ChatAI() {
                 : s
             )
           );
-          setDraft(text);
+          setDraft(instruction);
+          setPastedAttachments(attachments);
           setLatticeState(null);
           showToast('Respons Pomi dihentikan.');
           return;
@@ -558,7 +584,8 @@ export function ChatAI() {
               : s
           )
         );
-        setDraft(text);
+        setDraft(instruction);
+        setPastedAttachments(attachments);
         setChatError(msg);
         setLatticeState({ status: 'error', elapsed: Date.now() - startedAtMs });
       } finally {
@@ -612,6 +639,7 @@ export function ChatAI() {
     }
     setChatError(null);
     setBriefError(null);
+    setPastedAttachments([]);
     setConfirmDeleteId(null);
     setMobileDrawerOpen(false);
     window.setTimeout(() => document.getElementById('chat-input-textarea')?.focus(), 60);
@@ -743,7 +771,10 @@ export function ChatAI() {
 
     const history = activeSession.messages.slice(-24).map((m) => ({
       role: m.role,
-      text: m.text
+      text:
+        m.attachments && m.attachments.length > 0
+          ? buildChatPayloadWithAttachments(m.displayText || '', m.attachments, 2000)
+          : m.text
     }));
     const fastSlotId: 'ringkas' | 'cepat' =
       selectedSlotId === 'cepat' ? 'cepat' : 'ringkas';
@@ -1164,7 +1195,38 @@ export function ChatAI() {
                     >
                       {item.role === 'user' ? (
                         <div className="chat-msg__bubble">
-                          <p className="chat-msg__plain">{item.text}</p>
+                          {item.attachments && item.attachments.length > 0 ? (
+                            <div className="flex flex-wrap gap-2 mb-1.5 last:mb-0">
+                              {item.attachments.map((att) => (
+                                <button
+                                  key={att.id}
+                                  type="button"
+                                  className="inline-flex items-center gap-2 max-w-full px-2.5 py-1.5 rounded-xl bg-white/90 hover:bg-white border border-[#4338ca]/20 hover:border-[#4338ca]/45 text-left transition-colors shadow-[0_1px_2px_rgba(23,23,23,0.04)] cursor-pointer"
+                                  title={`Lihat isi penuh ${att.title} (${formatAttachmentShortMeta(att)})`}
+                                  onClick={() => setPreviewAttachment(att)}
+                                >
+                                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-indigo-50 border border-[#4338ca]/25 text-[#4338ca] font-mono text-[10px] font-semibold tracking-wider shrink-0">
+                                    TXT
+                                  </span>
+                                  <span className="min-w-0">
+                                    <span className="block text-xs font-medium text-[#171717] truncate">
+                                      {att.title}
+                                    </span>
+                                    <span className="block font-mono text-[10px] text-[#666666] truncate">
+                                      {formatAttachmentShortMeta(att)}
+                                    </span>
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                          {item.attachments && item.attachments.length > 0 ? (
+                            item.displayText ? (
+                              <p className="chat-msg__plain">{item.displayText}</p>
+                            ) : null
+                          ) : (
+                            <p className="chat-msg__plain">{item.text}</p>
+                          )}
                         </div>
                       ) : (
                         <div className="chat-msg__editorial">
@@ -1317,8 +1379,11 @@ export function ChatAI() {
                 <PromptBar
                   value={draft}
                   onChange={setDraft}
-                  onSubmit={(val) => {
-                    void sendMessage(val);
+                  attachments={pastedAttachments}
+                  onChangeAttachments={setPastedAttachments}
+                  onNotify={showToast}
+                  onSubmit={(val, atts) => {
+                    void sendMessage(val, undefined, undefined, atts);
                   }}
                   busy={sending}
                   onStop={handleStopGeneration}
@@ -1597,6 +1662,13 @@ export function ChatAI() {
 
       {/* Account Sign-In / Link Dialog */}
       <AuthDialog open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+
+      {/* Pasted TXT Attachment Full Preview Modal */}
+      <PastedTextPreviewModal
+        attachment={previewAttachment}
+        onClose={() => setPreviewAttachment(null)}
+        onCopyToast={showToast}
+      />
     </div>
   );
 }

@@ -24,7 +24,7 @@ import {
   testFirestoreConnectionOnce,
   waitForAuthReady
 } from '../lib/firebase';
-import { sanitizeRoleId, sortChatSessions } from '../lib/chat-storage';
+import { sanitizePastedAttachments, sanitizeRoleId, sortChatSessions } from '../lib/chat-storage';
 import type {
   BridgeDesignSyncState,
   CanvasFeedbackItem,
@@ -411,18 +411,25 @@ export async function loadTemplatesFromFirestore(): Promise<TemplateCatalogItem[
 }
 
 function sanitizeMessagesForFirestore(messages: ChatMessageItem[]): Array<Record<string, unknown>> {
-  return messages.slice(-60).map((m) => ({
-    id: String(m.id || '').slice(0, 80) || `m_${Date.now().toString(36)}`,
-    role: m.role === 'model' ? 'model' : 'user',
-    text: String(m.text || '').slice(0, 20000),
-    ...(typeof m.thinkingLevel === 'string' && m.thinkingLevel
-      ? { thinkingLevel: m.thinkingLevel.slice(0, 40) }
-      : {}),
-    ...(typeof m.latencyMs === 'number' && Number.isFinite(m.latencyMs)
-      ? { latencyMs: Math.max(0, Math.round(m.latencyMs)) }
-      : {}),
-    createdAt: typeof m.createdAt === 'string' && m.createdAt ? m.createdAt : new Date().toISOString()
-  }));
+  return messages.slice(-60).map((m) => {
+    const attachments = sanitizePastedAttachments(m.attachments);
+    return {
+      id: String(m.id || '').slice(0, 80) || `m_${Date.now().toString(36)}`,
+      role: m.role === 'model' ? 'model' : 'user',
+      text: String(m.text || '').slice(0, 20000),
+      ...(typeof m.displayText === 'string' && m.displayText.trim()
+        ? { displayText: m.displayText.trim().slice(0, 4000) }
+        : {}),
+      ...(attachments.length > 0 ? { attachments } : {}),
+      ...(typeof m.thinkingLevel === 'string' && m.thinkingLevel
+        ? { thinkingLevel: m.thinkingLevel.slice(0, 40) }
+        : {}),
+      ...(typeof m.latencyMs === 'number' && Number.isFinite(m.latencyMs)
+        ? { latencyMs: Math.max(0, Math.round(m.latencyMs)) }
+        : {}),
+      createdAt: typeof m.createdAt === 'string' && m.createdAt ? m.createdAt : new Date().toISOString()
+    };
+  });
 }
 
 export async function loadChatSessionsFromFirestore(): Promise<ChatSessionRecord[]> {

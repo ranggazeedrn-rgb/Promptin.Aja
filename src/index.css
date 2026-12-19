@@ -266,6 +266,14 @@
   pointer-events: none;
 }
 
+.site-header--admin {
+  background: rgba(252, 251, 249, 0.9);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(23, 23, 23, 0.06);
+  pointer-events: auto;
+}
+
 .site-header__inner {
   position: relative;
   display: flex;
@@ -294,6 +302,16 @@
   color: #ffffff;
   mix-blend-mode: difference;
   pointer-events: none;
+}
+
+.site-header__blend--admin {
+  mix-blend-mode: normal;
+  color: #171717;
+}
+
+.site-header__blend--admin .brand,
+.site-header__blend--admin .nav-link {
+  color: #171717;
 }
 
 .site-header__blend .brand,

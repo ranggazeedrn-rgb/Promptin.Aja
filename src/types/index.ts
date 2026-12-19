@@ -268,10 +268,20 @@ export interface TemplateCatalogItem {
 
 export type ChatRoleId = 'general' | 'fast' | 'reasoning' | 'interactive' | 'custom';
 
+export interface PastedTextAttachment {
+  id: string;
+  title: string;
+  content: string;
+  charCount: number;
+  lineCount: number;
+}
+
 export interface ChatMessageItem {
   id: string;
   role: 'user' | 'model';
   text: string;
+  displayText?: string;
+  attachments?: PastedTextAttachment[];
   model?: string;
   thinkingLevel?: string;
   latencyMs?: number;

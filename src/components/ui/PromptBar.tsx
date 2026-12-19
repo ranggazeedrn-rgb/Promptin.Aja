@@ -16,11 +16,21 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode
 } from 'react';
-import type { PublicAiSlotDto } from '../../types';
+import {
+  analyzePastedText,
+  formatAttachmentShortMeta,
+  makePastedAttachment,
+  MAX_PASTED_ATTACHMENTS
+} from '../../lib/pasted-text';
+import type { PastedTextAttachment, PublicAiSlotDto } from '../../types';
+import { PastedTextPreviewModal } from './PastedTextPreviewModal';
+
+export type { PastedTextAttachment };
 
 export interface PromptBarSource {
   id: string;
@@ -190,7 +200,7 @@ export function computePromptSpark(
 export interface PromptBarProps {
   value: string;
   onChange: (next: string) => void;
-  onSubmit: (value: string) => void;
+  onSubmit: (value: string, attachments?: PastedTextAttachment[]) => void;
   busy?: boolean;
   onStop?: () => void;
   placeholder?: string;
@@ -210,6 +220,10 @@ export interface PromptBarProps {
   thinkingMode?: PromptThinkingMode;
   onChangeThinkingMode?: (mode: PromptThinkingMode) => void;
   onDictate?: () => void;
+  attachments?: ReadonlyArray<PastedTextAttachment>;
+  onChangeAttachments?: (next: PastedTextAttachment[]) => void;
+  enablePasteAttachments?: boolean;
+  onNotify?: (message: string) => void;
   isAdmin?: boolean;
   headerLeft?: ReactNode;
   background?: string;
@@ -244,6 +258,10 @@ export function PromptBar({
   thinkingMode,
   onChangeThinkingMode,
   onDictate,
+  attachments,
+  onChangeAttachments,
+  enablePasteAttachments = true,
+  onNotify,
   isAdmin = false,
   headerLeft,
   background = '#ffffff',
@@ -262,6 +280,8 @@ export function PromptBar({
   const [openMenu, setOpenMenu] = useState<OpenMenu>('none');
   const [isTyping, setIsTyping] = useState(false);
   const [localThinkingMode, setLocalThinkingMode] = useState<PromptThinkingMode>('default');
+  const [localAttachments, setLocalAttachments] = useState<PastedTextAttachment[]>([]);
+  const [previewAttachment, setPreviewAttachment] = useState<PastedTextAttachment | null>(null);
   const [splashSeq, setSplashSeq] = useState(0);
   const [planPulseSeq, setPlanPulseSeq] = useState(0);
 
@@ -312,7 +332,11 @@ export function PromptBar({
   const showSparkGlow = effectiveSparkBoost > 0;
   const isFrontier = spark.tierKey === 'frontier';
   const isFullSpark = isFrontier || isMaxThinking || (spark.tierKey === 'arsitek' && isThinkingActive);
-  const hasText = Boolean(value.trim());
+  const resolvedAttachments = useMemo(
+    () => (attachments !== undefined ? [...attachments] : localAttachments),
+    [attachments, localAttachments]
+  );
+  const hasReadyInput = Boolean(value.trim()) || resolvedAttachments.length > 0;
 
   const triggerSparkEnergy = () => {
     if (spark.sparkBoost <= 0) return;
@@ -485,14 +509,49 @@ export function PromptBar({
     }
   };
 
+  const updateAttachments = (next: PastedTextAttachment[]) => {
+    if (onChangeAttachments) {
+      onChangeAttachments(next);
+    } else {
+      setLocalAttachments(next);
+    }
+  };
+
+  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!enablePasteAttachments || busy) return;
+    const pasted = event.clipboardData?.getData('text') ?? '';
+    if (!pasted) return;
+    const analysis = analyzePastedText(pasted);
+    if (!analysis.isLong) return;
+
+    event.preventDefault();
+    if (resolvedAttachments.length >= MAX_PASTED_ATTACHMENTS) {
+      onNotify?.(`Maksimal ${MAX_PASTED_ATTACHMENTS} lampiran TXT dalam satu pesan.`);
+      return;
+    }
+
+    const { attachment, wasTruncated } = makePastedAttachment(pasted);
+    updateAttachments([...resolvedAttachments, attachment]);
+    triggerSparkEnergy();
+    if (wasTruncated) {
+      onNotify?.('Teks ditempel terlalu panjang dan diringkas agar tetap aman diproses.');
+    }
+  };
+
+  const submitPrompt = () => {
+    if (busy || !hasReadyInput) return;
+    const snapshot = resolvedAttachments.length > 0 ? [...resolvedAttachments] : undefined;
+    setOpenMenu('none');
+    onSubmit(value, snapshot);
+    if (attachments === undefined && resolvedAttachments.length > 0) {
+      setLocalAttachments([]);
+    }
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (busy) return;
-      if (value.trim()) {
-        setOpenMenu('none');
-        onSubmit(value);
-      }
+      submitPrompt();
       return;
     }
 
@@ -511,9 +570,7 @@ export function PromptBar({
       onStop?.();
       return;
     }
-    if (!value.trim()) return;
-    setOpenMenu('none');
-    onSubmit(value);
+    submitPrompt();
   };
 
   const promptBarStyle = {
@@ -849,6 +906,56 @@ export function PromptBar({
         </div>
       ) : null}
 
+      {/* Pasted TXT Attachment Chips */}
+      {resolvedAttachments.length > 0 ? (
+        <div
+          className="relative z-10 flex flex-wrap gap-2 mt-2 mb-1.5"
+          role="list"
+          aria-label="Lampiran teks ditempel"
+        >
+          {resolvedAttachments.map((att) => (
+            <div
+              key={att.id}
+              role="listitem"
+              className="group inline-flex items-stretch max-w-full sm:max-w-[232px] rounded-xl bg-[#f5f4f0] hover:bg-white border border-neutral-200 transition-colors overflow-hidden shadow-[0_1px_2px_rgba(23,23,23,0.04)]"
+            >
+              <button
+                type="button"
+                className="min-w-0 flex items-center gap-2 pl-2.5 pr-1.5 py-1.5 text-left cursor-pointer"
+                title={`Pratinjau ${att.title} (${formatAttachmentShortMeta(att)})`}
+                onClick={() => setPreviewAttachment(att)}
+              >
+                <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-indigo-50 border border-[#4338ca]/25 text-[#4338ca] font-mono text-[10px] font-semibold tracking-wider shrink-0">
+                  TXT
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-medium text-[#171717] truncate">
+                    {att.title}
+                  </span>
+                  <span className="block font-mono text-[10px] text-[#666666] truncate">
+                    {formatAttachmentShortMeta(att)}
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="inline-flex items-center justify-center w-8 min-h-[36px] text-[#737373] hover:text-[#dc2626] hover:bg-neutral-200/60 transition-colors shrink-0 cursor-pointer"
+                aria-label="Hapus lampiran"
+                disabled={busy}
+                onClick={() => {
+                  updateAttachments(resolvedAttachments.filter((item) => item.id !== att.id));
+                  if (previewAttachment?.id === att.id) {
+                    setPreviewAttachment(null);
+                  }
+                }}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {/* Input Row */}
       <div className="prompt-bar__row relative z-10">
         <label className="sr-only" htmlFor="chat-input-textarea">
@@ -862,6 +969,7 @@ export function PromptBar({
           maxLength={maxLength}
           value={value}
           disabled={busy}
+          onPaste={handlePaste}
           onKeyDown={handleKeyDown}
           onChange={(event) => handleTextareaChange(event.target.value)}
           placeholder={placeholder}
@@ -883,10 +991,10 @@ export function PromptBar({
           type="button"
           id="chat-send-btn"
           className={`chat-send-btn prompt-bar__submit relative z-10${
-            busy ? ' is-busy' : !hasText ? ' is-empty' : ' is-ready'
+            busy ? ' is-busy' : !hasReadyInput ? ' is-empty' : ' is-ready'
           }`}
           style={
-            !busy && !hasText
+            !busy && !hasReadyInput
               ? undefined
               : {
                   background: busy
@@ -896,7 +1004,7 @@ export function PromptBar({
                       : effectiveAccent
                 }
           }
-          disabled={!busy && !hasText}
+          disabled={!busy && !hasReadyInput}
           aria-label={busy ? 'Hentikan respons' : 'Kirim pesan'}
           onClick={handlePrimaryClick}
         >
@@ -907,6 +1015,12 @@ export function PromptBar({
           )}
         </button>
       </div>
+
+      <PastedTextPreviewModal
+        attachment={previewAttachment}
+        onClose={() => setPreviewAttachment(null)}
+        onCopyToast={onNotify}
+      />
     </div>
   );
 }

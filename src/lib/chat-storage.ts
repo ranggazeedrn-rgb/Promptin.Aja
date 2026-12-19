@@ -1,4 +1,11 @@
-import type { ChatMessageItem, ChatRoleId, ChatSessionRecord, PrdDocument } from '../types';
+import type {
+  ChatMessageItem,
+  ChatRoleId,
+  ChatSessionRecord,
+  PastedTextAttachment,
+  PrdDocument
+} from '../types';
+import { MAX_PASTED_ATTACHMENTS, MAX_SINGLE_ATTACHMENT_CONTENT_CHARS } from './pasted-text';
 
 export const CHAT_SESSIONS_STORAGE_KEY = 'promptin-chat-sessions-v1';
 export const ACTIVE_CHAT_ID_STORAGE_KEY = 'promptin-active-chat-id-v1';
@@ -24,13 +31,50 @@ export function sanitizeRoleId(value: unknown): ChatRoleId {
   return 'general';
 }
 
+export function sanitizePastedAttachments(raw: unknown): PastedTextAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PastedTextAttachment[] = [];
+  for (const item of raw.slice(0, MAX_PASTED_ATTACHMENTS)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<PastedTextAttachment>;
+    if (typeof rec.content !== 'string' || !rec.content.trim()) continue;
+    const content = rec.content.slice(0, MAX_SINGLE_ATTACHMENT_CONTENT_CHARS);
+    const charCount =
+      typeof rec.charCount === 'number' && Number.isFinite(rec.charCount) && rec.charCount > 0
+        ? Math.round(rec.charCount)
+        : content.length;
+    const lineCount =
+      typeof rec.lineCount === 'number' && Number.isFinite(rec.lineCount) && rec.lineCount > 0
+        ? Math.round(rec.lineCount)
+        : content.split(/\r?\n/).length;
+    out.push({
+      id: typeof rec.id === 'string' && rec.id ? rec.id.slice(0, 80) : `txt_${out.length}`,
+      title:
+        typeof rec.title === 'string' && rec.title.trim()
+          ? rec.title.trim().slice(0, 60)
+          : 'Teks ditempel',
+      content,
+      charCount,
+      lineCount
+    });
+  }
+  return out;
+}
+
 export function deriveChatTitle(
   messages: ChatMessageItem[],
   attachedPrdTitle?: string | null
 ): string {
   const firstUser = messages.find((m) => m.role === 'user' && m.text.trim());
   if (firstUser) {
-    const cleaned = firstUser.text.replace(/\s+/g, ' ').trim();
+    const preferred =
+      typeof firstUser.displayText === 'string' && firstUser.displayText.trim()
+        ? firstUser.displayText
+        : firstUser.attachments?.[0]?.content
+          ? firstUser.attachments[0].content.split(/\r?\n/).find((line) => line.trim()) ||
+            'Diskusi teks ditempel'
+          : firstUser.text;
+    const cleaned = preferred.replace(/\s+/g, ' ').trim();
     return cleaned.length > 56 ? `${cleaned.slice(0, 53).trim()}...` : cleaned;
   }
   if (attachedPrdTitle && attachedPrdTitle.trim()) {
@@ -48,10 +92,15 @@ function sanitizeMessages(raw: unknown): ChatMessageItem[] {
     const rec = item as Partial<ChatMessageItem>;
     if (rec.role !== 'user' && rec.role !== 'model') continue;
     if (typeof rec.text !== 'string' || !rec.text.trim()) continue;
+    const attachments = sanitizePastedAttachments(rec.attachments);
     out.push({
       id: typeof rec.id === 'string' && rec.id ? rec.id : `m_${out.length}`,
       role: rec.role,
       text: rec.text,
+      ...(typeof rec.displayText === 'string' && rec.displayText.trim()
+        ? { displayText: rec.displayText.trim().slice(0, 4000) }
+        : {}),
+      ...(attachments.length > 0 ? { attachments } : {}),
       ...(typeof rec.thinkingLevel === 'string' ? { thinkingLevel: rec.thinkingLevel } : {}),
       ...(typeof rec.latencyMs === 'number' ? { latencyMs: rec.latencyMs } : {}),
       createdAt:

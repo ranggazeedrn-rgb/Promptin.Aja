@@ -1094,7 +1094,7 @@ export function Admin() {
 
   return (
     <div className="min-h-[100dvh] bg-[#fcfbf9] text-[#171717] overflow-x-clip">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-16">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-[calc(var(--header-h)+1.25rem)] pb-16">
         {/* Compact Header */}
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5">
           <div className="min-w-0 space-y-1.5">

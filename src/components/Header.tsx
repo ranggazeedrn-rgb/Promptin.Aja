@@ -72,6 +72,7 @@ export function Header() {
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
 
   const activeKey = getActiveKey(location.pathname);
+  const isAdminRoute = location.pathname === '/admin';
   const isAnon = !user || user.isAnonymous;
   const accountLabel = formatShortAccountLabel(user?.email);
 
@@ -235,7 +236,7 @@ export function Header() {
 
   return (
     <>
-      <div className="site-header__blend">
+      <div className={`site-header__blend${isAdminRoute ? ' site-header__blend--admin' : ''}`}>
         <Link className="brand font-serif" to="/" aria-label="Promptin.Aja Beranda">
           Promptin.Aja
         </Link>
@@ -253,7 +254,11 @@ export function Header() {
         </nav>
       </div>
 
-      <header className="site-header" id="site-header" ref={headerRef}>
+      <header
+        className={`site-header${isAdminRoute ? ' site-header--admin' : ''}`}
+        id="site-header"
+        ref={headerRef}
+      >
         <div className="site-header__inner">
           <div className="site-header__actions">
             <div className="header-mode-wrap">
