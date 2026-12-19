@@ -17,7 +17,7 @@ interface NavItem {
 const PRIMARY_NAV: NavItem[] = [
   { key: 'buat', label: 'Buat PRD', to: '/buat' },
   { key: 'template', label: 'Template', to: '/template' },
-  { key: 'chat', label: 'Asisten AI', to: '/chat' },
+  { key: 'chat', label: 'Tanya Pomi', to: '/chat' },
   { key: 'riwayat', label: 'Riwayat', to: '/riwayat' },
   { key: 'admin', label: 'Admin', to: '/admin' }
 ];
@@ -26,7 +26,7 @@ const MOBILE_NAV: NavItem[] = [
   { key: '', label: 'Beranda', to: '/' },
   { key: 'buat', label: 'Buat PRD', to: '/buat' },
   { key: 'template', label: 'Template', to: '/template' },
-  { key: 'chat', label: 'Asisten AI', to: '/chat' },
+  { key: 'chat', label: 'Tanya Pomi', to: '/chat' },
   { key: 'riwayat', label: 'Riwayat', to: '/riwayat' },
   { key: 'admin', label: 'Admin', to: '/admin' },
   { key: 'cara-kerja', label: 'Cara Kerja', to: '/cara-kerja' },

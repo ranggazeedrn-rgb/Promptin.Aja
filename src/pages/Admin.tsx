@@ -191,7 +191,7 @@ const LOG_KIND_MAP: Record<UsageLogDto['kind'], string> = {
   tasks: 'Task Prompt',
   export: 'Ekspor',
   design: 'Live Canvas',
-  chat: 'Chat AI'
+  chat: 'Chat Pomi'
 };
 
 export function Admin() {

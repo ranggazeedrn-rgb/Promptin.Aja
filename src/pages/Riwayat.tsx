@@ -246,7 +246,7 @@ export function Riwayat() {
                       to="/chat"
                       state={{ initialPrdId: prd.id }}
                     >
-                      Diskusi AI{' '}
+                      Chat Pomi{' '}
                       <span className="text-link__arrow" aria-hidden="true">
                         →
                       </span>

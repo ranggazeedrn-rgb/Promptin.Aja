@@ -66,7 +66,7 @@ export function Privasi() {
                 revisi, dan daftar task prompt yang kamu buat.
               </li>
               <li>
-                <strong>Riwayat percakapan Asisten AI</strong> beserta lampiran konteks PRD bila kamu
+                <strong>Riwayat percakapan bareng Pomi</strong> beserta lampiran konteks PRD bila kamu
                 menggunakan fitur chat.
               </li>
               <li>
@@ -92,8 +92,8 @@ export function Privasi() {
                 anonim agar batas wajar terjaga.
               </li>
               <li>
-                <strong>Akun Terdaftar:</strong> dokumen PRD, riwayat versi, dan percakapan Asisten
-                AI disinkronkan ke Cloud Firestore sehingga tetap aman dan dapat diakses kembali
+                <strong>Akun Terdaftar:</strong> dokumen PRD, riwayat versi, dan percakapan bareng
+                Pomi disinkronkan ke Cloud Firestore sehingga tetap aman dan dapat diakses kembali
                 dari browser atau perangkat lain.
               </li>
             </ul>

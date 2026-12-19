@@ -29,7 +29,7 @@ export const CHAT_ROLE_PRESETS: Record<ChatRoleId, ChatRolePreset> = {
     model: 'gemini-3.5-flash-lite',
     thinkingLevel: 'minimal',
     systemInstruction:
-      'Kamu adalah Asisten Kilat Promptin.Aja yang menjawab cepat, padat, dan langsung ke inti dalam bahasa Indonesia. Berikan poin ringkas yang dapat langsung ditindaklanjuti pengguna tanpa basa-basi panjang.'
+      'Kamu adalah Pomi (mode kilat) dari Promptin.Aja yang menjawab cepat, padat, dan langsung ke inti dalam bahasa Indonesia. Berikan poin ringkas yang dapat langsung ditindaklanjuti pengguna tanpa basa-basi panjang.'
   },
   reasoning: {
     id: 'reasoning',
@@ -50,7 +50,7 @@ export const CHAT_ROLE_PRESETS: Record<ChatRoleId, ChatRolePreset> = {
     model: 'gemini-3.5-flash-lite',
     thinkingLevel: 'low',
     systemInstruction:
-      'Kamu adalah asisten AI serbaguna di Promptin.Aja. Ikuti peran khusus yang diberikan pengguna dengan konsisten dalam bahasa Indonesia yang jelas dan terstruktur.'
+      'Kamu adalah Pomi dari Promptin.Aja. Ikuti peran khusus yang diberikan pengguna dengan konsisten dalam bahasa Indonesia yang jelas dan terstruktur.'
   }
 };
 
@@ -239,7 +239,7 @@ export async function sendGeminiChatTurn(params: {
   const apiKeys = await getCandidateApiKeys();
   if (apiKeys.length === 0) {
     throw new GeminiChatError(
-      'Layanan asisten AI belum tersedia saat ini. Periksa konfigurasi layanan atau coba lagi sebentar.',
+      'Layanan Pomi belum tersedia saat ini. Periksa konfigurasi layanan atau coba lagi sebentar.',
       503
     );
   }
@@ -362,13 +362,13 @@ export async function sendGeminiChatTurn(params: {
 
   if (lastParsedError.apiKeyInvalid || lastParsedError.status === 403) {
     throw new GeminiChatError(
-      'Koneksi asisten AI ditolak saat ini. Periksa konfigurasi di halaman Admin atau coba lagi sebentar.',
+      'Koneksi Pomi ditolak saat ini. Periksa konfigurasi di halaman Admin atau coba lagi sebentar.',
       lastParsedError.status === 403 ? 403 : 400
     );
   }
   if (lastParsedError.status === 429) {
     throw new GeminiChatError(
-      'Batas pemakaian asisten AI sedang penuh. Tunggu sebentar lalu coba lagi.',
+      'Batas pemakaian Pomi sedang penuh. Tunggu sebentar lalu coba lagi.',
       429
     );
   }
@@ -380,12 +380,12 @@ export async function sendGeminiChatTurn(params: {
   }
   if (lastParsedError.status === 404) {
     throw new GeminiChatError(
-      'Layanan asisten AI tidak tersedia saat ini. Coba lagi sebentar.',
+      'Layanan Pomi tidak tersedia saat ini. Coba lagi sebentar.',
       502
     );
   }
   throw new GeminiChatError(
-    'Asisten AI sedang sibuk atau tidak merespons. Coba lagi sebentar.',
+    'Pomi sedang sibuk atau tidak merespons. Coba lagi sebentar.',
     503
   );
 }

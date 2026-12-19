@@ -183,7 +183,7 @@ chatRouter.post(
           ? 'medium'
           : ROLE_THINKING_LEVEL[roleId];
 
-    // Pre-check: respond directly as Asisten Promptin.Aja without calling LLM or burning quota
+    // Pre-check: respond directly as Pomi without calling LLM or burning quota
     if (isPureIdentityQuestion(message)) {
       const quota = await getQuotaStatusForRequest(req).catch(() => undefined);
       res.json({
@@ -248,7 +248,7 @@ chatRouter.post(
         res.status(503).json({ error: error.message });
         return;
       }
-      res.status(503).json({ error: 'Asisten AI sedang sibuk. Coba lagi sebentar.' });
+      res.status(503).json({ error: 'Pomi sedang sibuk. Coba lagi sebentar.' });
     }
   }
 );

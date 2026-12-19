@@ -47,7 +47,7 @@ function getPageTitle(pathname: string, search: string): string {
     case '/riwayat':
       return 'Riwayat';
     case '/chat':
-      return 'Asisten AI';
+      return 'Tanya Pomi';
     case '/desain':
     case routeMatchDesain(pathname):
       return 'Live Design Canvas';

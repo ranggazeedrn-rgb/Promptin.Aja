@@ -852,7 +852,7 @@ export function PromptBar({
       {/* Input Row */}
       <div className="prompt-bar__row relative z-10">
         <label className="sr-only" htmlFor="chat-input-textarea">
-          Tulis pesan untuk asisten AI
+          Tulis pesan untuk Pomi
         </label>
         <textarea
           ref={textareaRef}

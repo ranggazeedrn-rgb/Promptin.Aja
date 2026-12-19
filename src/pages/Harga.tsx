@@ -189,7 +189,7 @@ export function Harga() {
                   </li>
                   <li>
                     <Check size={16} className="pricing-card__check pricing-card__check--highlight" aria-hidden="true" />
-                    <span>Akses asisten AI untuk diskusi &amp; review PRD</span>
+                    <span>Akses Pomi untuk diskusi &amp; review PRD</span>
                   </li>
                 </ul>
 

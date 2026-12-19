@@ -104,3 +104,18 @@ test('dedupeSlotLabel and resolvePublicSlotMeta clean duplicated labels and expo
     slotLabel: 'Ringkas'
   });
 });
+
+test('STANDARD_IDENTITY_REPLY and PUBLIC_IDENTITY_PROMPT identify as Pomi', () => {
+  assert.equal(
+    STANDARD_IDENTITY_REPLY,
+    'Halo! Aku **Pomi**, asisten perancangan produk dan PRD dari Promptin.Aja. Detail teknis model internal tidak ditampilkan ke publik.'
+  );
+  assert.ok(PUBLIC_IDENTITY_PROMPT.includes('"Pomi"'));
+  assert.ok(PUBLIC_IDENTITY_PROMPT.includes(STANDARD_IDENTITY_REPLY));
+  assert.equal(
+    /\b(gemini|helium|hydrogen|flash|google|openai|gpt|claude|anthropic|groq|openrouter|nemotron|glm|llama|mistral|qwen|deepseek)\b/i.test(
+      STANDARD_IDENTITY_REPLY
+    ),
+    false
+  );
+});

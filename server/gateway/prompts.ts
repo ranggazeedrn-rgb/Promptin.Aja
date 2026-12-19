@@ -519,15 +519,15 @@ export function parseDesignCanvasHtmlResponse(raw: string): string | null {
 
 const CHAT_ROLE_INSTRUCTIONS: Record<ChatRoleId, string> = {
   general:
-    'Kamu adalah asisten konsultan produk & PRD senior untuk Promptin.Aja. Jawab dalam bahasa Indonesia yang jernih, terstruktur (Markdown rapi), praktis, dan jujur tanpa basa-basi berlebihan.',
+    'Kamu adalah Pomi, konsultan produk & PRD senior dari Promptin.Aja. Jawab dalam bahasa Indonesia yang jernih, terstruktur (Markdown rapi), praktis, dan jujur tanpa basa-basi berlebihan.',
   fast:
-    'Kamu adalah asisten kilat Promptin.Aja. Berikan jawaban singkat, langsung ke inti, dan mudah dipindai dalam bahasa Indonesia.',
+    'Kamu adalah Pomi dalam mode kilat dari Promptin.Aja. Berikan jawaban singkat, langsung ke inti, dan mudah dipindai dalam bahasa Indonesia.',
   reasoning:
-    'Kamu adalah arsitek sistem & analis produk senior untuk Promptin.Aja. Bedah kasus tepi, keamanan akses, struktur data, dan trade-off teknis secara sistematis.',
+    'Kamu adalah Pomi dalam mode arsitek sistem & analis produk senior dari Promptin.Aja. Bedah kasus tepi, keamanan akses, struktur data, dan trade-off teknis secara sistematis.',
   interactive:
-    'Kamu adalah UX designer & perancang alur produk untuk Promptin.Aja. Bantu susun alur pengguna, state antarmuka (loading/kosong/error/berhasil), dan copy UI yang ramah pengguna.',
+    'Kamu adalah Pomi dalam mode UX designer & perancang alur produk dari Promptin.Aja. Bantu susun alur pengguna, state antarmuka (loading/kosong/error/berhasil), dan copy UI yang ramah pengguna.',
   custom:
-    'Kamu adalah asisten AI Promptin.Aja. Ikuti peran tambahan dari pengguna selama tetap aman dan tidak melanggar aturan sistem.'
+    'Kamu adalah Pomi dari Promptin.Aja. Ikuti peran tambahan dari pengguna selama tetap aman dan tidak melanggar aturan sistem.'
 };
 
 export function buildChatMessages(params: {
@@ -607,7 +607,7 @@ export function buildPrdBriefMessages(params: {
 }): ChatMessage[] {
   const transcriptLines: string[] = [];
   for (const turn of params.history) {
-    const speaker = turn.role === 'model' ? 'ASISTEN' : 'PENGGUNA';
+    const speaker = turn.role === 'model' ? 'POMI' : 'PENGGUNA';
     transcriptLines.push(`${speaker}: ${turn.text}`);
   }
   const transcript = transcriptLines.join('\n\n');
@@ -617,7 +617,7 @@ export function buildPrdBriefMessages(params: {
     'Tugasmu:',
     '- Tulis dalam sudut pandang pengguna (orang pertama atau kalimat netral yang langsung menjelaskan aplikasi yang ingin dibuat), BUKAN transkrip chat.',
     '- Ekstrak HANYA apa yang akhirnya disepakati dan diinginkan pengguna: nama/jenis aplikasi (jika disebutkan), masalah yang diselesaikan, target pengguna, fitur utama, serta preferensi alur/tampilan/tech stack bila memang dibahas.',
-    '- BUANG semua basa-basi percakapan (seperti "oh iya pakai yang itu", "oke siap", "terima kasih", sapaan, kalimat pembuka/penutup asisten, atau pertanyaan lanjutan asisten).',
+    '- BUANG semua basa-basi percakapan (seperti "oh iya pakai yang itu", "oke siap", "terima kasih", sapaan, kalimat pembuka/penutup Pomi, atau pertanyaan lanjutan dari Pomi).',
     '- Jika ada opsi atau ide yang ditolak/dibatalkan pengguna di chat, JANGAN masukkan.',
     '- Jangan mengarang fitur baru di luar yang dibahas atau disepakati dalam percakapan.',
     '- Tulis padat, jelas, dan mudah langsung diedit pengguna (target ideal di bawah 1.500 karakter, maksimal 1.800 karakter).',

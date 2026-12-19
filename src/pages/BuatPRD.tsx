@@ -79,8 +79,8 @@ const STUDIO_TABS: ReadonlyArray<{
   },
   {
     id: 'chat',
-    label: 'Chat',
-    simplePlaceholder: 'Tanya apa saja soal ide aplikasimu dengan bahasa sehari-hari...',
+    label: 'Pomi',
+    simplePlaceholder: 'Tanya apa saja ke Pomi soal ide aplikasimu dengan bahasa sehari-hari...',
     devPlaceholder:
       'Diskusikan arsitektur, skema data, kontrak API, autentikasi, atau trade-off teknis...'
   }
@@ -94,7 +94,7 @@ const CHAT_STARTERS: ReadonlyArray<string> = [
 
 const CHAT_ROLE_CHOICES: ReadonlyArray<{ id: ChatRoleId; label: string; desc: string }> = [
   { id: 'general', label: 'Konsultan PRD', desc: 'Diskusi terstruktur dari ide ke spesifikasi.' },
-  { id: 'fast', label: 'Asisten Kilat', desc: 'Jawaban ringkas dan langsung ke inti.' },
+  { id: 'fast', label: 'Pomi Kilat', desc: 'Jawaban ringkas dan langsung ke inti.' },
   { id: 'reasoning', label: 'Arsitek Sistem', desc: 'Analisis struktur data, alur, dan risiko.' },
   { id: 'interactive', label: 'Desainer Alur', desc: 'Eksplorasi pengalaman pengguna dan layar.' }
 ];
@@ -179,7 +179,7 @@ export function BuatPRD() {
     }
     if (hadStoredBrief) {
       consumedBriefToastRef.current = true;
-      showToast('Brief dari Chat siap dilanjutkan');
+      showToast('Brief dari Pomi siap dilanjutkan');
       ideaInputRef.current?.focus();
     }
   }, [showToast]);
@@ -589,7 +589,7 @@ export function BuatPRD() {
                 }}
               >
                 <MessageSquare size={15} strokeWidth={1.85} aria-hidden="true" />
-                <span>Chat</span>
+                <span>Pomi</span>
               </button>
             </div>
 
@@ -597,7 +597,7 @@ export function BuatPRD() {
             <div className="prompt-glow-ring rounded-[1.25rem]">
               <div className={`studio-card${ideaError ? ' is-invalid' : ''}`}>
               <label className="sr-only" htmlFor="idea-input">
-                {studioMode === 'chat' ? 'Pertanyaan untuk Chat AI' : 'Ide singkat proyek'}
+                {studioMode === 'chat' ? 'Pertanyaan untuk Pomi' : 'Ide singkat proyek'}
               </label>
               <textarea
                 ref={ideaInputRef}
@@ -765,14 +765,14 @@ export function BuatPRD() {
                                 role="listbox"
                                 aria-label={
                                   studioMode === 'chat'
-                                    ? 'Pilih peran asisten chat'
+                                    ? 'Pilih peran Pomi'
                                     : 'Pilih template proyek'
                                 }
                               >
                                 <div className="studio-dropdown__sheet-head">
                                   <span className="studio-dropdown__sheet-title">
                                     {studioMode === 'chat'
-                                      ? 'Pilih peran asisten'
+                                      ? 'Pilih peran Pomi'
                                       : 'Pilih template proyek'}
                                   </span>
                                   <button
@@ -873,12 +873,12 @@ export function BuatPRD() {
                     disabled={submitting}
                     aria-label={
                       studioMode === 'chat'
-                        ? 'Mulai diskusi di Chat AI'
+                        ? 'Mulai diskusi bareng Pomi'
                         : 'Lanjut ke Klarifikasi PRD'
                     }
                     title={
                       studioMode === 'chat'
-                        ? 'Kirim ke Chat AI (Ctrl+Enter)'
+                        ? 'Kirim ke Pomi (Ctrl+Enter)'
                         : 'Lanjut ke Klarifikasi (Ctrl+Enter)'
                     }
                   >
@@ -889,7 +889,7 @@ export function BuatPRD() {
                       {submitting
                         ? 'Menyiapkan...'
                         : studioMode === 'chat'
-                          ? 'Tanya AI'
+                          ? 'Tanya Pomi'
                           : 'Lanjut'}
                     </span>
                   </button>

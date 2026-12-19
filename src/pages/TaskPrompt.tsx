@@ -656,7 +656,7 @@ export function TaskPrompt() {
                         initialMessage: `Bantu jelaskan rincian file, validasi, dan kasus tepi untuk mengerjakan Task ${task.num} (${task.title}):\n\n${task.text}`
                       }}
                     >
-                      Tanya AI
+                      Tanya Pomi
                     </Link>
                     <label className="task-checkbox" title="Tandai selesai">
                       <input

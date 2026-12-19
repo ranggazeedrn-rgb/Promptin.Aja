@@ -50,7 +50,7 @@ const TASK_OPTIONS: Array<{
   {
     id: 'chat',
     label: 'Chat',
-    helper: 'Mengatur balasan Asisten AI saat berdiskusi atau meninjau PRD.'
+    helper: 'Mengatur balasan Pomi saat berdiskusi atau meninjau PRD.'
   }
 ];
 

@@ -47,7 +47,7 @@ const KIND_LABELS: Record<UsageLogDto['kind'], string> = {
   tasks: 'Task Prompt',
   export: 'Ekspor',
   design: 'Live Canvas',
-  chat: 'Chat AI',
+  chat: 'Chat Pomi',
   test: 'Uji Koneksi'
 };
 

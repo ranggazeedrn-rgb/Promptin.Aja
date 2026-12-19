@@ -85,11 +85,11 @@ const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
   },
   {
     id: 'fast',
-    label: 'Asisten Kilat',
+    label: 'Pomi Kilat',
     tag: 'CEPAT',
     description: 'Jawaban ringkas langsung ke inti untuk tanya istilah atau cek daftar.',
     defaultInstruction:
-      'Asisten Kilat Promptin.Aja: menjawab sangat singkat, padat, dan praktis tanpa basa-basi panjang.'
+      'Pomi Kilat dari Promptin.Aja: menjawab sangat singkat, padat, dan praktis tanpa basa-basi panjang.'
   },
   {
     id: 'reasoning',
@@ -540,14 +540,14 @@ export function ChatAI() {
           );
           setDraft(text);
           setLatticeState(null);
-          showToast('Respons AI dihentikan.');
+          showToast('Respons Pomi dihentikan.');
           return;
         }
 
         const msg =
           error instanceof Error && error.message
             ? error.message
-            : 'Asisten AI sedang sibuk. Coba lagi sebentar.';
+            : 'Pomi sedang sibuk. Coba lagi sebentar.';
         setSessions((prev) =>
           prev.map((s) =>
             s.id === targetSessionId
@@ -1046,7 +1046,7 @@ export function ChatAI() {
           : sidebarAside}
 
         {/* Main Full-Height Conversation Pane */}
-        <section className="chat-main" aria-label="Area percakapan asisten AI">
+        <section className="chat-main" aria-label="Area percakapan bareng Pomi">
           <header className="chat-main__topbar">
             <div className="chat-main__left">
               <button
@@ -1075,7 +1075,7 @@ export function ChatAI() {
                 <h1 className="chat-main__title">
                   {activeSession.messages.length > 0 || activeSession.attachedPrdId
                     ? truncate(activeSession.title, 44)
-                    : 'Asisten Promptin.Aja'}
+                    : 'Chat sama Pomi'}
                 </h1>
               </div>
             </div>
@@ -1085,7 +1085,7 @@ export function ChatAI() {
                 type="button"
                 className="chat-role-trigger"
                 onClick={() => setRoleModalOpen(true)}
-                aria-label="Pilih peran asisten"
+                aria-label="Pilih peran Pomi"
               >
                 <SlidersHorizontal size={14} aria-hidden="true" />
                 <span>{activeRole.label}</span>
@@ -1110,13 +1110,13 @@ export function ChatAI() {
             className="chat-thread"
             role="log"
             aria-live="polite"
-            aria-label="Riwayat percakapan asisten"
+            aria-label="Riwayat percakapan bareng Pomi"
           >
             <div className="chat-container">
               {activeSession.messages.length === 0 ? (
                 <div className="chat-empty">
                   <span className="mono chat-empty__eyebrow">
-                    ASISTEN PRODUK &amp; BLUEPRINT · {activeRole.tag}
+                    POMI · {activeRole.tag}
                   </span>
                   <h2 className="chat-empty__title">
                     {selectedPrd ? (
@@ -1125,13 +1125,13 @@ export function ChatAI() {
                       </>
                     ) : (
                       <>
-                        Apa yang ingin kita <em>matangkan?</em>
+                        Mau bahas apa <em>bareng Pomi?</em>
                       </>
                     )}
                   </h2>
                   <p className="chat-empty__copy">
                     {selectedPrd
-                      ? `PRD "${selectedPrd.title}" sudah aktif di memori asisten. Minta review, susun DESIGN.md, AGENTS.md, atau turunkan menjadi task prompt.`
+                      ? `PRD "${selectedPrd.title}" sudah aktif di memori Pomi. Minta review, susun DESIGN.md, AGENTS.md, atau turunkan menjadi task prompt.`
                       : `${activeRole.description} Semua diskusi tamu tersimpan otomatis di perangkat ini.`}
                   </p>
 
@@ -1160,7 +1160,7 @@ export function ChatAI() {
                     <article
                       key={item.id}
                       className={`chat-msg chat-msg--${item.role}`}
-                      aria-label={item.role === 'user' ? 'Pesan pengguna' : 'Balasan asisten'}
+                      aria-label={item.role === 'user' ? 'Pesan pengguna' : 'Balasan Pomi'}
                     >
                       {item.role === 'user' ? (
                         <div className="chat-msg__bubble">
@@ -1169,7 +1169,7 @@ export function ChatAI() {
                       ) : (
                         <div className="chat-msg__editorial">
                           <div className="chat-msg__head">
-                            <span className="mono chat-msg__author">ASISTEN</span>
+                            <span className="mono chat-msg__author">POMI</span>
                             <div className="chat-msg__tools">
                               <span className="mono chat-msg__time">
                                 {formatRelative(item.createdAt)}
@@ -1189,7 +1189,7 @@ export function ChatAI() {
                               <button
                                 type="button"
                                 className={`chat-msg__copy${copiedId === item.id ? ' is-copied' : ''}`}
-                                aria-label="Salin balasan asisten"
+                                aria-label="Salin balasan Pomi"
                                 onClick={() => handleCopyReply(item)}
                               >
                                 {copiedId === item.id ? (
@@ -1218,7 +1218,7 @@ export function ChatAI() {
                     <div className="chat-msg chat-msg--model chat-msg--loading" role="status">
                       <div className="chat-msg__editorial">
                         <div className="chat-msg__head">
-                          <span className="mono chat-msg__author">ASISTEN</span>
+                          <span className="mono chat-msg__author">POMI</span>
                         </div>
                         <LatticeLoader
                           grid={isThinkingMode ? 4 : 3}
@@ -1324,8 +1324,8 @@ export function ChatAI() {
                   onStop={handleStopGeneration}
                   placeholder={
                     selectedPrd
-                      ? `Tanyakan apa saja tentang "${truncate(selectedPrd.title, 30)}"...`
-                      : 'Tulis ide, ketik @ untuk dokumen, atau / untuk perintah...'
+                      ? `Tanya Pomi tentang "${truncate(selectedPrd.title, 28)}"...`
+                      : 'Tanya Pomi, ketik @ untuk dokumen, atau / untuk perintah...'
                   }
                   sources={
                     (selectedPrd
@@ -1476,11 +1476,11 @@ export function ChatAI() {
         open={roleModalOpen}
         onClose={() => setRoleModalOpen(false)}
         narrow
-        eyebrow="PILIH PERAN ASISTEN"
-        title="Sesuaikan fokus keahlian AI"
+        eyebrow="PILIH PERAN POMI"
+        title="Sesuaikan gaya ngobrol Pomi"
       >
         <div className="dialog__body dialog-form">
-          <div className="chat-roles-list" role="radiogroup" aria-label="Pilih peran asisten">
+          <div className="chat-roles-list" role="radiogroup" aria-label="Pilih peran Pomi">
             {ROLE_OPTIONS.map((role) => {
               const active = role.id === activeSession.roleId;
               return (
