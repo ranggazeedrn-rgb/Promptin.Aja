@@ -1,6 +1,11 @@
 import { Router, type Response } from 'express';
 import { GatewayUnavailableError, runGatewayWithFallback } from '../gateway/index.js';
-import { buildChatMessages, parseChatReply } from '../gateway/prompts.js';
+import {
+  buildChatMessages,
+  buildPrdBriefMessages,
+  parseChatReply,
+  parsePrdBriefReply
+} from '../gateway/prompts.js';
 import { buildOutputControlContext } from '../lib/store.js';
 import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { consumeQuotaForRequest, requireDailyQuota } from '../middleware/quota.js';
@@ -54,6 +59,40 @@ function sanitizeHistory(raw: unknown): ChatTurnMessage[] {
     }
   }
   return out;
+}
+
+const MAX_BRIEF_HISTORY_TURNS = 24;
+const MAX_BRIEF_TURN_CHARS = 2000;
+const MAX_BRIEF_TOTAL_CHARS = 12000;
+
+function sanitizeBriefHistory(raw: unknown): ChatTurnMessage[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: ChatTurnMessage[] = [];
+  for (const item of raw.slice(-MAX_BRIEF_HISTORY_TURNS)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const role = rec.role === 'model' ? 'model' : rec.role === 'user' ? 'user' : null;
+    const text = cleanInputString(rec.text, MAX_BRIEF_TURN_CHARS);
+    if (role && text) {
+      cleaned.push({ role, text });
+    }
+  }
+  // Keep the most recent turns within the total character budget so final decisions stay intact
+  const bounded: ChatTurnMessage[] = [];
+  let totalChars = 0;
+  for (let i = cleaned.length - 1; i >= 0; i -= 1) {
+    const turn = cleaned[i];
+    if (bounded.length > 0 && totalChars + turn.text.length > MAX_BRIEF_TOTAL_CHARS) {
+      break;
+    }
+    const safeText =
+      turn.text.length > MAX_BRIEF_TOTAL_CHARS
+        ? turn.text.slice(0, MAX_BRIEF_TOTAL_CHARS)
+        : turn.text;
+    bounded.unshift({ role: turn.role, text: safeText });
+    totalChars += safeText.length;
+  }
+  return bounded;
 }
 
 function sanitizePrdContext(raw: unknown): ProjectContextPayload | null {
@@ -154,3 +193,71 @@ chatRouter.post(
   }
 );
 
+chatRouter.post(
+  '/chat/to-prd-brief',
+  requireAuth,
+  requireDailyQuota,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.authUser?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Sesi autentikasi diperlukan.' });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown> | undefined;
+    const history = sanitizeBriefHistory(body?.history);
+    const hasUserTurn = history.some((turn) => turn.role === 'user');
+    const hasModelTurn = history.some((turn) => turn.role === 'model');
+
+    if (!hasUserTurn || !hasModelTurn) {
+      res.status(400).json({
+        error: 'Diperlukan minimal 1 giliran diskusi (pesan Anda dan balasan AI) sebelum merangkum brief PRD.'
+      });
+      return;
+    }
+
+    // Restrict summarization strictly to fast free-tier slots (ringkas / cepat)
+    const fastSlotId = body?.slotId === 'cepat' ? 'cepat' : 'ringkas';
+    const access = await assertSlotAccess(fastSlotId, req.authUser);
+    if (access.error) {
+      res.status(403).json({ error: access.error });
+      return;
+    }
+
+    try {
+      const result = await runGatewayWithFallback({
+        kind: 'chat',
+        slotId: fastSlotId,
+        messages: buildPrdBriefMessages({ history }),
+        jsonMode: false,
+        temperature: 0.2,
+        maxTokens: 700,
+        parse: parsePrdBriefReply
+      });
+
+      const quota = await consumeQuotaForRequest(req);
+      if (!quota.allowed) {
+        res.status(429).json({
+          error: `Kuota harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
+          quota: quota.status
+        });
+        return;
+      }
+
+      res.json({
+        brief: result.data,
+        slotId: fastSlotId,
+        latencyMs: result.latencyMs,
+        quota: quota.status
+      });
+    } catch (error) {
+      if (error instanceof GatewayUnavailableError) {
+        res.status(503).json({ error: error.message });
+        return;
+      }
+      res.status(503).json({
+        error: 'Gagal menyusun brief PRD dari percakapan. Silakan coba lagi sebentar.'
+      });
+    }
+  }
+);

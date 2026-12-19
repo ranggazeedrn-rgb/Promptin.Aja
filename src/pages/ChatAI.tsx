@@ -58,7 +58,7 @@ import { copyText } from '../lib/clipboard';
 import { getSamplePrd } from '../lib/export-builders';
 import { formatRelative, truncate } from '../lib/formatters';
 import { buildProjectContext } from '../lib/project-context';
-import { requestGeminiChat } from '../services/api';
+import { requestGeminiChat, requestPrdBriefFromChat } from '../services/api';
 import {
   deleteChatSessionFromFirestore,
   loadChatSessionsFromFirestore,
@@ -166,6 +166,8 @@ function createFreshSession(overrides: Partial<ChatSessionRecord> = {}): ChatSes
   };
 }
 
+const DRAFT_BRIEF_STORAGE_KEY = 'promptinaja_draft_brief';
+
 interface ChatRouteState {
   initialMessage?: string;
   initialRoleId?: ChatRoleId;
@@ -235,6 +237,8 @@ export function ChatAI() {
   const [activeSessionId, setActiveSessionId] = useState<string>(initialBootstrapRef.current.activeId);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [buildingBrief, setBuildingBrief] = useState(false);
+  const [briefError, setBriefError] = useState<string | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -305,6 +309,16 @@ export function ChatAI() {
   const activeRole = ROLE_OPTIONS.find((r) => r.id === activeSession.roleId) ?? ROLE_OPTIONS[0];
   const customInstruction =
     activeSession.customInstruction ?? ROLE_OPTIONS[4].defaultInstruction;
+  const hasDiscussionTurn = useMemo(() => {
+    let hasUser = false;
+    let hasModel = false;
+    for (const msg of activeSession.messages) {
+      if (msg.role === 'user') hasUser = true;
+      if (msg.role === 'model') hasModel = true;
+      if (hasUser && hasModel) return true;
+    }
+    return false;
+  }, [activeSession.messages]);
 
   const findPrdById = useCallback(
     (id: string): PrdDocument | null => {
@@ -584,7 +598,7 @@ export function ChatAI() {
   }, [activeSession.id, location.pathname, navigate, routeState, sendMessage]);
 
   const handleNewChat = () => {
-    if (sending) return;
+    if (sending || buildingBrief) return;
     const existingEmpty = sessions.find((s) => s.messages.length === 0 && !s.attachedPrdId);
     if (existingEmpty) {
       setActiveSessionId(existingEmpty.id);
@@ -594,21 +608,23 @@ export function ChatAI() {
       setActiveSessionId(fresh.id);
     }
     setChatError(null);
+    setBriefError(null);
     setConfirmDeleteId(null);
     setMobileDrawerOpen(false);
     window.setTimeout(() => document.getElementById('chat-input-textarea')?.focus(), 60);
   };
 
   const handleSelectSession = (sessionId: string) => {
-    if (sending) return;
+    if (sending || buildingBrief) return;
     setActiveSessionId(sessionId);
     setChatError(null);
+    setBriefError(null);
     setConfirmDeleteId(null);
     setMobileDrawerOpen(false);
   };
 
   const handleOpenPrdInChat = (prd: PrdDocument) => {
-    if (sending) return;
+    if (sending || buildingBrief) return;
     const prdId = prd.sample ? 'sample' : prd.id;
     const title = `Diskusi ${prd.title}`.slice(0, 64);
 
@@ -631,6 +647,7 @@ export function ChatAI() {
     }
 
     setChatError(null);
+    setBriefError(null);
     setConfirmDeleteId(null);
     setMobileDrawerOpen(false);
     showToast(`PRD "${truncate(prd.title, 32)}" dimuat sebagai konteks.`);
@@ -638,7 +655,7 @@ export function ChatAI() {
   };
 
   const handleDeleteSession = (sessionId: string) => {
-    if (sending) return;
+    if (sending || buildingBrief) return;
     const nextList = sessions.filter((s) => s.id !== sessionId);
     if (nextList.length === 0) {
       const fresh = createFreshSession();
@@ -718,17 +735,58 @@ export function ChatAI() {
       });
   };
 
-  const handleSendToPrd = (sourceText: string) => {
-    const cleaned = truncate(
-      sourceText.replace(/[#*`]+/g, ' ').replace(/\s+/g, ' ').trim(),
-      900
-    );
-    navigate('/buat', {
-      state: {
-        initialIdea: cleaned
+  const handleBuildPrdBrief = useCallback(async () => {
+    if (buildingBrief || sending || !hasDiscussionTurn) return;
+
+    const history = activeSession.messages.slice(-24).map((m) => ({
+      role: m.role,
+      text: m.text
+    }));
+    const fastSlotId: 'ringkas' | 'cepat' =
+      selectedSlotId === 'cepat' ? 'cepat' : 'ringkas';
+
+    setBriefError(null);
+    setBuildingBrief(true);
+    try {
+      const res = await requestPrdBriefFromChat({
+        history,
+        slotId: fastSlotId
+      });
+      if (res.quota) {
+        setQuotaFromServer(res.quota);
       }
-    });
-  };
+      const cleanBrief = (res.brief || '').trim();
+      if (!cleanBrief) {
+        throw new Error('Hasil rangkuman brief kosong. Coba lagi sebentar.');
+      }
+      try {
+        window.sessionStorage.setItem(DRAFT_BRIEF_STORAGE_KEY, cleanBrief);
+      } catch {
+        // Fallback through router state only if sessionStorage is unavailable
+        navigate('/buat', { state: { initialIdea: cleanBrief } });
+        return;
+      }
+      navigate('/buat');
+    } catch (error) {
+      const msg =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Gagal menyusun brief PRD dari percakapan. Silakan coba lagi.';
+      setBriefError(msg);
+      showToast(msg);
+    } finally {
+      setBuildingBrief(false);
+    }
+  }, [
+    activeSession.messages,
+    buildingBrief,
+    hasDiscussionTurn,
+    navigate,
+    selectedSlotId,
+    sending,
+    setQuotaFromServer,
+    showToast
+  ]);
 
   const contextualSuggestions: ReadonlyArray<SuggestionChip> = selectedPrd
     ? [
@@ -1116,10 +1174,13 @@ export function ChatAI() {
                               <button
                                 type="button"
                                 className="chat-msg__action"
-                                title="Jadikan balasan ini sebagai bahan ide PRD"
-                                onClick={() => handleSendToPrd(item.text)}
+                                disabled={buildingBrief || sending}
+                                title="Rangkum diskusi ini menjadi brief PRD siap edit"
+                                onClick={() => {
+                                  void handleBuildPrdBrief();
+                                }}
                               >
-                                <span>Jadikan PRD</span>
+                                <span>{buildingBrief ? 'Menyusun...' : 'Jadikan PRD'}</span>
                                 <ArrowRight size={12} aria-hidden="true" />
                               </button>
                               <button
@@ -1183,6 +1244,60 @@ export function ChatAI() {
           {/* Sticky Bottom Composer */}
           <div className="chat-composer-dock">
             <div className="chat-container">
+              {hasDiscussionTurn ? (
+                <div className="chat-brief-bar" role="region" aria-label="Lanjutkan diskusi ke PRD">
+                  {buildingBrief ? (
+                    <div className="chat-brief-bar__loading" role="status" aria-live="polite">
+                      <LatticeLoader
+                        grid={3}
+                        pattern="orbit"
+                        shape="round"
+                        color="#4338ca"
+                        cellSize={5}
+                        gap={2}
+                        fontSize={13}
+                        label="Menyusun brief PRD..."
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <span className="chat-brief-bar__hint">
+                        Diskusi sudah cukup? Rangkum otomatis jadi brief produk siap edit.
+                      </span>
+                      <button
+                        type="button"
+                        id="chat-to-prd-btn"
+                        className="chat-brief-btn"
+                        disabled={buildingBrief || sending}
+                        onClick={() => {
+                          void handleBuildPrdBrief();
+                        }}
+                      >
+                        <FileText size={15} aria-hidden="true" />
+                        <span>Jadikan PRD</span>
+                        <ArrowRight size={14} aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : null}
+
+              {briefError ? (
+                <div className="chat-error chat-brief-error" role="alert">
+                  <span>{briefError}</span>
+                  <button
+                    type="button"
+                    className="chat-brief-retry"
+                    disabled={buildingBrief || sending}
+                    onClick={() => {
+                      void handleBuildPrdBrief();
+                    }}
+                  >
+                    Coba lagi
+                  </button>
+                </div>
+              ) : null}
+
               {chatError ? (
                 <div className="chat-error" role="alert">
                   <span>{chatError}</span>

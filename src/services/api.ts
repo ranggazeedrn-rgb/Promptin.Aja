@@ -308,6 +308,30 @@ export async function requestGeminiChat(
   });
 }
 
+export async function requestPrdBriefFromChat(
+  payload: {
+    history: Array<{ role: 'user' | 'model'; text: string }>;
+    slotId?: 'ringkas' | 'cepat';
+  },
+  options?: { signal?: AbortSignal }
+): Promise<{
+  brief: string;
+  slotId: string;
+  latencyMs: number;
+  quota?: QuotaStatus;
+}> {
+  return apiFetch<{
+    brief: string;
+    slotId: string;
+    latencyMs: number;
+    quota?: QuotaStatus;
+  }>('/api/chat/to-prd-brief', {
+    method: 'POST',
+    body: payload,
+    signal: options?.signal
+  });
+}
+
 export async function fetchAdminProviders(): Promise<{
   providers: ProviderDto[];
   dailyLimit: number;

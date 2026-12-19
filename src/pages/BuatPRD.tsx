@@ -44,6 +44,7 @@ interface StudioRouteState {
 }
 
 const MAX_IDEA_LENGTH = 2000;
+const DRAFT_BRIEF_STORAGE_KEY = 'promptinaja_draft_brief';
 const MAX_IDEA_WARNING =
   'Batas maksimal 2.000 karakter tercapai. Ringkas sedikit idemu agar hasil lebih fokus.';
 
@@ -131,7 +132,17 @@ export function BuatPRD() {
   const [designPreset, setDesignPreset] = useState<DesignStylePreset | null>(null);
   const [chatRoleId, setChatRoleId] = useState<ChatRoleId>('general');
   const [techStack, setTechStack] = useState('');
-  const [idea, setIdea] = useState(() => (routeState?.initialIdea?.trim() || '').slice(0, MAX_IDEA_LENGTH));
+  const [idea, setIdea] = useState(() => {
+    const fromRoute = routeState?.initialIdea?.trim();
+    if (fromRoute) return fromRoute.slice(0, MAX_IDEA_LENGTH);
+    try {
+      const fromStorage = window.sessionStorage.getItem(DRAFT_BRIEF_STORAGE_KEY)?.trim();
+      if (fromStorage) return fromStorage.slice(0, MAX_IDEA_LENGTH);
+    } catch {
+      // Ignore storage access errors
+    }
+    return '';
+  });
   const [ideaError, setIdeaError] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -144,6 +155,7 @@ export function BuatPRD() {
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const maxLimitWarnedRef = useRef(false);
+  const consumedBriefToastRef = useRef(false);
 
   useEffect(() => {
     const paramType = searchParams.get('template');
@@ -151,6 +163,26 @@ export function BuatPRD() {
       setProjectType(resolveProjectType(paramType));
     }
   }, [searchParams]);
+
+  useEffect(() => {
+    if (consumedBriefToastRef.current) return;
+    let hadStoredBrief = false;
+    try {
+      const storedBrief = window.sessionStorage.getItem(DRAFT_BRIEF_STORAGE_KEY)?.trim();
+      if (storedBrief) {
+        hadStoredBrief = true;
+        window.sessionStorage.removeItem(DRAFT_BRIEF_STORAGE_KEY);
+        setIdea(storedBrief.slice(0, MAX_IDEA_LENGTH));
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    if (hadStoredBrief) {
+      consumedBriefToastRef.current = true;
+      showToast('Brief dari Chat siap dilanjutkan');
+      ideaInputRef.current?.focus();
+    }
+  }, [showToast]);
 
   useEffect(() => {
     if (routeState?.initialIdea) {
@@ -162,6 +194,19 @@ export function BuatPRD() {
       ideaInputRef.current?.focus();
     }
   }, [routeState?.initialIdea, routeState?.initialProjectType, location.pathname, location.search, navigate]);
+
+  // Auto-adjust textarea height so longer briefs from Chat are readable immediately
+  useEffect(() => {
+    const el = ideaInputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    if (idea.trim().length > 0) {
+      const nextHeight = Math.min(Math.max(el.scrollHeight, 128), 380);
+      el.style.height = `${nextHeight}px`;
+    } else {
+      el.style.height = '';
+    }
+  }, [idea]);
 
   // Auto-clear brief validation alert after a short delay
   useEffect(() => {

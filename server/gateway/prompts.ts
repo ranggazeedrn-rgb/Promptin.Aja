@@ -591,3 +591,74 @@ export function parseChatReply(raw: string): string | null {
   return cleaned.length > 0 ? cleaned : null;
 }
 
+const MAX_PRD_BRIEF_CHARS = 1800;
+
+export function buildPrdBriefMessages(params: {
+  history: ChatTurnMessage[];
+}): ChatMessage[] {
+  const transcriptLines: string[] = [];
+  for (const turn of params.history) {
+    const speaker = turn.role === 'model' ? 'ASISTEN' : 'PENGGUNA';
+    transcriptLines.push(`${speaker}: ${turn.text}`);
+  }
+  const transcript = transcriptLines.join('\n\n');
+
+  const systemPrompt = [
+    'Kamu adalah analis produk yang merangkum hasil diskusi chat menjadi SATU brief ide aplikasi siap pakai dalam bahasa Indonesia.',
+    'Tugasmu:',
+    '- Tulis dalam sudut pandang pengguna (orang pertama atau kalimat netral yang langsung menjelaskan aplikasi yang ingin dibuat), BUKAN transkrip chat.',
+    '- Ekstrak HANYA apa yang akhirnya disepakati dan diinginkan pengguna: nama/jenis aplikasi (jika disebutkan), masalah yang diselesaikan, target pengguna, fitur utama, serta preferensi alur/tampilan/tech stack bila memang dibahas.',
+    '- BUANG semua basa-basi percakapan (seperti "oh iya pakai yang itu", "oke siap", "terima kasih", sapaan, kalimat pembuka/penutup asisten, atau pertanyaan lanjutan asisten).',
+    '- Jika ada opsi atau ide yang ditolak/dibatalkan pengguna di chat, JANGAN masukkan.',
+    '- Jangan mengarang fitur baru di luar yang dibahas atau disepakati dalam percakapan.',
+    '- Tulis padat, jelas, dan mudah langsung diedit pengguna (target ideal di bawah 1.500 karakter, maksimal 1.800 karakter).',
+    '- Keluarkan langsung teks brief bersih (paragraf pendek atau poin sederhana tanpa tanda ``` code fence, tanpa judul besar markdown #, dan tanpa kalimat pengantar/penutup seperti "Berikut ringkasannya:").',
+    '',
+    UNTRUSTED_DATA_RULE.trim()
+  ].join('\n');
+
+  return [
+    { role: 'system', content: systemPrompt },
+    {
+      role: 'user',
+      content: wrapUntrustedData('Riwayat diskusi yang perlu dirangkum', transcript)
+    }
+  ];
+}
+
+export function parsePrdBriefReply(raw: string): string | null {
+  let cleaned = raw.trim();
+  // Strip outer markdown code fence if the model wrapped the answer
+  cleaned = cleaned.replace(/^```(?:markdown|md|text)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  // Strip common assistant lead-in lines
+  cleaned = cleaned.replace(
+    /^(berikut(?:\s+adalah)?\s+(?:ringkasan|brief|rangkuman)[^\n]*:\s*\n*)/i,
+    ''
+  ).trim();
+  // Strip surrounding matching quotes
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith('“') && cleaned.endsWith('”'))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  // Collapse excessive blank lines
+  cleaned = cleaned.replace(/\n{3,}/g, '\n\n').trim();
+
+  if (cleaned.length < 15) return null;
+
+  if (cleaned.length > MAX_PRD_BRIEF_CHARS) {
+    const sliced = cleaned.slice(0, MAX_PRD_BRIEF_CHARS);
+    const lastBoundary = Math.max(
+      sliced.lastIndexOf('. '),
+      sliced.lastIndexOf('.\n'),
+      sliced.lastIndexOf('\n')
+    );
+    cleaned =
+      lastBoundary >= Math.floor(MAX_PRD_BRIEF_CHARS * 0.65)
+        ? sliced.slice(0, lastBoundary + 1).trim()
+        : sliced.slice(0, Math.max(0, sliced.lastIndexOf(' '))).trim();
+  }
+
+  return cleaned.length >= 15 ? cleaned : null;
+}
