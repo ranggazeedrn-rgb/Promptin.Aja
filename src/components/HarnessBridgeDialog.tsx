@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Globe2,
   KeyRound,
@@ -9,6 +10,7 @@ import {
   Plug,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Terminal,
   Trash2,
   X
@@ -22,8 +24,15 @@ import {
   buildFullstackPromptAfterAcc
 } from '../lib/design-first-gate';
 import { formatDateTime } from '../lib/formatters';
+import {
+  buildAgentInstallPrompt,
+  buildManualMcpConfig,
+  MCP_ENDPOINT_URL,
+  sanitizeMcpToken
+} from '../lib/mcp-setup';
 import { createBridgeToken, fetchBridgeTokens, revokeBridgeToken } from '../services/api';
 import type { AuthUserState, BridgeTokenDto } from '../types';
+import { AgentLogo, MCP_AGENTS, type McpAgentId } from './ui/AgentLogos';
 import { SlideCommit } from './ui/SlideCommit';
 
 interface HarnessBridgeDialogProps {
@@ -37,11 +46,10 @@ interface HarnessBridgeDialogProps {
   onOpenAuth: () => void;
 }
 
-type IntegrationTab = 'mcp' | 'rest';
-type McpClientTab = 'opencode' | 'claude' | 'cursor';
+type ManualSubTab = 'config' | 'rest';
 
 const PUBLIC_ORIGIN = 'https://promptinaja.my.id';
-const MCP_URL = `${PUBLIC_ORIGIN}/api/bridge/mcp`;
+const MCP_URL = MCP_ENDPOINT_URL;
 
 interface RestEndpointDoc {
   id: string;
@@ -76,8 +84,9 @@ export function HarnessBridgeDialog({
   const [freshToken, setFreshToken] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const [integrationTab, setIntegrationTab] = useState<IntegrationTab>('mcp');
-  const [mcpClient, setMcpClient] = useState<McpClientTab>('opencode');
+  const [selectedAgent, setSelectedAgent] = useState<McpAgentId>('opencode');
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualTab, setManualTab] = useState<ManualSubTab>('config');
 
   const loadTokens = useCallback(async () => {
     if (!isAuthenticatedUser) {
@@ -102,6 +111,8 @@ export function HarnessBridgeDialog({
       setCopiedKey(null);
       setTokenError(null);
       setConfirmRevokeId(null);
+      setManualOpen(false);
+      setManualTab('config');
       return;
     }
     if (isAuthenticatedUser) {
@@ -121,8 +132,12 @@ export function HarnessBridgeDialog({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
-  const targetPrdId = hasRealPrd && prdId ? prdId : '<PRD_ID>';
-  const tokenPlaceholder = freshToken || 'pa_live_TOKEN_ANDA';
+  const targetPrdId = hasRealPrd && prdId ? prdId : 'PRD_ID_ANDA';
+  const tokenPlaceholder = sanitizeMcpToken(freshToken);
+  const selectedAgentMeta = useMemo(
+    () => MCP_AGENTS.find((item) => item.id === selectedAgent) ?? MCP_AGENTS[0],
+    [selectedAgent]
+  );
 
   const latestUsedToken = useMemo(() => {
     let latest: BridgeTokenDto | null = null;
@@ -139,55 +154,14 @@ export function HarnessBridgeDialog({
     return latest;
   }, [tokens]);
 
-  // Global account MCP configs (setup once — NOT bound to a single prdId)
-  const openCodeConfigJson = useMemo(
-    () =>
-      JSON.stringify(
-        {
-          $schema: 'https://opencode.ai/config.json',
-          mcp: {
-            'promptin-aja': {
-              type: 'remote',
-              url: MCP_URL,
-              enabled: true,
-              oauth: false,
-              headers: {
-                Authorization: `Bearer ${tokenPlaceholder}`
-              }
-            }
-          }
-        },
-        null,
-        2
-      ),
-    [tokenPlaceholder]
+  const agentInstallPrompt = useMemo(
+    () => buildAgentInstallPrompt(selectedAgent, freshToken),
+    [selectedAgent, freshToken]
   );
 
-  // Verified Claude Code CLI command (official --transport http and --header flags)
-  const claudeCodeCommand = useMemo(
-    () =>
-      `claude mcp add --transport http promptin-aja ${MCP_URL} --header "Authorization: Bearer ${tokenPlaceholder}"`,
-    [tokenPlaceholder]
-  );
-
-  // Verified Cursor / generic mcpServers config (global, no prdId lock)
-  const cursorConfigJson = useMemo(
-    () =>
-      JSON.stringify(
-        {
-          mcpServers: {
-            'promptin-aja': {
-              url: MCP_URL,
-              headers: {
-                Authorization: `Bearer ${tokenPlaceholder}`
-              }
-            }
-          }
-        },
-        null,
-        2
-      ),
-    [tokenPlaceholder]
+  const activeMcpSnippet = useMemo(
+    () => buildManualMcpConfig(selectedAgent, freshToken),
+    [selectedAgent, freshToken]
   );
 
   const restEndpoints = useMemo<ReadonlyArray<RestEndpointDoc>>(() => {
@@ -320,34 +294,6 @@ export function HarnessBridgeDialog({
     [hasRealPrd, prdId, prdTitle]
   );
 
-  const activeMcpSnippet = useMemo(() => {
-    if (mcpClient === 'opencode') {
-      return {
-        fileLabel: 'opencode.json',
-        hint: 'Salin ke file opencode.json, lalu restart OpenCode. Tidak perlu diubah per proyek.',
-        code: openCodeConfigJson,
-        copyKey: 'mcp-opencode',
-        copyLabel: 'Salin opencode.json'
-      };
-    }
-    if (mcpClient === 'claude') {
-      return {
-        fileLabel: 'Terminal (Claude Code)',
-        hint: 'Jalankan 1 baris ini sekali di terminal, lalu cek dengan claude mcp list.',
-        code: claudeCodeCommand,
-        copyKey: 'mcp-claude',
-        copyLabel: 'Salin Perintah'
-      };
-    }
-    return {
-      fileLabel: '.cursor/mcp.json',
-      hint: 'Tempel ke .cursor/mcp.json (atau menu MCP editor lain), lalu restart editor.',
-      code: cursorConfigJson,
-      copyKey: 'mcp-cursor',
-      copyLabel: 'Salin mcp.json'
-    };
-  }, [claudeCodeCommand, cursorConfigJson, mcpClient, openCodeConfigJson]);
-
   const handleCreateToken = async (e: FormEvent) => {
     e.preventDefault();
     if (creating || !isAuthenticatedUser) return;
@@ -438,7 +384,7 @@ export function HarnessBridgeDialog({
               MCP Global Akun (Setup 1×)
             </h2>
             <p className="font-sans text-xs text-[#525252] mt-1 leading-relaxed">
-              Cukup pasang sekali di OpenCode / Claude Code / Cursor. Agen otomatis bisa membaca semua PRD milik akunmu.
+              Pilih agen favoritmu lalu salin 1 prompt — agen akan memasang MCP Global Promptin.Aja sendiri tanpa perlu edit file JSON/YAML manual.
             </p>
             {hasRealPrd && prdTitle && prdId ? (
               <p className="font-mono text-[0.65rem] tracking-[0.04em] text-[#737373] mt-1 truncate">
@@ -545,7 +491,7 @@ export function HarnessBridgeDialog({
                     <span>
                       {copiedKey === 'design-first-prompt'
                         ? 'Prompt Desain Tersalin'
-                        : 'Salin Prompt Desain → OpenCode'}
+                        : `Salin Prompt Desain → ${selectedAgentMeta.name}`}
                     </span>
                   </button>
                   <button
@@ -736,279 +682,362 @@ export function HarnessBridgeDialog({
                 </div>
               </section>
 
-              {/* STEP 2: One-time Global Setup */}
-              <section className="bg-white border border-[#e5e5e5] rounded-2xl p-4 space-y-3.5 min-w-0">
+              {/* STEP 2: One-click Multi-Agent MCP Setup */}
+              <section className="bg-white border border-[#e5e5e5] rounded-2xl p-4 space-y-4 min-w-0">
                 <div className="flex items-start gap-2.5">
                   <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#4338ca] text-white font-mono text-xs font-semibold shrink-0 mt-0.5">
                     2
                   </span>
                   <div className="min-w-0">
                     <h3 className="font-serif text-lg font-normal text-[#171717] leading-snug">
-                      Pasang Config 1× Saja (Global)
+                      Pilih Agen &amp; Pasang 1-Klik
                     </h3>
                     <p className="font-sans text-xs text-[#666666] leading-relaxed mt-0.5">
-                      Snippet di bawah tidak mengunci satu <code className="font-mono text-[#171717]">prdId</code>. Agen otomatis bisa melihat seluruh PRD akunmu lewat endpoint tunggal.
+                      Cukup pilih agentic AI yang kamu pakai. Tidak perlu mengedit file konfigurasi secara manual.
                     </p>
                   </div>
                 </div>
 
-                {/* Primary Mode Tabs: MCP vs REST API */}
+                {/* Responsive Agentic AI Logo Grid: 2 cols mobile, 3 sm, 5 md */}
                 <div
-                  className="grid grid-cols-2 gap-1 bg-[#f3f0e8] p-1 rounded-2xl border border-[#e5e5e5]"
-                  role="tablist"
-                  aria-label="Pilih cara sambung agen"
+                  className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2"
+                  role="group"
+                  aria-label="Pilih agentic AI untuk setup MCP Global"
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={integrationTab === 'mcp'}
-                    onClick={() => setIntegrationTab('mcp')}
-                    className={`min-h-[42px] px-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                      integrationTab === 'mcp'
-                        ? 'bg-white text-[#4338ca] shadow-xs border border-[#e5e5e5]'
-                        : 'text-[#666666] hover:text-[#171717]'
-                    }`}
-                  >
-                    MCP (Disarankan)
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={integrationTab === 'rest'}
-                    onClick={() => setIntegrationTab('rest')}
-                    className={`min-h-[42px] px-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                      integrationTab === 'rest'
-                        ? 'bg-white text-[#171717] shadow-xs border border-[#e5e5e5]'
-                        : 'text-[#666666] hover:text-[#171717]'
-                    }`}
-                  >
-                    REST API (Manual)
-                  </button>
+                  {MCP_AGENTS.map((agent) => {
+                    const active = selectedAgent === agent.id;
+                    return (
+                      <button
+                        key={agent.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setSelectedAgent(agent.id)}
+                        className={`flex items-center gap-2 min-h-[52px] min-w-0 px-2.5 py-2 rounded-xl border text-left transition cursor-pointer ${
+                          active
+                            ? 'border-[#4338ca] bg-[#eef2ff]/75 shadow-[0_0_0_1px_rgba(67,56,202,0.18)]'
+                            : 'border-[#e5e5e5] bg-[#fcfbf9] hover:border-[#4338ca]/45 hover:bg-white'
+                        }`}
+                      >
+                        <AgentLogo id={agent.id} size={22} className="shrink-0" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-sans text-[0.75rem] font-semibold text-[#171717] leading-tight truncate">
+                            {agent.name}
+                          </span>
+                          <span className="block font-mono text-[0.6rem] text-[#737373] leading-tight truncate mt-0.5">
+                            {agent.subtitle}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {integrationTab === 'mcp' ? (
-                  <div className="space-y-3 min-w-0 tab-panel-enter">
-                    <p className="text-xs text-[#404040] bg-[#eef2ff]/60 border border-[#c7d2fe]/70 rounded-xl px-3 py-2.5 leading-relaxed">
-                      MCP membuat agen bisa langsung mendaftar semua PRD akunmu, membaca blueprint, dan melihat kanvas lewat perintah natural — tanpa menyalin cURL manual.
+                {/* Default Primary Panel: Suruh Agen Pasang (Termudah) */}
+                <div className="rounded-2xl border border-[#c7d2fe] bg-[#eef2ff]/45 p-3.5 space-y-3 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[0.65rem] font-semibold tracking-[0.06em] text-[#3730a3] uppercase">
+                      <Sparkles size={12} aria-hidden="true" />
+                      <span>Suruh Agen Pasang (Termudah)</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 font-sans text-[0.72rem] font-medium text-[#1e1b4b]">
+                      <AgentLogo id={selectedAgentMeta.id} size={15} />
+                      <span>{selectedAgentMeta.name}</span>
+                    </span>
+                  </div>
+
+                  <p className="font-sans text-xs text-[#312e81] leading-relaxed">
+                    Salin prompt di bawah lalu tempel ke chat <strong>{selectedAgentMeta.name}</strong>. Agen akan memasang endpoint{' '}
+                    <code className="font-mono text-[#171717] break-all">{MCP_URL}</code> sendiri tanpa menghapus server MCP lamamu.
+                  </p>
+
+                  <pre className="w-full max-w-full font-mono text-[0.7rem] leading-relaxed text-[#171717] bg-white border border-[#c7d2fe] rounded-xl p-3 overflow-x-auto whitespace-pre-wrap break-words select-all max-h-[260px] overflow-y-auto">
+                    {agentInstallPrompt}
+                  </pre>
+
+                  {!freshToken ? (
+                    <p className="text-[0.72rem] text-[#525252] leading-relaxed">
+                      Ganti <code className="font-mono text-[#171717] break-all">pa_live_TEMPEL_TOKEN_ANDA</code> dengan Token Akun Global yang kamu buat di Langkah 1.
                     </p>
+                  ) : null}
 
-                    {/* Client Sub-tabs */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopy(
+                        agentInstallPrompt,
+                        `install-prompt-${selectedAgent}`,
+                        `Prompt pasang MCP untuk ${selectedAgentMeta.name} tersalin.`
+                      )
+                    }
+                    className={`inline-flex items-center justify-center gap-2 w-full min-h-[48px] px-5 rounded-full text-sm font-semibold transition cursor-pointer ${
+                      copiedKey === `install-prompt-${selectedAgent}`
+                        ? 'bg-[#15803d] text-white'
+                        : 'bg-[#4338ca] text-white hover:bg-[#312e81]'
+                    }`}
+                  >
+                    {copiedKey === `install-prompt-${selectedAgent}` ? (
+                      <>
+                        <Check size={16} aria-hidden="true" />
+                        <span>Tersalin!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={16} aria-hidden="true" />
+                        <span>Salin Prompt Pasang MCP</span>
+                      </>
+                    )}
+                  </button>
+
+                  <p className="text-[0.7rem] text-[#92400e] flex items-center gap-1.5 leading-snug">
+                    <AlertTriangle size={12} className="shrink-0" aria-hidden="true" />
+                    <span>Jangan bagikan token ini di chat publik, forum, atau repositori GitHub.</span>
+                  </p>
+                </div>
+
+                {/* Closed Accordion: Pengaturan Manual (Opsional) */}
+                <div className="rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] overflow-hidden min-w-0">
+                  <button
+                    type="button"
+                    aria-expanded={manualOpen}
+                    aria-controls="mcp-manual-panel"
+                    onClick={() => setManualOpen((prev) => !prev)}
+                    className="w-full flex items-center justify-between gap-2 min-h-[48px] px-3.5 py-2.5 text-left hover:bg-[#f5f3ee] transition cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Terminal size={14} className="text-[#525252] shrink-0" aria-hidden="true" />
+                      <span className="font-sans text-xs sm:text-sm font-medium text-[#171717] truncate">
+                        Pengaturan Manual (Opsional)
+                      </span>
+                    </span>
+                    <ChevronDown
+                      size={16}
+                      aria-hidden="true"
+                      className={`text-[#525252] shrink-0 transition-transform duration-200 ${
+                        manualOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {manualOpen ? (
                     <div
-                      className="flex flex-wrap gap-1.5"
-                      role="tablist"
-                      aria-label="Pilih aplikasi agen MCP"
+                      id="mcp-manual-panel"
+                      className="px-3.5 pb-3.5 pt-2 border-t border-[#e5e5e5] space-y-3 min-w-0"
                     >
-                      {(
-                        [
-                          { id: 'opencode', label: 'OpenCode' },
-                          { id: 'claude', label: 'Claude Code' },
-                          { id: 'cursor', label: 'Cursor / Lainnya' }
-                        ] as const
-                      ).map((tab) => {
-                        const active = mcpClient === tab.id;
-                        return (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={active}
-                            onClick={() => setMcpClient(tab.id)}
-                            className={`min-h-[40px] px-3.5 rounded-full text-xs font-medium border transition cursor-pointer ${
-                              active
-                                ? 'bg-[#171717] text-white border-[#171717]'
-                                : 'bg-[#fcfbf9] text-[#525252] border-[#e5e5e5] hover:border-[#171717]'
-                            }`}
-                          >
-                            {tab.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Client Config Card */}
-                    <div className="rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] p-3 space-y-2.5 min-w-0">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <span className="inline-flex items-center gap-1.5 font-mono text-[0.6875rem] tracking-[0.05em] text-[#4338ca] uppercase font-medium">
-                            <Terminal size={12} aria-hidden="true" />
-                            <span>{activeMcpSnippet.fileLabel}</span>
-                          </span>
-                          <p className="text-xs text-[#525252] mt-0.5 leading-relaxed">
-                            {activeMcpSnippet.hint}
-                          </p>
-                        </div>
+                      <div
+                        className="grid grid-cols-2 gap-1 bg-[#f0ede5] p-1 rounded-xl border border-[#e5e5e5]"
+                        role="tablist"
+                        aria-label="Pilih format pengaturan manual"
+                      >
                         <button
                           type="button"
-                          onClick={() =>
-                            void handleCopy(
-                              activeMcpSnippet.code,
-                              activeMcpSnippet.copyKey,
-                              `${activeMcpSnippet.fileLabel} disalin.`
-                            )
-                          }
-                          className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full bg-[#4338ca] text-white text-xs font-medium hover:bg-[#312e81] transition shrink-0 cursor-pointer"
+                          role="tab"
+                          aria-selected={manualTab === 'config'}
+                          onClick={() => setManualTab('config')}
+                          className={`min-h-[40px] px-2 rounded-lg text-xs font-semibold transition cursor-pointer truncate ${
+                            manualTab === 'config'
+                              ? 'bg-white text-[#4338ca] shadow-xs border border-[#e5e5e5]'
+                              : 'text-[#666666] hover:text-[#171717]'
+                          }`}
                         >
-                          {copiedKey === activeMcpSnippet.copyKey ? (
-                            <Check size={13} aria-hidden="true" />
-                          ) : (
-                            <Copy size={13} aria-hidden="true" />
-                          )}
-                          <span>
-                            {copiedKey === activeMcpSnippet.copyKey
-                              ? 'Tersalin'
-                              : activeMcpSnippet.copyLabel}
-                          </span>
+                          {activeMcpSnippet.format.toUpperCase()} · {selectedAgentMeta.name}
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={manualTab === 'rest'}
+                          onClick={() => setManualTab('rest')}
+                          className={`min-h-[40px] px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                            manualTab === 'rest'
+                              ? 'bg-white text-[#171717] shadow-xs border border-[#e5e5e5]'
+                              : 'text-[#666666] hover:text-[#171717]'
+                          }`}
+                        >
+                          REST API / cURL
                         </button>
                       </div>
 
-                      <pre className="w-full max-w-full font-mono text-[0.6875rem] leading-relaxed text-[#1f1f1f] bg-white border border-[#e5e5e5] rounded-lg p-3 overflow-x-auto whitespace-pre select-all">
-                        {activeMcpSnippet.code}
-                      </pre>
-
-                      {!freshToken ? (
-                        <p className="text-[0.72rem] text-[#737373]">
-                          Ganti <code className="font-mono text-[#171717]">pa_live_TOKEN_ANDA</code> dengan Token Akun Global dari Langkah 1.
-                        </p>
-                      ) : null}
-                    </div>
-
-                    {/* Exact Server MCP Tools Split: BACA vs TULIS */}
-                    <div className="rounded-xl border border-[#e5e5e5] bg-[#f7f5ef] p-3 space-y-2.5 min-w-0">
-                      <p className="font-mono text-[0.65rem] uppercase tracking-[0.06em] text-[#525252]">
-                        Tools MCP Tersedia (POST /api/bridge/mcp)
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div className="rounded-lg bg-white border border-[#bbf7d0] p-2.5 space-y-1">
-                          <span className="inline-block font-mono text-[0.625rem] font-semibold tracking-[0.06em] text-[#15803d] bg-[#ecfdf5] px-1.5 py-0.5 rounded uppercase">
-                            BACA · AMAN
-                          </span>
-                          <ul className="font-mono text-[0.6875rem] text-[#171717] space-y-0.5 pt-0.5">
-                            <li className="break-all">list_projects</li>
-                            <li className="break-all">get_project</li>
-                            <li className="break-all">list_frames</li>
-                            <li className="break-all">list_canvas_feedback</li>
-                            <li className="break-all text-[#737373]">get_project_blueprint</li>
-                          </ul>
-                        </div>
-                        <div className="rounded-lg bg-white border border-[#fde68a] p-2.5 space-y-1">
-                          <span className="inline-block font-mono text-[0.625rem] font-semibold tracking-[0.06em] text-[#92400e] bg-[#fffbeb] px-1.5 py-0.5 rounded uppercase">
-                            TULIS · KONFIRMASI DULU
-                          </span>
-                          <ul className="font-mono text-[0.6875rem] text-[#171717] space-y-0.5 pt-0.5">
-                            <li className="break-all">push_canvas_frame</li>
-                            <li className="break-all">update_design_md</li>
-                            <li className="break-all">resolve_canvas_feedback</li>
-                            <li className="break-all">delete_canvas_frame</li>
-                          </ul>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-3.5 min-w-0 tab-panel-enter">
-                    <p className="text-xs text-[#525252] leading-relaxed">
-                      Semua endpoint REST wajib header{' '}
-                      <code className="font-mono text-[#171717] break-all">
-                        Authorization: Bearer pa_live_...
-                      </code>
-                      . Mulai dari <code className="font-mono text-[#171717]">GET /api/bridge/projects</code> untuk mengambil daftar proyek akunmu.
-                    </p>
-
-                    {/* READ Endpoints */}
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-[0.65rem] font-semibold tracking-[0.06em] uppercase px-2 py-0.5 rounded bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0]">
-                          BACA SAJA (GET)
-                        </span>
-                        <span className="text-xs text-[#666666]">Aman untuk melihat proyek</span>
-                      </div>
-                      {readEndpoints.map((ep) => (
-                        <div
-                          key={ep.id}
-                          className="rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] p-3 space-y-2 min-w-0"
-                        >
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-mono text-[0.65rem] font-semibold tracking-[0.05em] px-1.5 py-0.5 rounded bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0]">
-                                  {ep.method}
+                      {manualTab === 'config' ? (
+                        <div className="space-y-3 min-w-0">
+                          <div className="rounded-xl border border-[#e5e5e5] bg-white p-3 space-y-2.5 min-w-0">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="inline-flex items-center gap-1.5 font-mono text-[0.6875rem] tracking-[0.04em] text-[#4338ca] font-medium break-all">
+                                  <Terminal size={12} className="shrink-0" aria-hidden="true" />
+                                  <span>{activeMcpSnippet.fileLabel}</span>
                                 </span>
-                                <code className="font-mono text-[0.6875rem] text-[#171717] break-all">
-                                  {ep.path}
-                                </code>
+                                <p className="text-xs text-[#525252] mt-0.5 leading-relaxed">
+                                  {activeMcpSnippet.hint}
+                                </p>
                               </div>
-                              <p className="text-xs text-[#666666] mt-1">{ep.summary}</p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleCopy(ep.curl, ep.id, `Contoh ${ep.method} disalin.`)
-                              }
-                              className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#4338ca] hover:text-[#4338ca] transition shrink-0 cursor-pointer"
-                            >
-                              {copiedKey === ep.id ? (
-                                <Check size={12} aria-hidden="true" />
-                              ) : (
-                                <Copy size={12} aria-hidden="true" />
-                              )}
-                              <span>{copiedKey === ep.id ? 'Tersalin' : 'Salin cURL'}</span>
-                            </button>
-                          </div>
-                          <pre className="w-full max-w-full font-mono text-[0.6875rem] leading-relaxed text-[#262626] bg-white border border-[#e5e5e5] rounded-lg p-2.5 overflow-x-auto whitespace-pre select-all">
-                            {ep.curl}
-                          </pre>
-                        </div>
-                      ))}
-                    </div>
-
-                    {/* WRITE Endpoints */}
-                    <div className="space-y-2 pt-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-[0.65rem] font-semibold tracking-[0.06em] uppercase px-2 py-0.5 rounded bg-[#fffbeb] text-[#92400e] border border-[#fde68a]">
-                          TULIS (POST / PUT / PATCH / DELETE)
-                        </span>
-                        <span className="text-xs text-[#666666]">Mengubah kanvas</span>
-                      </div>
-                      {writeEndpoints.map((ep) => (
-                        <div
-                          key={ep.id}
-                          className="rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] p-3 space-y-2 min-w-0"
-                        >
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-mono text-[0.65rem] font-semibold tracking-[0.05em] px-1.5 py-0.5 rounded bg-[#fffbeb] text-[#92400e] border border-[#fde68a]">
-                                  {ep.method}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleCopy(
+                                    activeMcpSnippet.code,
+                                    `manual-${selectedAgent}`,
+                                    `${activeMcpSnippet.fileLabel} disalin.`
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition shrink-0 cursor-pointer"
+                              >
+                                {copiedKey === `manual-${selectedAgent}` ? (
+                                  <Check size={13} aria-hidden="true" />
+                                ) : (
+                                  <Copy size={13} aria-hidden="true" />
+                                )}
+                                <span>
+                                  {copiedKey === `manual-${selectedAgent}`
+                                    ? 'Tersalin!'
+                                    : activeMcpSnippet.copyLabel}
                                 </span>
-                                <code className="font-mono text-[0.6875rem] text-[#171717] break-all">
-                                  {ep.path}
-                                </code>
-                              </div>
-                              <p className="text-xs text-[#666666] mt-1">{ep.summary}</p>
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleCopy(ep.curl, ep.id, `Contoh ${ep.method} disalin.`)
-                              }
-                              className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#4338ca] hover:text-[#4338ca] transition shrink-0 cursor-pointer"
-                            >
-                              {copiedKey === ep.id ? (
-                                <Check size={12} aria-hidden="true" />
-                              ) : (
-                                <Copy size={12} aria-hidden="true" />
-                              )}
-                              <span>{copiedKey === ep.id ? 'Tersalin' : 'Salin cURL'}</span>
-                            </button>
+
+                            <pre className="w-full max-w-full font-mono text-[0.6875rem] leading-relaxed text-[#1f1f1f] bg-[#fcfbf9] border border-[#e5e5e5] rounded-lg p-3 overflow-x-auto whitespace-pre select-all">
+                              {activeMcpSnippet.code}
+                            </pre>
                           </div>
-                          <pre className="w-full max-w-full font-mono text-[0.6875rem] leading-relaxed text-[#262626] bg-white border border-[#e5e5e5] rounded-lg p-2.5 overflow-x-auto whitespace-pre select-all">
-                            {ep.curl}
-                          </pre>
+
+                          {/* Exact Server MCP Tools Split: BACA vs TULIS */}
+                          <div className="rounded-xl border border-[#e5e5e5] bg-[#f7f5ef] p-3 space-y-2.5 min-w-0">
+                            <p className="font-mono text-[0.65rem] uppercase tracking-[0.06em] text-[#525252]">
+                              Tools MCP Tersedia (POST /api/bridge/mcp)
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <div className="rounded-lg bg-white border border-[#bbf7d0] p-2.5 space-y-1">
+                                <span className="inline-block font-mono text-[0.625rem] font-semibold tracking-[0.06em] text-[#15803d] bg-[#ecfdf5] px-1.5 py-0.5 rounded uppercase">
+                                  BACA · AMAN
+                                </span>
+                                <ul className="font-mono text-[0.6875rem] text-[#171717] space-y-0.5 pt-0.5">
+                                  <li className="break-all">list_projects</li>
+                                  <li className="break-all">get_project</li>
+                                  <li className="break-all">list_frames</li>
+                                  <li className="break-all">list_canvas_feedback</li>
+                                  <li className="break-all text-[#737373]">get_project_blueprint</li>
+                                </ul>
+                              </div>
+                              <div className="rounded-lg bg-white border border-[#fde68a] p-2.5 space-y-1">
+                                <span className="inline-block font-mono text-[0.625rem] font-semibold tracking-[0.06em] text-[#92400e] bg-[#fffbeb] px-1.5 py-0.5 rounded uppercase">
+                                  TULIS · KONFIRMASI DULU
+                                </span>
+                                <ul className="font-mono text-[0.6875rem] text-[#171717] space-y-0.5 pt-0.5">
+                                  <li className="break-all">push_canvas_frame</li>
+                                  <li className="break-all">update_design_md</li>
+                                  <li className="break-all">resolve_canvas_feedback</li>
+                                  <li className="break-all">delete_canvas_frame</li>
+                                </ul>
+                              </div>
+                            </div>
+                          </div>
                         </div>
-                      ))}
+                      ) : (
+                        <div className="space-y-3.5 min-w-0">
+                          <p className="text-xs text-[#525252] leading-relaxed">
+                            Semua endpoint REST wajib header{' '}
+                            <code className="font-mono text-[#171717] break-all">
+                              Authorization: Bearer {tokenPlaceholder}
+                            </code>
+                            . Mulai dari <code className="font-mono text-[#171717]">GET /api/bridge/projects</code>.
+                          </p>
+
+                          {/* READ Endpoints */}
+                          <div className="space-y-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono text-[0.65rem] font-semibold tracking-[0.06em] uppercase px-2 py-0.5 rounded bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0]">
+                                BACA SAJA (GET)
+                              </span>
+                              <span className="text-xs text-[#666666]">Aman untuk melihat proyek</span>
+                            </div>
+                            {readEndpoints.map((ep) => (
+                              <div
+                                key={ep.id}
+                                className="rounded-xl border border-[#e5e5e5] bg-white p-3 space-y-2 min-w-0"
+                              >
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="font-mono text-[0.65rem] font-semibold tracking-[0.05em] px-1.5 py-0.5 rounded bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0]">
+                                        {ep.method}
+                                      </span>
+                                      <code className="font-mono text-[0.6875rem] text-[#171717] break-all">
+                                        {ep.path}
+                                      </code>
+                                    </div>
+                                    <p className="text-xs text-[#666666] mt-1">{ep.summary}</p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleCopy(ep.curl, ep.id, `Contoh ${ep.method} disalin.`)
+                                    }
+                                    className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] text-xs font-medium text-[#171717] hover:border-[#4338ca] hover:text-[#4338ca] transition shrink-0 cursor-pointer"
+                                  >
+                                    {copiedKey === ep.id ? (
+                                      <Check size={12} aria-hidden="true" />
+                                    ) : (
+                                      <Copy size={12} aria-hidden="true" />
+                                    )}
+                                    <span>{copiedKey === ep.id ? 'Tersalin!' : 'Salin cURL'}</span>
+                                  </button>
+                                </div>
+                                <pre className="w-full max-w-full font-mono text-[0.6875rem] leading-relaxed text-[#262626] bg-[#fcfbf9] border border-[#e5e5e5] rounded-lg p-2.5 overflow-x-auto whitespace-pre select-all">
+                                  {ep.curl}
+                                </pre>
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* WRITE Endpoints */}
+                          <div className="space-y-2 pt-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono text-[0.65rem] font-semibold tracking-[0.06em] uppercase px-2 py-0.5 rounded bg-[#fffbeb] text-[#92400e] border border-[#fde68a]">
+                                TULIS (POST / PUT / PATCH / DELETE)
+                              </span>
+                              <span className="text-xs text-[#666666]">Mengubah kanvas</span>
+                            </div>
+                            {writeEndpoints.map((ep) => (
+                              <div
+                                key={ep.id}
+                                className="rounded-xl border border-[#e5e5e5] bg-white p-3 space-y-2 min-w-0"
+                              >
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="font-mono text-[0.65rem] font-semibold tracking-[0.05em] px-1.5 py-0.5 rounded bg-[#fffbeb] text-[#92400e] border border-[#fde68a]">
+                                        {ep.method}
+                                      </span>
+                                      <code className="font-mono text-[0.6875rem] text-[#171717] break-all">
+                                        {ep.path}
+                                      </code>
+                                    </div>
+                                    <p className="text-xs text-[#666666] mt-1">{ep.summary}</p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleCopy(ep.curl, ep.id, `Contoh ${ep.method} disalin.`)
+                                    }
+                                    className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] text-xs font-medium text-[#171717] hover:border-[#4338ca] hover:text-[#4338ca] transition shrink-0 cursor-pointer"
+                                  >
+                                    {copiedKey === ep.id ? (
+                                      <Check size={12} aria-hidden="true" />
+                                    ) : (
+                                      <Copy size={12} aria-hidden="true" />
+                                    )}
+                                    <span>{copiedKey === ep.id ? 'Tersalin!' : 'Salin cURL'}</span>
+                                  </button>
+                                </div>
+                                <pre className="w-full max-w-full font-mono text-[0.6875rem] leading-relaxed text-[#262626] bg-[#fcfbf9] border border-[#e5e5e5] rounded-lg p-2.5 overflow-x-auto whitespace-pre select-all">
+                                  {ep.curl}
+                                </pre>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                )}
+                  ) : null}
+                </div>
               </section>
 
               {/* STEP 3: Safe Agent Rules (1-click Copy) */}
