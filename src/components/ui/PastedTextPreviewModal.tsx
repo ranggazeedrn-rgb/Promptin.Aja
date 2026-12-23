@@ -1,9 +1,25 @@
 import { Check, Copy, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { formatAttachmentDetailMeta } from '../../lib/pasted-text';
 import { copyText } from '../../lib/clipboard';
 import type { PastedTextAttachment } from '../../types';
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])'
+].join(', ');
+
+function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true'
+  );
+}
 
 interface PastedTextPreviewModalProps {
   attachment: PastedTextAttachment | null;
@@ -17,24 +33,74 @@ export function PastedTextPreviewModal({
   onCopyToast
 }: PastedTextPreviewModalProps) {
   const [copied, setCopied] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const isOpen = Boolean(attachment);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     setCopied(false);
   }, [attachment?.id]);
 
   useEffect(() => {
-    if (!attachment) return;
+    if (!isOpen) return;
+
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeBtnRef.current?.focus({ preventScroll: true });
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        const focusables = getFocusableElements(dialogRef.current);
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+
+        if (event.shiftKey) {
+          if (
+            !(active instanceof HTMLElement) ||
+            !dialogRef.current?.contains(active) ||
+            active === first
+          ) {
+            event.preventDefault();
+            last?.focus();
+          }
+        } else if (
+          !(active instanceof HTMLElement) ||
+          !dialogRef.current?.contains(active) ||
+          active === last
+        ) {
+          event.preventDefault();
+          first?.focus();
+        }
       }
     };
+
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && prev.isConnected) {
+        prev.focus({ preventScroll: true });
+      }
     };
-  }, [attachment, onClose]);
+  }, [isOpen]);
 
   if (!attachment || typeof document === 'undefined') return null;
 
@@ -62,7 +128,10 @@ export function PastedTextPreviewModal({
         }
       }}
     >
-      <div className="w-full sm:max-w-2xl max-h-[86dvh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-[#ffffff] border border-neutral-200/90 shadow-2xl overflow-hidden text-[#171717]">
+      <div
+        ref={dialogRef}
+        className="w-full sm:max-w-2xl max-h-[86dvh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-[#ffffff] border border-neutral-200/90 shadow-2xl overflow-hidden text-[#171717]"
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 px-4 py-3.5 sm:px-5 sm:py-4 border-b border-neutral-200/80 bg-[#fcfbf9]">
           <div className="min-w-0 flex items-center gap-2.5">
@@ -83,6 +152,7 @@ export function PastedTextPreviewModal({
           </div>
 
           <button
+            ref={closeBtnRef}
             type="button"
             className="inline-flex items-center justify-center w-9 h-9 rounded-full border border-neutral-200 bg-white text-[#525252] hover:text-[#171717] hover:border-neutral-300 transition shrink-0"
             aria-label="Tutup pratinjau teks"

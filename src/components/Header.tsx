@@ -105,13 +105,55 @@ export function Header() {
   useEffect(() => {
     if (!menuOpen) return;
 
-    const firstLink = mobileMenuRef.current?.querySelector<HTMLElement>('a, button');
-    firstLink?.focus({ preventScroll: true });
+    const getFocusable = (): HTMLElement[] => {
+      const container = mobileMenuRef.current;
+      if (!container) return [];
+      return Array.from(
+        container.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter(
+        (el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true'
+      );
+    };
+
+    const initialFocusables = getFocusable();
+    initialFocusables[0]?.focus({ preventScroll: true });
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setMenuOpen(false);
         toggleRef.current?.focus();
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        const focusables = getFocusable();
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+
+        if (event.shiftKey) {
+          if (
+            !(active instanceof HTMLElement) ||
+            !mobileMenuRef.current?.contains(active) ||
+            active === first
+          ) {
+            event.preventDefault();
+            last?.focus();
+          }
+        } else if (
+          !(active instanceof HTMLElement) ||
+          !mobileMenuRef.current?.contains(active) ||
+          active === last
+        ) {
+          event.preventDefault();
+          first?.focus();
+        }
       }
     };
 

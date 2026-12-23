@@ -1,5 +1,5 @@
 import { Sparkles } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 export interface AgentRelayNode {
   id: string;
@@ -26,8 +26,36 @@ export function AgentRelay({
   className = '',
   ariaLabel = 'Diagram routing agent interaktif'
 }: AgentRelayProps) {
+  const baseId = useId();
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [activeId, setActiveId] = useState<string>(defaultNodeId || nodes[0]?.id || '');
   const activeNode = nodes.find((n) => n.id === activeId) ?? nodes[0] ?? null;
+
+  const getTabId = (nodeId: string) => `${baseId}-tab-${nodeId}`;
+  const getPanelId = (nodeId: string) => `${baseId}-panel-${nodeId}`;
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+    if (nodes.length === 0) return;
+
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % nodes.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + nodes.length) % nodes.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = nodes.length - 1;
+    }
+
+    if (nextIndex === null) return;
+    const nextNode = nodes[nextIndex];
+    if (!nextNode) return;
+
+    event.preventDefault();
+    setActiveId(nextNode.id);
+    tabRefs.current[nextNode.id]?.focus();
+  };
 
   return (
     <div
@@ -53,6 +81,8 @@ export function AgentRelay({
             className="agent-relay__svg"
             viewBox="0 0 120 24"
             preserveAspectRatio="none"
+            aria-hidden="true"
+            focusable="false"
           >
             <line
               x1="0"
@@ -74,16 +104,23 @@ export function AgentRelay({
 
         {/* Specialist Target Nodes */}
         <div className="agent-relay__nodes" role="tablist" aria-label="Pilih target routing">
-          {nodes.map((node) => {
+          {nodes.map((node, index) => {
             const selected = node.id === activeNode?.id;
             return (
               <button
                 key={node.id}
+                ref={(el) => {
+                  tabRefs.current[node.id] = el;
+                }}
+                id={getTabId(node.id)}
                 type="button"
                 role="tab"
                 aria-selected={selected}
+                aria-controls={getPanelId(node.id)}
+                tabIndex={selected ? 0 : -1}
                 className={`agent-relay__node${selected ? ' is-active' : ''}`}
                 onClick={() => setActiveId(node.id)}
+                onKeyDown={(event) => handleTabKeyDown(event, index)}
               >
                 {node.icon ? (
                   <span className="agent-relay__node-icon" aria-hidden="true">
@@ -103,7 +140,14 @@ export function AgentRelay({
       </div>
 
       {activeNode ? (
-        <div key={activeNode.id} className="agent-relay__detail tab-panel-enter" role="tabpanel">
+        <div
+          key={activeNode.id}
+          id={getPanelId(activeNode.id)}
+          className="agent-relay__detail tab-panel-enter"
+          role="tabpanel"
+          aria-labelledby={getTabId(activeNode.id)}
+          tabIndex={0}
+        >
           <span className="mono agent-relay__detail-tag">
             {hubLabel} → {activeNode.label}
           </span>
