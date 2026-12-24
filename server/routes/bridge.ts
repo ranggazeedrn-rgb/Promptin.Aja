@@ -260,6 +260,33 @@ bridgeRouter.delete(
   }
 );
 
+bridgeRouter.get(
+  '/user/projects/:prdId/feedback',
+  requireAuth,
+  requireNonAnonymousAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const prdId = String(req.params.prdId || '').trim();
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : 'all';
+    const statusFilter: 'pending' | 'resolved' | 'all' =
+      rawStatus === 'pending' || rawStatus === 'open'
+        ? 'pending'
+        : rawStatus === 'resolved'
+        ? 'resolved'
+        : 'all';
+    try {
+      const result = await listBridgeFeedback(prdId, req.authUser!.uid, statusFilter);
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ feedback: result.data });
+    } catch (error) {
+      console.error('[Bridge User List Feedback Error]', error instanceof Error ? error.message : 'unknown');
+      res.status(503).json({ error: 'Gagal membaca daftar catatan revisi.' });
+    }
+  }
+);
+
 bridgeRouter.post(
   '/user/projects/:prdId/feedback',
   requireAuth,
@@ -288,13 +315,15 @@ bridgeRouter.patch(
     const prdId = String(req.params.prdId || '').trim();
     const feedbackId = String(req.params.feedbackId || '').trim();
     const body = req.body as Record<string, unknown> | undefined;
-    const status: CanvasFeedbackStatus = body?.status === 'open' ? 'open' : 'resolved';
+    const status: CanvasFeedbackStatus =
+      body?.status === 'pending' || body?.status === 'open' ? 'pending' : 'resolved';
     try {
       const result = await updateBridgeFeedbackStatus(
         prdId,
         req.authUser!.uid,
         feedbackId,
-        status
+        status,
+        status === 'resolved' ? req.authUser!.uid : null
       );
       if (!result.ok) {
         res.status(result.status).json({ error: result.error });
@@ -436,9 +465,9 @@ bridgeRouter.get(
       res.status(scopeCheck.status).json({ error: scopeCheck.error });
       return;
     }
-    const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : 'all';
-    const statusFilter: 'open' | 'resolved' | 'all' =
-      rawStatus === 'open' || rawStatus === 'resolved' ? rawStatus : 'all';
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : 'pending';
+    const statusFilter: 'pending' | 'resolved' | 'all' =
+      rawStatus === 'resolved' || rawStatus === 'all' ? rawStatus : 'pending';
     try {
       const result = await listBridgeFeedback(prdId, req.bridgeAuth!.uid, statusFilter);
       if (!result.ok) {
@@ -465,13 +494,19 @@ bridgeRouter.patch(
       return;
     }
     const body = req.body as Record<string, unknown> | undefined;
-    const nextStatus: CanvasFeedbackStatus = body?.status === 'open' ? 'open' : 'resolved';
+    const nextStatus: CanvasFeedbackStatus =
+      body?.status === 'pending' || body?.status === 'open' ? 'pending' : 'resolved';
+    const resolvedBy =
+      typeof body?.resolvedBy === 'string' && body.resolvedBy.trim()
+        ? body.resolvedBy.trim()
+        : 'agent_mcp';
     try {
       const result = await updateBridgeFeedbackStatus(
         prdId,
         req.bridgeAuth!.uid,
         feedbackId,
-        nextStatus
+        nextStatus,
+        nextStatus === 'resolved' ? resolvedBy : null
       );
       if (!result.ok) {
         res.status(result.status).json({ error: result.error });

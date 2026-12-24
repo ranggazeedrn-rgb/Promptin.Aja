@@ -4,6 +4,7 @@ import type {
   BridgeTokenDto,
   CanvasFeedbackItem,
   CanvasFeedbackStatus,
+  CanvasFeedbackTargetScope,
   ChatRoleId,
   ClarifyQuestion,
   DesignStylePreset,
@@ -705,9 +706,29 @@ export async function revertUserBridgeFrame(
   );
 }
 
+export async function fetchUserCanvasFeedback(
+  prdId: string,
+  status: 'pending' | 'resolved' | 'all' = 'all'
+): Promise<{ feedback: CanvasFeedbackItem[] }> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  return apiFetch<{ feedback: CanvasFeedbackItem[] }>(
+    `/api/bridge/user/projects/${encodeURIComponent(prdId)}/feedback${qs}`,
+    {
+      method: 'GET',
+      allowAnonymous: false
+    }
+  );
+}
+
 export async function createUserCanvasFeedback(
   prdId: string,
-  payload: { message: string; frameId?: string | null }
+  payload: {
+    message: string;
+    targetScope?: CanvasFeedbackTargetScope;
+    targetFrameId?: string | null;
+    targetFrameName?: string | null;
+    frameId?: string | null;
+  }
 ): Promise<{ feedback: CanvasFeedbackItem }> {
   return apiFetch<{ feedback: CanvasFeedbackItem }>(
     `/api/bridge/user/projects/${encodeURIComponent(prdId)}/feedback`,

@@ -661,7 +661,11 @@ export function subscribeCanvasFeedback(
   }
 
   const feedbackPath = `prds/${prdId}/canvasFeedback`;
-  const q = query(collection(db, 'prds', prdId, 'canvasFeedback'), limit(50));
+  const q = query(
+    collection(db, 'prds', prdId, 'canvasFeedback'),
+    where('ownerAnonId', '==', currentUser.uid),
+    limit(50)
+  );
 
   return onSnapshot(
     q,
@@ -670,14 +674,41 @@ export function subscribeCanvasFeedback(
       for (const docSnap of snap.docs) {
         const data = docSnap.data();
         if (typeof data.message !== 'string' || !data.message.trim()) continue;
+        const rawFrameId =
+          typeof data.targetFrameId === 'string' && data.targetFrameId.trim()
+            ? data.targetFrameId.trim()
+            : typeof data.frameId === 'string' && data.frameId.trim()
+            ? data.frameId.trim()
+            : null;
+        const targetScope: 'frame' | 'all' =
+          data.targetScope === 'all'
+            ? 'all'
+            : data.targetScope === 'frame' || rawFrameId
+            ? 'frame'
+            : 'all';
+        const targetFrameId = targetScope === 'frame' ? rawFrameId : null;
+        const targetFrameName =
+          targetScope === 'frame' &&
+          typeof data.targetFrameName === 'string' &&
+          data.targetFrameName.trim()
+            ? data.targetFrameName.trim()
+            : null;
         next.push({
           id: typeof data.id === 'string' && data.id ? data.id : docSnap.id,
-          frameId:
-            typeof data.frameId === 'string' && data.frameId.trim() ? data.frameId.trim() : null,
+          prdId: typeof data.prdId === 'string' && data.prdId ? data.prdId : prdId,
+          targetScope,
+          targetFrameId,
+          targetFrameName,
+          frameId: targetFrameId,
           message: data.message.trim(),
-          status: data.status === 'resolved' ? 'resolved' : 'open',
+          status: data.status === 'resolved' ? 'resolved' : 'pending',
+          source: 'user_canvas',
           createdAt: toIsoString(data.createdAt),
-          resolvedAt: typeof data.resolvedAt === 'string' ? data.resolvedAt : null
+          resolvedAt: typeof data.resolvedAt === 'string' ? data.resolvedAt : null,
+          resolvedBy:
+            typeof data.resolvedBy === 'string' && data.resolvedBy.trim()
+              ? data.resolvedBy.trim()
+              : null
         });
       }
 

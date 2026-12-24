@@ -10,6 +10,7 @@ import type {
   BridgeTokenScope,
   CanvasFeedbackRecord,
   CanvasFeedbackStatus,
+  CanvasFeedbackTargetScope,
   CanvasFrameKind,
   CanvasFrameRecord,
   McpToolDefinition,
@@ -195,11 +196,17 @@ export function toPublicCanvasFrame(record: CanvasFrameRecord): PublicCanvasFram
 export function toPublicCanvasFeedback(record: CanvasFeedbackRecord): PublicCanvasFeedbackDto {
   return {
     id: record.id,
-    frameId: record.frameId ?? null,
+    prdId: record.prdId,
+    targetScope: record.targetScope,
+    targetFrameId: record.targetFrameId ?? null,
+    targetFrameName: record.targetFrameName ?? null,
+    frameId: record.targetFrameId ?? null,
     message: record.message,
     status: record.status,
+    source: record.source,
     createdAt: record.createdAt,
-    resolvedAt: record.resolvedAt ?? null
+    resolvedAt: record.resolvedAt ?? null,
+    resolvedBy: record.resolvedBy ?? null
   };
 }
 
@@ -1088,7 +1095,15 @@ export async function deleteBridgeCanvasFrame(
 // ==========================================
 
 export function validateCanvasFeedbackInput(raw: unknown):
-  | { ok: true; value: { message: string; frameId: string | null } }
+  | {
+      ok: true;
+      value: {
+        message: string;
+        targetScope: CanvasFeedbackTargetScope;
+        targetFrameId: string | null;
+        targetFrameName: string | null;
+      };
+    }
   | { ok: false; status: number; error: string } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, status: 400, error: 'Payload catatan revisi wajib berupa objek JSON.' };
@@ -1106,19 +1121,66 @@ export function validateCanvasFeedbackInput(raw: unknown):
     };
   }
 
-  let frameId: string | null = null;
-  if (obj.frameId !== undefined && obj.frameId !== null && obj.frameId !== '') {
-    if (typeof obj.frameId !== 'string' || !isValidFrameId(obj.frameId.trim())) {
+  const rawScope = typeof obj.targetScope === 'string' ? obj.targetScope.trim() : '';
+  if (rawScope !== '' && rawScope !== 'frame' && rawScope !== 'all') {
+    return {
+      ok: false,
+      status: 400,
+      error: 'targetScope wajib bernilai "frame" atau "all".'
+    };
+  }
+
+  const rawFrameIdInput = obj.targetFrameId !== undefined ? obj.targetFrameId : obj.frameId;
+  let targetFrameId: string | null = null;
+  if (rawScope !== 'all' && rawFrameIdInput !== undefined && rawFrameIdInput !== null && rawFrameIdInput !== '') {
+    if (typeof rawFrameIdInput !== 'string' || !isValidFrameId(rawFrameIdInput.trim())) {
       return {
         ok: false,
         status: 400,
-        error: 'frameId opsional wajib berupa 1–64 karakter alfanumerik, "-" atau "_".'
+        error: 'targetFrameId wajib berupa 1–64 karakter alfanumerik, "-" atau "_".'
       };
     }
-    frameId = obj.frameId.trim();
+    targetFrameId = rawFrameIdInput.trim();
   }
 
-  return { ok: true, value: { message: rawMessage, frameId } };
+  if (rawScope === 'frame' && !targetFrameId) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'targetFrameId wajib diisi saat targetScope adalah "frame".'
+    };
+  }
+
+  const targetScope: CanvasFeedbackTargetScope =
+    rawScope === 'all' ? 'all' : targetFrameId ? 'frame' : 'all';
+
+  let targetFrameName: string | null = null;
+  if (targetScope === 'frame' && typeof obj.targetFrameName === 'string') {
+    const cleaned = obj.targetFrameName.replace(/\s+/g, ' ').trim();
+    if (cleaned.length > 0) {
+      targetFrameName = cleaned.slice(0, 100);
+    }
+  }
+
+  return {
+    ok: true,
+    value: {
+      message: rawMessage,
+      targetScope,
+      targetFrameId: targetScope === 'frame' ? targetFrameId : null,
+      targetFrameName: targetScope === 'frame' ? targetFrameName : null
+    }
+  };
+}
+
+function normalizeFeedbackStatusFilter(
+  raw: unknown,
+  fallback: 'pending' | 'resolved' | 'all'
+): 'pending' | 'resolved' | 'all' {
+  if (raw === 'pending' || raw === 'open') return 'pending';
+  if (raw === 'resolved') return 'resolved';
+  if (raw === 'all') return 'all';
+  return fallback;
 }
 
 function mapDocToCanvasFeedback(
@@ -1127,27 +1189,55 @@ function mapDocToCanvasFeedback(
   data: Record<string, unknown>
 ): CanvasFeedbackRecord | null {
   if (typeof data.message !== 'string' || !data.message.trim()) return null;
-  const status: CanvasFeedbackStatus = data.status === 'resolved' ? 'resolved' : 'open';
+  const status: CanvasFeedbackStatus = data.status === 'resolved' ? 'resolved' : 'pending';
+  const rawFrameId =
+    typeof data.targetFrameId === 'string' && data.targetFrameId.trim()
+      ? data.targetFrameId.trim()
+      : typeof data.frameId === 'string' && data.frameId.trim()
+      ? data.frameId.trim()
+      : null;
+  const targetScope: CanvasFeedbackTargetScope =
+    data.targetScope === 'all'
+      ? 'all'
+      : data.targetScope === 'frame' || rawFrameId
+      ? 'frame'
+      : 'all';
+  const targetFrameId = targetScope === 'frame' ? rawFrameId : null;
+  const targetFrameName =
+    targetScope === 'frame' && typeof data.targetFrameName === 'string' && data.targetFrameName.trim()
+      ? data.targetFrameName.trim().slice(0, 100)
+      : null;
+  const ownerAnonId =
+    typeof data.ownerAnonId === 'string' && data.ownerAnonId.trim()
+      ? data.ownerAnonId.trim()
+      : typeof data.ownerUid === 'string'
+      ? data.ownerUid.trim()
+      : '';
   return {
     id,
     prdId,
-    ownerUid: typeof data.ownerUid === 'string' ? data.ownerUid : '',
-    frameId: typeof data.frameId === 'string' && data.frameId.trim() ? data.frameId.trim() : null,
+    ownerAnonId,
+    targetScope,
+    targetFrameId,
+    targetFrameName,
     message: data.message.trim(),
     status,
+    source: 'user_canvas',
     createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
-    resolvedAt: typeof data.resolvedAt === 'string' ? data.resolvedAt : null
+    resolvedAt: typeof data.resolvedAt === 'string' ? data.resolvedAt : null,
+    resolvedBy: typeof data.resolvedBy === 'string' && data.resolvedBy.trim() ? data.resolvedBy.trim() : null
   };
 }
 
 export async function listBridgeFeedback(
   prdId: string,
   uid: string,
-  statusFilter: 'open' | 'resolved' | 'all' = 'all'
+  statusFilter: 'pending' | 'open' | 'resolved' | 'all' = 'pending'
 ): Promise<BridgeServiceResult<PublicCanvasFeedbackDto[]>> {
   const owned = await loadOwnedPrdDoc(prdId, uid);
   if (!owned.ok) return owned;
 
+  const normalizedFilter = normalizeFeedbackStatusFilter(statusFilter, 'pending');
   const db = getAdminFirestore()!;
   const snap = await db
     .collection('prds')
@@ -1160,8 +1250,8 @@ export async function listBridgeFeedback(
   for (const docSnap of snap.docs) {
     const mapped = mapDocToCanvasFeedback(docSnap.id, prdId, docSnap.data());
     if (!mapped) continue;
-    if (statusFilter === 'open' && mapped.status !== 'open') continue;
-    if (statusFilter === 'resolved' && mapped.status !== 'resolved') continue;
+    if (normalizedFilter === 'pending' && mapped.status !== 'pending') continue;
+    if (normalizedFilter === 'resolved' && mapped.status !== 'resolved') continue;
     items.push(mapped);
   }
 
@@ -1198,7 +1288,7 @@ export async function createBridgeFeedback(
       return {
         ok: false,
         status: 400,
-        error: `Batas maksimal ${MAX_FEEDBACK_ITEMS_PER_PRD} catatan revisi terbuka tercapai. Tandai selesai atau hapus catatan lama.`
+        error: `Batas maksimal ${MAX_FEEDBACK_ITEMS_PER_PRD} catatan revisi menunggu tercapai. Tandai selesai atau hapus catatan lama.`
       };
     }
   }
@@ -1208,12 +1298,16 @@ export async function createBridgeFeedback(
   const record: CanvasFeedbackRecord = {
     id,
     prdId,
-    ownerUid: uid,
-    frameId: validated.value.frameId,
+    ownerAnonId: uid,
+    targetScope: validated.value.targetScope,
+    targetFrameId: validated.value.targetFrameId,
+    targetFrameName: validated.value.targetFrameName,
     message: validated.value.message,
-    status: 'open',
+    status: 'pending',
+    source: 'user_canvas',
     createdAt: nowIso,
-    resolvedAt: null
+    resolvedAt: null,
+    resolvedBy: null
   };
 
   await feedbackCol.doc(id).set(record);
@@ -1224,13 +1318,20 @@ export async function updateBridgeFeedbackStatus(
   prdId: string,
   uid: string,
   feedbackId: string,
-  status: CanvasFeedbackStatus
+  status: CanvasFeedbackStatus | 'open',
+  resolvedBy?: string | null
 ): Promise<BridgeServiceResult<PublicCanvasFeedbackDto>> {
   if (!isValidBridgeDocId(feedbackId)) {
     return { ok: false, status: 400, error: 'ID catatan revisi tidak valid.' };
   }
-  if (status !== 'open' && status !== 'resolved') {
-    return { ok: false, status: 400, error: 'Status revisi wajib "open" atau "resolved".' };
+  const normalizedStatus: CanvasFeedbackStatus | null =
+    status === 'resolved'
+      ? 'resolved'
+      : status === 'pending' || status === 'open'
+      ? 'pending'
+      : null;
+  if (!normalizedStatus) {
+    return { ok: false, status: 400, error: 'Status revisi wajib "pending" atau "resolved".' };
   }
 
   const owned = await loadOwnedPrdDoc(prdId, uid);
@@ -1252,10 +1353,15 @@ export async function updateBridgeFeedbackStatus(
     return { ok: false, status: 404, error: 'Data catatan revisi tidak valid.' };
   }
 
+  const cleanResolvedBy =
+    typeof resolvedBy === 'string' && resolvedBy.trim() ? resolvedBy.trim().slice(0, 128) : null;
+
   const updated: CanvasFeedbackRecord = {
     ...existing,
-    status,
-    resolvedAt: status === 'resolved' ? new Date().toISOString() : null
+    ownerAnonId: existing.ownerAnonId || uid,
+    status: normalizedStatus,
+    resolvedAt: normalizedStatus === 'resolved' ? new Date().toISOString() : null,
+    resolvedBy: normalizedStatus === 'resolved' ? cleanResolvedBy : null
   };
 
   await feedbackRef.set(updated);
@@ -1345,15 +1451,16 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'list_canvas_feedback',
-    description: 'BACA (aman): Baca antrean catatan revisi yang ditulis pengguna di Live Design Canvas.',
+    description:
+      'BACA (aman): Baca antrean catatan revisi yang ditulis pengguna di Live Design Canvas (termasuk targetScope, targetFrameId, targetFrameName, dan pesan revisi).',
     inputSchema: {
       type: 'object',
       properties: {
         prdId: { type: 'string', description: 'ID proyek PRD' },
         status: {
           type: 'string',
-          enum: ['open', 'resolved', 'all'],
-          description: 'Filter status catatan revisi (default: open)'
+          enum: ['pending', 'open', 'resolved', 'all'],
+          description: 'Filter status catatan revisi (default: pending)'
         }
       },
       required: ['prdId'],
@@ -1400,7 +1507,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'resolve_canvas_feedback',
     description:
-      'TULIS (ubah status revisi): Tandai catatan revisi sebagai resolved/open. HANYA panggil jika pengguna meminta secara eksplisit.',
+      'TULIS (ubah status revisi): Tandai catatan revisi sebagai resolved/pending beserta resolvedAt & resolvedBy. HANYA panggil jika pengguna meminta secara eksplisit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1408,8 +1515,12 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         feedbackId: { type: 'string', description: 'ID catatan revisi' },
         status: {
           type: 'string',
-          enum: ['resolved', 'open'],
+          enum: ['resolved', 'pending', 'open'],
           description: 'Status baru (default: resolved)'
+        },
+        resolvedBy: {
+          type: 'string',
+          description: 'Identitas agen atau pelaksana revisi (opsional, default: agent_mcp)'
         }
       },
       required: ['prdId', 'feedbackId'],
@@ -1477,15 +1588,24 @@ export const defaultMcpToolExecutor: McpToolExecutor = async (uid, toolName, arg
       return deleteBridgeCanvasFrame(prdId, effectiveAuth.uid, frameId);
     }
     case 'list_canvas_feedback': {
-      const rawStatus = args.status;
-      const statusFilter: 'open' | 'resolved' | 'all' =
-        rawStatus === 'resolved' || rawStatus === 'all' ? rawStatus : 'open';
+      const statusFilter = normalizeFeedbackStatusFilter(args.status, 'pending');
       return listBridgeFeedback(prdId, effectiveAuth.uid, statusFilter);
     }
     case 'resolve_canvas_feedback': {
       const feedbackId = typeof args.feedbackId === 'string' ? args.feedbackId.trim() : '';
-      const nextStatus: CanvasFeedbackStatus = args.status === 'open' ? 'open' : 'resolved';
-      return updateBridgeFeedbackStatus(prdId, effectiveAuth.uid, feedbackId, nextStatus);
+      const nextStatus: CanvasFeedbackStatus =
+        args.status === 'pending' || args.status === 'open' ? 'pending' : 'resolved';
+      const resolvedBy =
+        typeof args.resolvedBy === 'string' && args.resolvedBy.trim()
+          ? args.resolvedBy.trim()
+          : 'agent_mcp';
+      return updateBridgeFeedbackStatus(
+        prdId,
+        effectiveAuth.uid,
+        feedbackId,
+        nextStatus,
+        nextStatus === 'resolved' ? resolvedBy : null
+      );
     }
     case 'update_design_md': {
       const content = args.designMarkdown ?? args.content ?? args.markdown;

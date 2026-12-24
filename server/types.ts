@@ -273,26 +273,37 @@ export interface PublicCanvasFrameDto {
   updatedAt: string;
 }
 
-export type CanvasFeedbackStatus = 'open' | 'resolved';
+export type CanvasFeedbackStatus = 'pending' | 'resolved';
+export type CanvasFeedbackTargetScope = 'frame' | 'all';
 
 export interface CanvasFeedbackRecord {
   id: string;
   prdId: string;
-  ownerUid: string;
-  frameId: string | null;
+  ownerAnonId: string;
+  targetScope: CanvasFeedbackTargetScope;
+  targetFrameId: string | null;
+  targetFrameName: string | null;
   message: string;
   status: CanvasFeedbackStatus;
+  source: 'user_canvas';
   createdAt: string;
   resolvedAt: string | null;
+  resolvedBy: string | null;
 }
 
 export interface PublicCanvasFeedbackDto {
   id: string;
+  prdId: string;
+  targetScope: CanvasFeedbackTargetScope;
+  targetFrameId: string | null;
+  targetFrameName: string | null;
   frameId: string | null;
   message: string;
   status: CanvasFeedbackStatus;
+  source: 'user_canvas';
   createdAt: string;
   resolvedAt: string | null;
+  resolvedBy: string | null;
 }
 
 export interface BridgeProjectDto {

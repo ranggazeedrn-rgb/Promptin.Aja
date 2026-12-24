@@ -140,14 +140,18 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "prdId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "ownerUid": { "type": "string", "maxLength": 128 },
-        "frameId": { "type": "string", "maxLength": 64 },
+        "ownerAnonId": { "type": "string", "maxLength": 128 },
+        "targetScope": { "type": "string", "enum": ["frame", "all"] },
+        "targetFrameId": { "type": ["string", "null"], "maxLength": 64 },
+        "targetFrameName": { "type": ["string", "null"], "maxLength": 100 },
         "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
-        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "status": { "type": "string", "enum": ["pending", "resolved"] },
+        "source": { "type": "string", "enum": ["user_canvas"] },
         "createdAt": { "type": "string", "format": "date-time" },
-        "resolvedAt": { "type": "string", "format": "date-time" }
+        "resolvedAt": { "type": ["string", "null"], "format": "date-time" },
+        "resolvedBy": { "type": ["string", "null"], "maxLength": 128 }
       },
-      "required": ["id", "prdId", "ownerUid", "message", "status", "createdAt"]
+      "required": ["id", "prdId", "ownerAnonId", "targetScope", "message", "status", "source", "createdAt"]
     },
     "UserPreference": {
       "title": "User Workspace Preference",

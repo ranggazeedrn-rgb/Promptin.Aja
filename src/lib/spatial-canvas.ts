@@ -107,11 +107,114 @@ export interface CanvasBoundingBox {
   height: number;
 }
 
+export interface ViewportInsets {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
+}
+
+export interface DesignTokenOverrides {
+  accent?: string;
+  fontPairId?: string;
+  radius?: string;
+}
+
+export interface FontPairOption {
+  id: string;
+  label: string;
+  heading: string;
+  body: string;
+  mono: string;
+  sampleClass?: string;
+}
+
+export const DESIGN_ACCENT_SWATCHES: ReadonlyArray<{ label: string; hex: string }> = [
+  { label: 'Indigo', hex: '#4F46E5' },
+  { label: 'Deep Indigo', hex: '#4338CA' },
+  { label: 'Obsidian', hex: '#171717' },
+  { label: 'Emerald', hex: '#059669' },
+  { label: 'Ocean', hex: '#0284C7' },
+  { label: 'Amber', hex: '#D97706' },
+  { label: 'Rose', hex: '#E11D48' }
+];
+
+export const DESIGN_FONT_PAIRS: ReadonlyArray<FontPairOption> = [
+  {
+    id: 'editorial',
+    label: 'Newsreader + Instrument Sans',
+    heading: 'Newsreader',
+    body: 'Instrument Sans',
+    mono: 'IBM Plex Mono'
+  },
+  {
+    id: 'modern-saas',
+    label: 'Plus Jakarta Sans + Inter',
+    heading: 'Plus Jakarta Sans',
+    body: 'Plus Jakarta Sans',
+    mono: 'IBM Plex Mono'
+  },
+  {
+    id: 'expressive',
+    label: 'Fraunces + DM Sans',
+    heading: 'Fraunces',
+    body: 'DM Sans',
+    mono: 'JetBrains Mono'
+  },
+  {
+    id: 'clean-grotesk',
+    label: 'Manrope + Public Sans',
+    heading: 'Manrope',
+    body: 'Public Sans',
+    mono: 'IBM Plex Mono'
+  }
+];
+
+export const DESIGN_RADIUS_OPTIONS: ReadonlyArray<{ id: string; label: string; value: string; px: number }> = [
+  { id: 'sharp', label: 'Tajam', value: '4px', px: 4 },
+  { id: 'soft', label: 'Halus', value: '10px', px: 10 },
+  { id: 'modern', label: 'Modern', value: '16px', px: 16 },
+  { id: 'pill', label: 'Bulat', value: '24px', px: 24 }
+];
+
+export function applyTokenOverridesToDesignMd(
+  markdown: string,
+  overrides: DesignTokenOverrides
+): string {
+  let next = markdown || '';
+  const fontPair = overrides.fontPairId
+    ? DESIGN_FONT_PAIRS.find((pair) => pair.id === overrides.fontPairId)
+    : undefined;
+
+  const lines: string[] = [];
+  if (overrides.accent) lines.push(`- **Accent Primary**: \`${overrides.accent.toUpperCase()}\``);
+  if (fontPair) {
+    lines.push(`- **Heading Font**: \`${fontPair.heading}\``);
+    lines.push(`- **Body Font**: \`${fontPair.body}\``);
+    lines.push(`- **Mono Font**: \`${fontPair.mono}\``);
+  }
+  if (overrides.radius) lines.push(`- **Corner Radius**: \`${overrides.radius}\``);
+  if (lines.length === 0) return next;
+
+  const blockStart = '<!-- design-tokens-override:start -->';
+  const blockEnd = '<!-- design-tokens-override:end -->';
+  const block = `${blockStart}\n## Token Desain Aktif\n${lines.join('\n')}\n${blockEnd}`;
+
+  const existingRe = /<!-- design-tokens-override:start -->[\s\S]*?<!-- design-tokens-override:end -->/;
+  if (existingRe.test(next)) {
+    next = next.replace(existingRe, block);
+  } else {
+    next = `${next.trimEnd()}\n\n${block}\n`;
+  }
+  return next;
+}
+
 export function computeFitCamera(
   positions: ArtboardPositions,
   viewportWidth: number,
   viewportHeight: number,
-  extraBoxes: CanvasBoundingBox[] = []
+  extraBoxes: CanvasBoundingBox[] = [],
+  insets?: ViewportInsets
 ): CameraState {
   let minX = Infinity;
   let minY = Infinity;
@@ -136,18 +239,42 @@ export function computeFitCamera(
   const worldW = Math.max(1, maxX - minX);
   const worldH = Math.max(1, maxY - minY);
 
-  const padX = viewportWidth < 640 ? 24 : 56;
-  const padTop = viewportWidth < 640 ? 78 : 88;
-  const padBottom = viewportWidth < 640 ? 128 : 104;
+  const padX = viewportWidth < 640 ? 20 : 52;
+  const padLeft = insets?.left ?? padX;
+  const padRight = insets?.right ?? padX;
+  const padTop = insets?.top ?? (viewportWidth < 640 ? 28 : 44);
+  const padBottom = insets?.bottom ?? (viewportWidth < 640 ? 128 : 104);
 
-  const availW = Math.max(180, viewportWidth - padX * 2);
-  const availH = Math.max(180, viewportHeight - padTop - padBottom);
+  const availW = Math.max(160, viewportWidth - padLeft - padRight);
+  const availH = Math.max(160, viewportHeight - padTop - padBottom);
 
   const fitZoom = clampCanvasZoom(Math.min(availW / worldW, availH / worldH, 1));
-  const x = Math.round((viewportWidth - worldW * fitZoom) / 2 - minX * fitZoom);
+  const x = Math.round(padLeft + (availW - worldW * fitZoom) / 2 - minX * fitZoom);
   const y = Math.round(padTop + (availH - worldH * fitZoom) / 2 - minY * fitZoom);
 
   return { x, y, zoom: fitZoom };
+}
+
+export function computeFocusFrameCamera(
+  box: CanvasBoundingBox,
+  viewportWidth: number,
+  viewportHeight: number,
+  insets?: ViewportInsets
+): CameraState {
+  const padX = viewportWidth < 640 ? 20 : 60;
+  const padLeft = insets?.left ?? padX;
+  const padRight = insets?.right ?? padX;
+  const padTop = (insets?.top ?? (viewportWidth < 640 ? 20 : 40)) + 44; // room for inverse-scaled frame label & action bar
+  const padBottom = insets?.bottom ?? (viewportWidth < 640 ? 124 : 96);
+
+  const availW = Math.max(160, viewportWidth - padLeft - padRight);
+  const availH = Math.max(160, viewportHeight - padTop - padBottom);
+
+  const targetZoom = clampCanvasZoom(Math.min(availW / box.width, availH / box.height, 1.15));
+  const x = Math.round(padLeft + (availW - box.width * targetZoom) / 2 - box.x * targetZoom);
+  const y = Math.round(padTop + (availH - box.height * targetZoom) / 2 - box.y * targetZoom);
+
+  return { x, y, zoom: targetZoom };
 }
 
 function matchCssVar(cssText: string, names: string[]): string | null {

@@ -149,12 +149,9 @@ service cloud.firestore {
         allow get: if isSignedIn()
           && isValidId(prdId)
           && isValidId(feedbackId)
-          && exists(/databases/$(database)/documents/prds/$(prdId))
-          && get(/databases/$(database)/documents/prds/$(prdId)).data.ownerAnonId == request.auth.uid;
+          && existing().ownerAnonId == request.auth.uid;
         allow list: if isSignedIn()
-          && isValidId(prdId)
-          && exists(/databases/$(database)/documents/prds/$(prdId))
-          && get(/databases/$(database)/documents/prds/$(prdId)).data.ownerAnonId == request.auth.uid;
+          && existing().ownerAnonId == request.auth.uid;
         allow write: if false;
       }
 

@@ -8,10 +8,13 @@ import {
   MCP_TOOLS,
   assertBridgeTokenPrdScope,
   computePreviousHtmlForFrame,
+  createBridgeFeedback,
   createBridgeTokenForUser,
+  deleteBridgeFeedback,
   generateBridgeToken,
   handleBridgeMcpJsonRpc,
   hashBridgeToken,
+  listBridgeFeedback,
   listBridgeTokensForUser,
   revokeBridgeTokenForUser,
   synthesizeBridgeProjectDocs,
@@ -244,24 +247,55 @@ test('bridge token create, list, verify, ownership, and revoke lifecycle works e
   }
 });
 
-test('validateCanvasFeedbackInput validates message bounds and optional frameId', () => {
+test('validateCanvasFeedbackInput validates message bounds, targetScope, and targetFrameId/Name', () => {
   const valid = validateCanvasFeedbackInput({
     message: '  Perbaiki   kontras tombol CTA  ',
-    frameId: 'desktop-home'
+    targetScope: 'frame',
+    targetFrameId: 'desktop-home',
+    targetFrameName: 'Desktop Home'
   });
   assert.equal(valid.ok, true);
   if (valid.ok) {
     assert.equal(valid.value.message, 'Perbaiki kontras tombol CTA');
-    assert.equal(valid.value.frameId, 'desktop-home');
+    assert.equal(valid.value.targetScope, 'frame');
+    assert.equal(valid.value.targetFrameId, 'desktop-home');
+    assert.equal(valid.value.targetFrameName, 'Desktop Home');
+  }
+
+  const legacyFrame = validateCanvasFeedbackInput({
+    message: 'Revisi tombol header',
+    frameId: 'mobile-home'
+  });
+  assert.equal(legacyFrame.ok, true);
+  if (legacyFrame.ok) {
+    assert.equal(legacyFrame.value.targetScope, 'frame');
+    assert.equal(legacyFrame.value.targetFrameId, 'mobile-home');
   }
 
   const noFrame = validateCanvasFeedbackInput({ message: 'Rapikan spasi header' });
   assert.equal(noFrame.ok, true);
   if (noFrame.ok) {
-    assert.equal(noFrame.value.frameId, null);
+    assert.equal(noFrame.value.targetScope, 'all');
+    assert.equal(noFrame.value.targetFrameId, null);
+    assert.equal(noFrame.value.targetFrameName, null);
+  }
+
+  const explicitAll = validateCanvasFeedbackInput({
+    message: 'Selaraskan spacing semua frame',
+    targetScope: 'all',
+    targetFrameId: 'desktop-home'
+  });
+  assert.equal(explicitAll.ok, true);
+  if (explicitAll.ok) {
+    assert.equal(explicitAll.value.targetScope, 'all');
+    assert.equal(explicitAll.value.targetFrameId, null);
   }
 
   assert.equal(validateCanvasFeedbackInput({ message: '   ' }).ok, false);
+  assert.equal(
+    validateCanvasFeedbackInput({ message: 'Valid', targetScope: 'frame' }).ok,
+    false
+  );
   assert.equal(
     validateCanvasFeedbackInput({ message: 'x'.repeat(MAX_FEEDBACK_MESSAGE_CHARS + 1) }).ok,
     false
@@ -662,6 +696,150 @@ test('scope: account MCP token pushes, updates, lists, updates DESIGN.md, and de
       ((listAfterDel.body?.result as { content: Array<{ text: string }> }).content[0]).text
     );
     assert.equal(afterPayload.frames.length, 0);
+  } finally {
+    setAdminFirestoreForTest(null);
+  }
+});
+
+test('canvasFeedback owner-only POST/GET/DELETE lifecycle and MCP list/resolve with targetScope', async () => {
+  const { docs, db } = createInMemoryFirestore();
+  docs.set('prds/prd-feedback', {
+    id: 'prd-feedback',
+    title: 'Proyek Revisi',
+    ownerAnonId: 'uid-alice',
+    projectType: 'web-crud',
+    updatedAt: '2026-12-24T00:00:00.000Z'
+  });
+
+  setAdminFirestoreForTest(db);
+  try {
+    const aliceAuth = {
+      tokenId: 'tok-alice',
+      uid: 'uid-alice',
+      scope: 'account' as const,
+      prdId: null
+    };
+    const bobAuth = {
+      tokenId: 'tok-bob',
+      uid: 'uid-bob',
+      scope: 'account' as const,
+      prdId: null
+    };
+
+    // 1. Owner creates frame-scoped revision
+    const frameFb = await createBridgeFeedback('prd-feedback', 'uid-alice', {
+      message: 'Perbesar tombol CTA di hero',
+      targetScope: 'frame',
+      targetFrameId: 'desktop-home',
+      targetFrameName: 'Desktop Home'
+    });
+    assert.equal(frameFb.ok, true);
+    if (!frameFb.ok) return;
+    assert.equal(frameFb.data.status, 'pending');
+    assert.equal(frameFb.data.targetScope, 'frame');
+    assert.equal(frameFb.data.targetFrameId, 'desktop-home');
+    assert.equal(frameFb.data.targetFrameName, 'Desktop Home');
+    assert.equal(frameFb.data.source, 'user_canvas');
+    assert.equal(frameFb.data.resolvedAt, null);
+    assert.equal(frameFb.data.resolvedBy, null);
+
+    // Confirm stored Firestore document uses ownerAnonId
+    const storedDoc = docs.get(`prds/prd-feedback/canvasFeedback/${frameFb.data.id}`);
+    assert.equal(storedDoc?.ownerAnonId, 'uid-alice');
+    assert.equal(storedDoc?.status, 'pending');
+
+    // 2. Owner creates all-frames revision
+    const allFb = await createBridgeFeedback('prd-feedback', 'uid-alice', {
+      message: 'Perhalus kontras border kartu di semua frame',
+      targetScope: 'all'
+    });
+    assert.equal(allFb.ok, true);
+    if (!allFb.ok) return;
+    assert.equal(allFb.data.targetScope, 'all');
+    assert.equal(allFb.data.targetFrameId, null);
+    assert.equal(allFb.data.targetFrameName, null);
+
+    // 3. Cross-account denial on create / list / delete / MCP list
+    const bobCreate = await createBridgeFeedback('prd-feedback', 'uid-bob', {
+      message: 'Unauthorized note'
+    });
+    assert.equal(bobCreate.ok, false);
+    if (!bobCreate.ok) assert.equal(bobCreate.status, 403);
+
+    const bobList = await listBridgeFeedback('prd-feedback', 'uid-bob', 'all');
+    assert.equal(bobList.ok, false);
+    if (!bobList.ok) assert.equal(bobList.status, 403);
+
+    const bobDelete = await deleteBridgeFeedback('prd-feedback', 'uid-bob', frameFb.data.id);
+    assert.equal(bobDelete.ok, false);
+    if (!bobDelete.ok) assert.equal(bobDelete.status, 403);
+
+    const bobMcpList = await handleBridgeMcpJsonRpc(bobAuth, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'list_canvas_feedback', arguments: { prdId: 'prd-feedback' } }
+    });
+    assert.equal((bobMcpList.body?.result as { isError?: boolean }).isError, true);
+
+    // 4. MCP list_canvas_feedback defaults to pending and returns targetScope/targetFrameId/targetFrameName
+    const mcpListRes = await handleBridgeMcpJsonRpc(aliceAuth, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'list_canvas_feedback', arguments: { prdId: 'prd-feedback' } }
+    });
+    assert.equal(mcpListRes.statusCode, 200);
+    const listedItems = JSON.parse(
+      ((mcpListRes.body?.result as { content: Array<{ text: string }> }).content[0]).text
+    ) as Array<Record<string, unknown>>;
+    assert.equal(listedItems.length, 2);
+    const listedFrame = listedItems.find((item) => item.id === frameFb.data.id);
+    assert.ok(listedFrame);
+    assert.equal(listedFrame.targetScope, 'frame');
+    assert.equal(listedFrame.targetFrameId, 'desktop-home');
+    assert.equal(listedFrame.targetFrameName, 'Desktop Home');
+    assert.equal(listedFrame.status, 'pending');
+
+    // 5. MCP resolve_canvas_feedback marks status resolved with resolvedAt and resolvedBy
+    const resolveRes = await handleBridgeMcpJsonRpc(aliceAuth, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'resolve_canvas_feedback',
+        arguments: {
+          prdId: 'prd-feedback',
+          feedbackId: frameFb.data.id
+        }
+      }
+    });
+    assert.equal(resolveRes.statusCode, 200);
+    const resolvedItem = JSON.parse(
+      ((resolveRes.body?.result as { content: Array<{ text: string }> }).content[0]).text
+    ) as Record<string, unknown>;
+    assert.equal(resolvedItem.status, 'resolved');
+    assert.equal(typeof resolvedItem.resolvedAt, 'string');
+    assert.equal(resolvedItem.resolvedBy, 'agent_mcp');
+
+    // 6. Default pending list now contains only the remaining all-frames revision
+    const afterResolveList = await listBridgeFeedback('prd-feedback', 'uid-alice', 'pending');
+    assert.equal(afterResolveList.ok, true);
+    if (afterResolveList.ok) {
+      assert.equal(afterResolveList.data.length, 1);
+      assert.equal(afterResolveList.data[0].id, allFb.data.id);
+    }
+
+    // 7. Owner deletes pending revision
+    const ownerDelete = await deleteBridgeFeedback('prd-feedback', 'uid-alice', allFb.data.id);
+    assert.equal(ownerDelete.ok, true);
+    const finalAll = await listBridgeFeedback('prd-feedback', 'uid-alice', 'all');
+    assert.equal(finalAll.ok, true);
+    if (finalAll.ok) {
+      assert.equal(finalAll.data.length, 1);
+      assert.equal(finalAll.data[0].id, frameFb.data.id);
+      assert.equal(finalAll.data[0].status, 'resolved');
+    }
   } finally {
     setAdminFirestoreForTest(null);
   }
