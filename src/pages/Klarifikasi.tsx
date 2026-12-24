@@ -124,11 +124,16 @@ export function Klarifikasi() {
 
       const now = new Date().toISOString();
       const generated = res.prd;
+      const cleanTechStack =
+        typeof finalDraft.techStack === 'string'
+          ? finalDraft.techStack.replace(/\s+/g, ' ').trim().slice(0, 240)
+          : '';
       const prd: PrdDocument = {
         id: uid('prd'),
         title: generated.title,
         projectType: generated.projectType,
         idea: generated.idea,
+        ...(cleanTechStack ? { techStack: cleanTechStack } : {}),
         answers: generated.answers || {},
         skipped: finalDraft.skipped || {},
         sections: generated.sections,

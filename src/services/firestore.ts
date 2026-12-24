@@ -609,6 +609,10 @@ export function subscribeCanvasFrames(
           ),
           previousUpdatedAt:
             typeof data.previousUpdatedAt === 'string' ? data.previousUpdatedAt : null,
+          version:
+            typeof data.version === 'number' && Number.isFinite(data.version)
+              ? Math.max(1, Math.round(data.version))
+              : 1,
           source: 'harness',
           createdAt: toIsoString(data.createdAt),
           updatedAt: toIsoString(data.updatedAt)
@@ -624,10 +628,18 @@ export function subscribeCanvasFrames(
       onFrames(next);
     },
     (error) => {
+      const code =
+        typeof (error as { code?: unknown })?.code === 'string'
+          ? (error as { code: string }).code
+          : '';
+      const detail =
+        code === 'permission-denied'
+          ? 'permission-denied: akses live frame Firestore ditolak. Memuat lewat REST fallback.'
+          : error?.message || 'Gagal sinkronisasi live frame.';
       try {
         handleFirestoreError(error, OperationType.LIST, framesPath);
-      } catch (err) {
-        onError?.(err instanceof Error ? err : new Error('Gagal sinkronisasi live frame.'));
+      } catch {
+        onError?.(new Error(detail));
       }
     }
   );

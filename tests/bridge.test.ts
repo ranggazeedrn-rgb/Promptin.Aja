@@ -23,6 +23,8 @@ import {
   validateTokenName,
   verifyBridgeToken
 } from '../server/lib/bridge-store.js';
+import type { Firestore } from 'firebase-admin/firestore';
+import { setAdminFirestoreForTest } from '../server/lib/firebase-auth.js';
 import {
   computeHarnessFramePositions,
   formatFrameLiveStatus
@@ -418,4 +420,249 @@ test('computeHarnessFramePositions avoids overlapping existing/manual frames and
     'Live · Diperbarui baru saja'
   );
   assert.equal(formatFrameLiveStatus('2026-12-18T09:55:00.000Z', now), 'Live · 5m lalu');
+});
+
+function createInMemoryFirestore() {
+  const docs = new Map<string, Record<string, unknown>>();
+
+  function makeDocRef(path: string) {
+    const id = path.split('/').pop()!;
+    return {
+      id,
+      path,
+      collection(name: string) {
+        return makeCollectionRef(`${path}/${name}`);
+      },
+      async get() {
+        const data = docs.get(path);
+        return {
+          id,
+          exists: data !== undefined,
+          data: () => (data ? { ...data } : undefined)
+        };
+      },
+      async set(data: Record<string, unknown>) {
+        docs.set(path, { ...data });
+      },
+      async delete() {
+        docs.delete(path);
+      }
+    };
+  }
+
+  function makeCollectionRef(colPath: string) {
+    const prefix = `${colPath}/`;
+    return {
+      doc(id: string) {
+        return makeDocRef(`${colPath}/${id}`);
+      },
+      limit(_n: number) {
+        return {
+          async get() {
+            const matched: Array<{ id: string; data: () => Record<string, unknown> }> = [];
+            for (const [docPath, value] of docs.entries()) {
+              if (!docPath.startsWith(prefix)) continue;
+              const rest = docPath.slice(prefix.length);
+              if (rest.includes('/')) continue;
+              matched.push({ id: rest, data: () => ({ ...value }) });
+            }
+            return {
+              size: matched.length,
+              docs: matched
+            };
+          }
+        };
+      }
+    };
+  }
+
+  return {
+    docs,
+    db: {
+      collection(name: string) {
+        return makeCollectionRef(name);
+      }
+    } as unknown as Firestore
+  };
+}
+
+test('scope: account MCP token pushes, updates, lists, updates DESIGN.md, and deletes frames at exact PRD path with ownership enforcement', async () => {
+  const { docs, db } = createInMemoryFirestore();
+  docs.set('prds/prd-alpha', {
+    id: 'prd-alpha',
+    title: 'Proyek Alpha',
+    ownerAnonId: 'uid-alice',
+    projectType: 'web-crud',
+    updatedAt: '2026-12-22T00:00:00.000Z'
+  });
+
+  setAdminFirestoreForTest(db);
+  try {
+    const aliceAccountAuth = {
+      tokenId: 'tok-alice',
+      uid: 'uid-alice',
+      scope: 'account' as const,
+      prdId: null
+    };
+    const bobAccountAuth = {
+      tokenId: 'tok-bob',
+      uid: 'uid-bob',
+      scope: 'account' as const,
+      prdId: null
+    };
+
+    // 1. Push new frame using args.prdId (token.prdId is null)
+    const pushV1 = await handleBridgeMcpJsonRpc(aliceAccountAuth, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'push_canvas_frame',
+        arguments: {
+          prdId: 'prd-alpha',
+          frameId: 'desktop-home',
+          label: 'Desktop Home',
+          kind: 'desktop',
+          width: 1280,
+          height: 800,
+          html: '<html><body><h1>Alpha v1</h1></body></html>'
+        }
+      }
+    });
+    assert.equal(pushV1.statusCode, 200);
+    const v1Payload = JSON.parse(
+      ((pushV1.body?.result as { content: Array<{ text: string }> }).content[0]).text
+    );
+    assert.equal(v1Payload.frameId, 'desktop-home');
+    assert.equal(v1Payload.version, 1);
+    assert.ok(docs.has('prds/prd-alpha/canvasFrames/desktop-home'));
+    assert.equal(docs.get('prds/prd-alpha/canvasFrames/desktop-home')?.ownerUid, 'uid-alice');
+    assert.equal(docs.get('prds/prd-alpha/canvasFrames/desktop-home')?.prdId, 'prd-alpha');
+    assert.equal(docs.get('prds/prd-alpha/canvasFrames/desktop-home')?.source, 'harness');
+    assert.equal(docs.get('prds/prd-alpha/canvasFrames/desktop-home')?.version, 1);
+
+    // 2. Push update to same frame — version increments and previousHtml preserved
+    const pushV2 = await handleBridgeMcpJsonRpc(aliceAccountAuth, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'push_canvas_frame',
+        arguments: {
+          prdId: 'prd-alpha',
+          frameId: 'desktop-home',
+          label: 'Desktop Home Updated',
+          kind: 'desktop',
+          width: 1280,
+          height: 840,
+          html: '<html><body><h1>Alpha v2</h1></body></html>'
+        }
+      }
+    });
+    const v2Payload = JSON.parse(
+      ((pushV2.body?.result as { content: Array<{ text: string }> }).content[0]).text
+    );
+    assert.equal(v2Payload.version, 2);
+    assert.equal(v2Payload.hasPreviousVersion, true);
+    assert.equal(
+      docs.get('prds/prd-alpha/canvasFrames/desktop-home')?.previousHtml,
+      '<html><body><h1>Alpha v1</h1></body></html>'
+    );
+
+    // 3. Read back via list_frames(prdId)
+    const listRes = await handleBridgeMcpJsonRpc(aliceAccountAuth, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'list_frames',
+        arguments: { prdId: 'prd-alpha' }
+      }
+    });
+    const listPayload = JSON.parse(
+      ((listRes.body?.result as { content: Array<{ text: string }> }).content[0]).text
+    );
+    assert.equal(listPayload.prdId, 'prd-alpha');
+    assert.equal(listPayload.frames.length, 1);
+    assert.equal(listPayload.frames[0].frameId, 'desktop-home');
+    assert.equal(listPayload.frames[0].label, 'Desktop Home Updated');
+    assert.equal(listPayload.frames[0].version, 2);
+
+    // 4. Update DESIGN.md using args.prdId
+    const designRes = await handleBridgeMcpJsonRpc(aliceAccountAuth, {
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: {
+        name: 'update_design_md',
+        arguments: {
+          prdId: 'prd-alpha',
+          designMarkdown: '# DESIGN.md\n\nUpdated via account MCP.'
+        }
+      }
+    });
+    const designResult = designRes.body?.result as { isError?: boolean };
+    assert.equal(designResult.isError, undefined);
+    assert.equal(
+      docs.get('prds/prd-alpha/bridgeMeta/design')?.designMarkdown,
+      '# DESIGN.md\n\nUpdated via account MCP.'
+    );
+
+    // 5. Cross-account denial: Bob's scope: account token must be rejected
+    const bobPush = await handleBridgeMcpJsonRpc(bobAccountAuth, {
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: {
+        name: 'push_canvas_frame',
+        arguments: {
+          prdId: 'prd-alpha',
+          frameId: 'hacked',
+          html: '<div>nope</div>'
+        }
+      }
+    });
+    assert.equal((bobPush.body?.result as { isError?: boolean }).isError, true);
+    assert.equal(docs.has('prds/prd-alpha/canvasFrames/hacked'), false);
+
+    const bobList = await handleBridgeMcpJsonRpc(bobAccountAuth, {
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: {
+        name: 'list_frames',
+        arguments: { prdId: 'prd-alpha' }
+      }
+    });
+    assert.equal((bobList.body?.result as { isError?: boolean }).isError, true);
+
+    // 6. Delete frame using args.prdId
+    const delRes = await handleBridgeMcpJsonRpc(aliceAccountAuth, {
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: {
+        name: 'delete_canvas_frame',
+        arguments: { prdId: 'prd-alpha', frameId: 'desktop-home' }
+      }
+    });
+    assert.equal((delRes.body?.result as { isError?: boolean }).isError, undefined);
+    assert.equal(docs.has('prds/prd-alpha/canvasFrames/desktop-home'), false);
+
+    const listAfterDel = await handleBridgeMcpJsonRpc(aliceAccountAuth, {
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: {
+        name: 'list_frames',
+        arguments: { prdId: 'prd-alpha' }
+      }
+    });
+    const afterPayload = JSON.parse(
+      ((listAfterDel.body?.result as { content: Array<{ text: string }> }).content[0]).text
+    );
+    assert.equal(afterPayload.frames.length, 0);
+  } finally {
+    setAdminFirestoreForTest(null);
+  }
 });

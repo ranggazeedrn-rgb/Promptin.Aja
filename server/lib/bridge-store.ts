@@ -185,6 +185,7 @@ export function toPublicCanvasFrame(record: CanvasFrameRecord): PublicCanvasFram
     html: record.html,
     hasPreviousVersion: Boolean(typeof record.previousHtml === 'string' && record.previousHtml.trim()),
     previousUpdatedAt: record.previousUpdatedAt ?? null,
+    version: typeof record.version === 'number' && Number.isFinite(record.version) ? Math.max(1, Math.round(record.version)) : 1,
     source: 'harness',
     createdAt: record.createdAt,
     updatedAt: record.updatedAt
@@ -720,6 +721,10 @@ function mapDocToCanvasFrame(id: string, prdId: string, data: Record<string, unk
     previousHtml: typeof data.previousHtml === 'string' ? data.previousHtml : null,
     previousUpdatedAt:
       typeof data.previousUpdatedAt === 'string' ? data.previousUpdatedAt : null,
+    version:
+      typeof data.version === 'number' && Number.isFinite(data.version)
+        ? Math.max(1, Math.round(data.version))
+        : 1,
     source: 'harness',
     createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
     updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString()
@@ -982,6 +987,13 @@ export async function upsertBridgeCanvasFrame(
     validated.value.html
   );
 
+  const existingVersion =
+    typeof existingData.version === 'number' && Number.isFinite(existingData.version)
+      ? Math.max(1, Math.round(existingData.version))
+      : existingSnap.exists
+      ? 1
+      : 0;
+
   const record: CanvasFrameRecord = {
     id: validated.value.frameId,
     prdId,
@@ -993,6 +1005,7 @@ export async function upsertBridgeCanvasFrame(
     html: validated.value.html,
     previousHtml: prevState.previousHtml,
     previousUpdatedAt: prevState.previousUpdatedAt,
+    version: existingVersion + 1,
     source: 'harness',
     createdAt: existingCreatedAt,
     updatedAt: nowIso
@@ -1030,11 +1043,16 @@ export async function revertBridgeCanvasFrame(
   }
 
   const nowIso = new Date().toISOString();
+  const prevVersion =
+    typeof mapped.version === 'number' && Number.isFinite(mapped.version)
+      ? Math.max(1, Math.round(mapped.version))
+      : 1;
   const reverted: CanvasFrameRecord = {
     ...mapped,
     html: mapped.previousHtml,
     previousHtml: null,
     previousUpdatedAt: null,
+    version: prevVersion + 1,
     updatedAt: nowIso
   };
 

@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
   Palette,
   Plug,
   Plus,
+  RefreshCw,
   RotateCcw,
   Send,
   Sparkles,
@@ -74,6 +76,7 @@ import {
   createUserCanvasFeedback,
   deleteUserBridgeFrame,
   deleteUserCanvasFeedback,
+  fetchUserBridgeFrames,
   requestCanvasDesign,
   revertUserBridgeFrame,
   syncBridgeDesignDoc,
@@ -155,21 +158,35 @@ export function DesignWorkspace() {
   const { showToast } = useToast();
   const { isDeveloperMode } = useWorkspaceMode();
 
+  const routePrdId =
+    prdId && prdId !== 'sample' && prdId !== 'general' ? prdId.trim() : null;
+
   const currentPrd: PrdDocument | null = useMemo(() => {
     if (prdId && prdId !== 'sample') {
-      const found = findPrd(prdId);
-      if (found) return found;
+      return findPrd(prdId) ?? null;
+    }
+    if (prdId === 'sample') {
+      return null;
     }
     if (prds.length > 0) {
-      return prds.slice().sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime())[0];
+      return prds
+        .slice()
+        .sort(
+          (a, b) =>
+            new Date(b.updatedAt || b.createdAt).getTime() -
+            new Date(a.updatedAt || a.createdAt).getTime()
+        )[0];
     }
     return null;
   }, [prdId, prds, findPrd]);
 
-  const activePrdId = currentPrd?.id || prdId || 'general';
-  const hasRealPrd = Boolean(
-    currentPrd && !currentPrd.sample && currentPrd.id !== 'sample' && currentPrd.id !== 'general'
-  );
+  const activePrdId = routePrdId || currentPrd?.id || prdId || 'general';
+  const livePrdId =
+    routePrdId ||
+    (currentPrd && !currentPrd.sample && currentPrd.id !== 'sample' && currentPrd.id !== 'general'
+      ? currentPrd.id
+      : null);
+  const hasRealPrd = Boolean(livePrdId);
 
   // View mode: 'canvas' or 'markdown'
   const [viewMode, setViewMode] = useState<'canvas' | 'markdown'>('canvas');
@@ -186,12 +203,16 @@ export function DesignWorkspace() {
   // Harness Bridge live frames, feedback queue & dialogs
   const isAuthenticatedUser = Boolean(user && !user.isAnonymous);
   const [harnessFrames, setHarnessFrames] = useState<HarnessCanvasFrame[]>([]);
+  const [harnessSyncError, setHarnessSyncError] = useState<string | null>(null);
+  const [harnessSyncMode, setHarnessSyncMode] = useState<'live' | 'rest' | null>(null);
+  const [refreshingFrames, setRefreshingFrames] = useState(false);
   const [harnessAnimMap, setHarnessAnimMap] = useState<
     Record<string, 'entering' | 'updating' | 'updating-alt'>
   >({});
   const [canvasPulse, setCanvasPulse] = useState<'updating' | 'updating-alt' | null>(null);
   const prevHarnessSigRef = useRef<Map<string, string>>(new Map());
   const harnessAnimTimersRef = useRef<Map<string, number>>(new Map());
+  const activeLivePrdIdRef = useRef<string | null>(null);
   const prevCanvasHtmlSigRef = useRef<string>('');
   const canvasPulseTimerRef = useRef<number | null>(null);
   const [harnessPositions, setHarnessPositions] = useState<Record<string, ArtboardPosition>>({});
@@ -445,84 +466,153 @@ export function DesignWorkspace() {
     };
   }, []);
 
+  const applyHarnessFrames = useCallback((frames: HarnessCanvasFrame[]) => {
+    const prevSigs = prevHarnessSigRef.current;
+    const nextSigs = new Map<string, string>();
+    const changed: Array<{ frameId: string; mode: 'entering' | 'updating' }> = [];
+
+    for (const frame of frames) {
+      const sig = `${frame.version ?? 0}|${frame.updatedAt || ''}|${frame.width}x${frame.height}|${frame.html.length}`;
+      nextSigs.set(frame.frameId, sig);
+      const prevSig = prevSigs.get(frame.frameId);
+      if (prevSig === undefined) {
+        changed.push({ frameId: frame.frameId, mode: 'entering' });
+      } else if (prevSig !== sig) {
+        changed.push({ frameId: frame.frameId, mode: 'updating' });
+      }
+    }
+    prevHarnessSigRef.current = nextSigs;
+
+    if (changed.length > 0) {
+      setHarnessAnimMap((curr) => {
+        const next = { ...curr };
+        for (const item of changed) {
+          if (item.mode === 'entering') {
+            next[item.frameId] = 'entering';
+          } else {
+            next[item.frameId] =
+              curr[item.frameId] === 'updating' ? 'updating-alt' : 'updating';
+          }
+        }
+        return next;
+      });
+
+      for (const item of changed) {
+        const existingTimer = harnessAnimTimersRef.current.get(item.frameId);
+        if (existingTimer !== undefined) {
+          window.clearTimeout(existingTimer);
+        }
+        const timer = window.setTimeout(() => {
+          harnessAnimTimersRef.current.delete(item.frameId);
+          setHarnessAnimMap((curr) => {
+            if (!(item.frameId in curr)) return curr;
+            const copy = { ...curr };
+            delete copy[item.frameId];
+            return copy;
+          });
+        }, 560);
+        harnessAnimTimersRef.current.set(item.frameId, timer);
+      }
+    }
+
+    setHarnessFrames(frames);
+    setHarnessPositions((prev) =>
+      computeHarnessFramePositions(frames, prev, manualHarnessPositionsRef.current)
+    );
+  }, []);
+
+  const handleRefreshHarnessFrames = useCallback(async () => {
+    if (!authReady || !isAuthenticatedUser || !livePrdId) {
+      setAuthDialogOpen(true);
+      return;
+    }
+    const targetPrdId = livePrdId;
+    setRefreshingFrames(true);
+    try {
+      const data = await fetchUserBridgeFrames(targetPrdId);
+      if (activeLivePrdIdRef.current !== targetPrdId) return;
+      applyHarnessFrames(data.frames);
+      setHarnessSyncMode('rest');
+      setHarnessSyncError(null);
+      showToast(
+        data.frames.length > 0
+          ? `${data.frames.length} frame live diperbarui.`
+          : 'Belum ada frame live untuk proyek ini.'
+      );
+    } catch (err) {
+      if (activeLivePrdIdRef.current !== targetPrdId) return;
+      const msg = err instanceof Error ? err.message : 'Gagal memuat ulang frame dari server.';
+      setHarnessSyncError(`Gagal memuat frame live: ${msg}`);
+      showToast(msg);
+    } finally {
+      if (activeLivePrdIdRef.current === targetPrdId) {
+        setRefreshingFrames(false);
+      }
+    }
+  }, [applyHarnessFrames, authReady, isAuthenticatedUser, livePrdId, showToast]);
+
   // Real-time Firestore onSnapshot for external Harness frames, feedback queue, and reverse DESIGN.md sync
   useEffect(() => {
-    if (!authReady || !isAuthenticatedUser || !hasRealPrd || !currentPrd?.id) {
+    if (!authReady || !isAuthenticatedUser || !livePrdId) {
+      activeLivePrdIdRef.current = null;
       setHarnessFrames([]);
       setHarnessAnimMap({});
+      setHarnessSyncError(null);
+      setHarnessSyncMode(null);
       prevHarnessSigRef.current = new Map();
       setCanvasFeedback([]);
       return;
     }
 
-    const prdKey = currentPrd.id;
+    const prdKey = livePrdId;
+    activeLivePrdIdRef.current = prdKey;
+    let cancelled = false;
     prevHarnessSigRef.current = new Map();
     setHarnessAnimMap({});
+    setHarnessSyncError(null);
+    setHarnessSyncMode(null);
+
+    const loadFramesViaRestFallback = async (reasonMessage: string) => {
+      try {
+        const fallback = await fetchUserBridgeFrames(prdKey);
+        if (cancelled || activeLivePrdIdRef.current !== prdKey) return;
+        applyHarnessFrames(fallback.frames);
+        setHarnessSyncMode('rest');
+        setHarnessSyncError(
+          `Sinkronisasi real-time terkendala (${reasonMessage}). Frame ditampilkan via REST fallback — klik Refresh Frame untuk update.`
+        );
+      } catch (restErr) {
+        if (cancelled || activeLivePrdIdRef.current !== prdKey) return;
+        const restMsg =
+          restErr instanceof Error ? restErr.message : 'REST fallback gagal memuat frame.';
+        setHarnessSyncMode(null);
+        setHarnessSyncError(`Gagal memuat frame live (${reasonMessage}). ${restMsg}`);
+      }
+    };
 
     const unsubFrames = subscribeCanvasFrames(
       prdKey,
       (frames) => {
-        const prevSigs = prevHarnessSigRef.current;
-        const nextSigs = new Map<string, string>();
-        const changed: Array<{ frameId: string; mode: 'entering' | 'updating' }> = [];
-
-        for (const frame of frames) {
-          const sig = `${frame.updatedAt || ''}|${frame.width}x${frame.height}|${frame.html.length}`;
-          nextSigs.set(frame.frameId, sig);
-          const prevSig = prevSigs.get(frame.frameId);
-          if (prevSig === undefined) {
-            changed.push({ frameId: frame.frameId, mode: 'entering' });
-          } else if (prevSig !== sig) {
-            changed.push({ frameId: frame.frameId, mode: 'updating' });
-          }
-        }
-        prevHarnessSigRef.current = nextSigs;
-
-        if (changed.length > 0) {
-          setHarnessAnimMap((curr) => {
-            const next = { ...curr };
-            for (const item of changed) {
-              if (item.mode === 'entering') {
-                next[item.frameId] = 'entering';
-              } else {
-                next[item.frameId] =
-                  curr[item.frameId] === 'updating' ? 'updating-alt' : 'updating';
-              }
-            }
-            return next;
-          });
-
-          for (const item of changed) {
-            const existingTimer = harnessAnimTimersRef.current.get(item.frameId);
-            if (existingTimer !== undefined) {
-              window.clearTimeout(existingTimer);
-            }
-            const timer = window.setTimeout(() => {
-              harnessAnimTimersRef.current.delete(item.frameId);
-              setHarnessAnimMap((curr) => {
-                if (!(item.frameId in curr)) return curr;
-                const copy = { ...curr };
-                delete copy[item.frameId];
-                return copy;
-              });
-            }, 560);
-            harnessAnimTimersRef.current.set(item.frameId, timer);
-          }
-        }
-
-        setHarnessFrames(frames);
-        setHarnessPositions((prev) =>
-          computeHarnessFramePositions(frames, prev, manualHarnessPositionsRef.current)
-        );
+        if (cancelled || activeLivePrdIdRef.current !== prdKey) return;
+        applyHarnessFrames(frames);
+        setHarnessSyncMode('live');
+        setHarnessSyncError(null);
       },
       (err) => {
-        console.warn('[Harness Live Sync]', err.message);
+        if (cancelled || activeLivePrdIdRef.current !== prdKey) return;
+        const msg = err.message || 'Gagal sinkronisasi live frame.';
+        console.warn('[Harness Live Sync]', msg);
+        setHarnessSyncError(
+          `Sinkronisasi real-time terkendala (${msg}). Mencoba memuat frame via server...`
+        );
+        void loadFramesViaRestFallback(msg);
       }
     );
 
     const unsubFeedback = subscribeCanvasFeedback(
       prdKey,
       (items) => {
+        if (cancelled || activeLivePrdIdRef.current !== prdKey) return;
         setCanvasFeedback(items);
       },
       (err) => {
@@ -533,6 +623,7 @@ export function DesignWorkspace() {
     const unsubDesign = subscribeBridgeDesignDoc(
       prdKey,
       (state) => {
+        if (cancelled || activeLivePrdIdRef.current !== prdKey) return;
         if (!state || !state.designMarkdown) return;
         const incomingMd = state.designMarkdown.trim();
         const currentTrimmed = designMdRef.current.trim();
@@ -561,21 +652,22 @@ export function DesignWorkspace() {
     );
 
     return () => {
+      cancelled = true;
       unsubFrames();
       unsubFeedback();
       unsubDesign();
     };
-  }, [authReady, isAuthenticatedUser, hasRealPrd, currentPrd?.id, showToast]);
+  }, [applyHarnessFrames, authReady, isAuthenticatedUser, livePrdId, showToast]);
 
   // Sync active DESIGN.md to Bridge metadata for external agents
   useEffect(() => {
-    if (!authReady || !isAuthenticatedUser || !hasRealPrd || !currentPrd?.id) return;
+    if (!authReady || !isAuthenticatedUser || !livePrdId) return;
     const trimmed = designMd.trim();
     if (!trimmed || trimmed === lastSyncedDesignMdRef.current) return;
 
     const timer = window.setTimeout(() => {
       lastSyncedDesignMdRef.current = trimmed;
-      void syncBridgeDesignDoc(currentPrd.id, trimmed).catch(() => {
+      void syncBridgeDesignDoc(livePrdId, trimmed).catch(() => {
         // Non-critical background sync
       });
     }, 800);
@@ -583,7 +675,7 @@ export function DesignWorkspace() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [authReady, isAuthenticatedUser, hasRealPrd, currentPrd?.id, designMd]);
+  }, [authReady, isAuthenticatedUser, livePrdId, designMd]);
 
   // Lock body scroll
   useEffect(() => {
@@ -1018,10 +1110,10 @@ export function DesignWorkspace() {
         designMd || `# DESIGN.md · ${dummyPrd.title}\n\nBelum ada konten DESIGN.md yang dihasilkan.`,
         {
           title: dummyPrd.title,
-          prdId: hasRealPrd && currentPrd ? currentPrd.id : null
+          prdId: livePrdId
         }
       ),
-    [currentPrd, designMd, dummyPrd.title, hasRealPrd]
+    [designMd, dummyPrd.title, livePrdId]
   );
 
   const handleCopyDesignMd = () => {
@@ -1046,12 +1138,12 @@ export function DesignWorkspace() {
       mode === 'design'
         ? buildDesignPromptForAgent({
             title: dummyPrd.title,
-            prdId: currentPrd?.id || null,
+            prdId: livePrdId,
             hasRealPrd
           })
         : buildFullstackPromptAfterAcc({
             title: dummyPrd.title,
-            prdId: currentPrd?.id || null,
+            prdId: livePrdId,
             hasRealPrd
           });
     copyText(text)
@@ -1091,7 +1183,7 @@ export function DesignWorkspace() {
       setAuthDialogOpen(true);
       return;
     }
-    if (!hasRealPrd || !currentPrd) {
+    if (!livePrdId) {
       showToast('Simpan atau pilih PRD terlebih dahulu untuk mengirim catatan revisi.');
       return;
     }
@@ -1109,13 +1201,13 @@ export function DesignWorkspace() {
       setAuthDialogOpen(true);
       return false;
     }
-    if (!hasRealPrd || !currentPrd) {
+    if (!livePrdId) {
       showToast('Simpan atau pilih PRD terlebih dahulu.');
       return false;
     }
     setSubmittingFeedback(true);
     try {
-      await createUserCanvasFeedback(currentPrd.id, {
+      await createUserCanvasFeedback(livePrdId, {
         message: cleanMsg,
         ...(frameId ? { frameId } : {})
       });
@@ -1130,11 +1222,11 @@ export function DesignWorkspace() {
   };
 
   const handleToggleFeedbackStatus = async (item: CanvasFeedbackItem) => {
-    if (!currentPrd || busyFeedbackId) return;
+    if (!livePrdId || busyFeedbackId) return;
     const nextStatus = item.status === 'resolved' ? 'open' : 'resolved';
     setBusyFeedbackId(item.id);
     try {
-      await updateUserCanvasFeedback(currentPrd.id, item.id, nextStatus);
+      await updateUserCanvasFeedback(livePrdId, item.id, nextStatus);
       showToast(
         nextStatus === 'resolved'
           ? 'Catatan revisi ditandai selesai.'
@@ -1148,10 +1240,10 @@ export function DesignWorkspace() {
   };
 
   const handleDeleteFeedback = async (feedbackId: string) => {
-    if (!currentPrd || busyFeedbackId) return;
+    if (!livePrdId || busyFeedbackId) return;
     setBusyFeedbackId(feedbackId);
     try {
-      await deleteUserCanvasFeedback(currentPrd.id, feedbackId);
+      await deleteUserCanvasFeedback(livePrdId, feedbackId);
       showToast('Catatan revisi dihapus.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menghapus catatan.');
@@ -1161,11 +1253,14 @@ export function DesignWorkspace() {
   };
 
   const handleRevertHarnessFrame = async (frame: HarnessCanvasFrame) => {
-    if (!currentPrd || revertingFrameId) return;
+    if (!livePrdId || revertingFrameId) return;
     setRevertingFrameId(frame.frameId);
     try {
-      await revertUserBridgeFrame(currentPrd.id, frame.frameId);
+      await revertUserBridgeFrame(livePrdId, frame.frameId);
       showToast(`Frame "${frame.label}" dikembalikan ke versi sebelumnya.`);
+      if (harnessSyncMode === 'rest') {
+        void handleRefreshHarnessFrames();
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal mengembalikan versi frame.');
     } finally {
@@ -1234,6 +1329,24 @@ export function DesignWorkspace() {
               </button>
             ) : null}
 
+            {isAuthenticatedUser && livePrdId ? (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 sm:px-3 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#4338ca] transition whitespace-nowrap shrink-0 disabled:opacity-55"
+                disabled={refreshingFrames}
+                onClick={() => void handleRefreshHarnessFrames()}
+                title="Refresh Frame"
+                aria-label="Refresh Frame"
+              >
+                <RefreshCw
+                  size={13}
+                  className={`text-[#4338ca] shrink-0${refreshingFrames ? ' animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span className="hidden lg:inline">Refresh Frame</span>
+              </button>
+            ) : null}
+
             {isDeveloperMode ? (
               <button
                 type="button"
@@ -1250,7 +1363,9 @@ export function DesignWorkspace() {
                 <span>Harness</span>
                 {harnessFrames.length > 0 ? (
                   <span
-                    className="w-1.5 h-1.5 rounded-full bg-[#15803d] shrink-0"
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      harnessSyncMode === 'rest' ? 'bg-[#d97706]' : 'bg-[#15803d]'
+                    }`}
                     aria-label={`${harnessFrames.length} frame live`}
                   />
                 ) : null}
@@ -1612,6 +1727,36 @@ export function DesignWorkspace() {
           ) : canvasError ? (
             <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-30 bg-[#fef2f2] border border-[#fecaca] text-[#991b1b] px-4 py-2 rounded-full shadow-md text-xs font-medium max-w-[calc(100vw-2rem)] truncate">
               {canvasError}
+            </div>
+          ) : harnessSyncError ? (
+            <div
+              role="alert"
+              className="absolute top-3.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-[#fffbeb]/95 backdrop-blur border border-[#fde68a] text-[#92400e] px-3.5 py-2 rounded-2xl shadow-md text-xs font-medium max-w-[calc(100vw-1.5rem)]"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <AlertTriangle size={14} className="text-[#d97706] shrink-0" aria-hidden="true" />
+              <span className="leading-snug">{harnessSyncError}</span>
+              <button
+                type="button"
+                disabled={refreshingFrames}
+                onClick={() => void handleRefreshHarnessFrames()}
+                className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-full bg-white border border-[#fcd34d] text-[#92400e] hover:bg-[#fef3c7] transition whitespace-nowrap shrink-0 disabled:opacity-55"
+              >
+                <RefreshCw
+                  size={12}
+                  className={refreshingFrames ? 'animate-spin' : ''}
+                  aria-hidden="true"
+                />
+                <span>Refresh</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setHarnessSyncError(null)}
+                aria-label="Tutup peringatan sinkronisasi"
+                className="inline-flex items-center justify-center w-7 h-7 rounded-full hover:bg-[#fef3c7] transition shrink-0"
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
             </div>
           ) : null}
 
@@ -2034,7 +2179,7 @@ export function DesignWorkspace() {
                       {isInteractive ? <MousePointerClick size={12} /> : <Hand size={12} />}
                       <span>{isInteractive ? 'Interaktif' : 'Mode Pan'}</span>
                     </button>
-                    {hasRealPrd && currentPrd ? (
+                    {livePrdId ? (
                       <>
                         <button
                           type="button"
@@ -2065,8 +2210,13 @@ export function DesignWorkspace() {
                           title={`Hapus frame ${frame.label}`}
                           aria-label={`Hapus frame ${frame.label}`}
                           onClick={() => {
-                            void deleteUserBridgeFrame(currentPrd.id, frame.frameId)
-                              .then(() => showToast(`Frame "${frame.label}" dihapus.`))
+                            void deleteUserBridgeFrame(livePrdId, frame.frameId)
+                              .then(() => {
+                                showToast(`Frame "${frame.label}" dihapus.`);
+                                if (harnessSyncMode === 'rest') {
+                                  void handleRefreshHarnessFrames();
+                                }
+                              })
                               .catch((err) =>
                                 showToast(
                                   err instanceof Error ? err.message : 'Gagal menghapus frame.'

@@ -9,6 +9,7 @@ import {
   getBridgeProject,
   handleBridgeMcpJsonRpc,
   listBridgeFeedback,
+  listBridgeFramesForProject,
   listBridgeProjectsForUser,
   listBridgeTokensForUser,
   revertBridgeCanvasFrame,
@@ -193,6 +194,26 @@ bridgeRouter.put(
     } catch (error) {
       console.error('[Bridge Save Design Doc Error]', error instanceof Error ? error.message : 'unknown');
       res.status(503).json({ error: 'Gagal menyinkronkan DESIGN.md ke Bridge.' });
+    }
+  }
+);
+
+bridgeRouter.get(
+  '/user/projects/:prdId/frames',
+  requireAuth,
+  requireNonAnonymousAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const prdId = String(req.params.prdId || '').trim();
+    try {
+      const result = await listBridgeFramesForProject(prdId, req.authUser!.uid);
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json(result.data);
+    } catch (error) {
+      console.error('[Bridge User List Frames Error]', error instanceof Error ? error.message : 'unknown');
+      res.status(503).json({ error: 'Gagal memuat frame live dari server.' });
     }
   }
 );

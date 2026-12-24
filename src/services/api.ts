@@ -667,6 +667,18 @@ export async function syncBridgeDesignDoc(
   );
 }
 
+export async function fetchUserBridgeFrames(
+  prdId: string
+): Promise<{ prdId: string; frames: HarnessCanvasFrame[] }> {
+  return apiFetch<{ prdId: string; frames: HarnessCanvasFrame[] }>(
+    `/api/bridge/user/projects/${encodeURIComponent(prdId)}/frames`,
+    {
+      method: 'GET',
+      allowAnonymous: false
+    }
+  );
+}
+
 export async function deleteUserBridgeFrame(
   prdId: string,
   frameId: string

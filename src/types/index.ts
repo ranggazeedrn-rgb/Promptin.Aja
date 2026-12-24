@@ -67,6 +67,7 @@ export interface ClarifyQuestion {
 export interface DraftState {
   idea: string;
   projectType: ProjectTypeId;
+  techStack?: string;
   questions: ClarifyQuestion[] | null;
   answers: Record<string, string>;
   skipped: Record<string, boolean>;
@@ -369,6 +370,7 @@ export interface HarnessCanvasFrame {
   html: string;
   hasPreviousVersion?: boolean;
   previousUpdatedAt?: string | null;
+  version?: number;
   source: 'harness';
   createdAt: string;
   updatedAt: string;

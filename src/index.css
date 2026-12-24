@@ -12146,10 +12146,54 @@ body:has(.spatial-canvas-overlay) .toast {
   white-space: nowrap;
 }
 
+@keyframes techChipFadeScale {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .studio-tech-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+}
+
+.studio-tech-chips > * {
+  animation: techChipFadeScale 0.22s var(--ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  transform-origin: center;
+}
+
+.studio-tech-chips > *:nth-child(2) {
+  animation-delay: 25ms;
+}
+
+.studio-tech-chips > *:nth-child(3) {
+  animation-delay: 50ms;
+}
+
+.studio-tech-chips > *:nth-child(4) {
+  animation-delay: 75ms;
+}
+
+.studio-tech-chips > *:nth-child(5) {
+  animation-delay: 100ms;
+}
+
+.studio-tech-chips > *:nth-child(6) {
+  animation-delay: 125ms;
+}
+
+.studio-tech-chips > *:nth-child(7) {
+  animation-delay: 150ms;
+}
+
+.studio-tech-chips > *:nth-child(8) {
+  animation-delay: 175ms;
 }
 
 .studio-tech-strip__input {

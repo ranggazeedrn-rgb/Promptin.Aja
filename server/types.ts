@@ -252,6 +252,7 @@ export interface CanvasFrameRecord {
   html: string;
   previousHtml?: string | null;
   previousUpdatedAt?: string | null;
+  version?: number;
   source: 'harness';
   createdAt: string;
   updatedAt: string;
@@ -266,6 +267,7 @@ export interface PublicCanvasFrameDto {
   html: string;
   hasPreviousVersion?: boolean;
   previousUpdatedAt?: string | null;
+  version?: number;
   source: 'harness';
   createdAt: string;
   updatedAt: string;

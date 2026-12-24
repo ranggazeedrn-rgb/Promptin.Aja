@@ -801,6 +801,9 @@ export function buildDesignMarkdown(
     `> ${selectedPreset ? `Preset gaya: **${selectedPreset.label}**` : 'Arah visual: **Sesuai deskripsi & PRD**'} · Dibuat dengan Promptin.Aja.\n\n` +
     `## 1. Ringkasan Gaya & Prinsip Visual\n\n` +
     `- **Konteks produk:** ${summaryText || prd.title}\n` +
+    (prd.techStack?.trim()
+      ? `- **Referensi Tech Stack:** ${prd.techStack.trim()}\n`
+      : '') +
     (selectedPreset
       ? `- **Arah visual (${selectedPreset.label}):** ${selectedPreset.summary}\n`
       : `- **Arah visual:** Diturunkan langsung dari deskripsi pengguna dan konteks PRD.\n`) +
@@ -939,10 +942,12 @@ function buildApiSpecMarkdown(
   const info = describePrd(prd, sections);
   const raw = sectionMap(info.sections);
   const get = (id: PrdSectionId) => raw[id]?.content.trim() ?? '';
+  const stackSummary = prd.techStack?.trim() || STACK_SHORT[info.type.id];
 
   return (
     `# API_SPEC.md · ${prd.title}\n\n` +
-    `> Kontrak API tingkat tinggi untuk **${prd.title}** (${info.type.label}, PRD versi ${versionNumber}).\n\n` +
+    `> Kontrak API tingkat tinggi untuk **${prd.title}** (${info.type.label}, PRD versi ${versionNumber}).\n` +
+    `> Referensi stack: ${stackSummary}\n\n` +
     `## 1. Prinsip Umum\n\n` +
     `- Format payload: \`application/json\` (UTF-8).\n` +
     `- Autentikasi endpoint privat: header \`Authorization: Bearer <token>\` yang diverifikasi di backend.\n` +

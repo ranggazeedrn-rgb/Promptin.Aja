@@ -24,8 +24,10 @@ import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
 import { AuthDialog } from '../components/AuthDialog';
 import { ModelSelector } from '../components/ModelSelector';
+import { TechStackPicker } from '../components/TechStackPicker';
 import { WorkspaceModeSwitcher } from '../components/WorkspaceModeSwitcher';
 import { LatticeLoader } from '../components/ui/LatticeLoader';
+import { useAiSlot } from '../hooks/useAiSlot';
 import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
@@ -47,15 +49,6 @@ const MAX_IDEA_LENGTH = 2000;
 const DRAFT_BRIEF_STORAGE_KEY = 'promptinaja_draft_brief';
 const MAX_IDEA_WARNING =
   'Batas maksimal 2.000 karakter tercapai. Ringkas sedikit idemu agar hasil lebih fokus.';
-
-const TECH_STACK_CHIPS: ReadonlyArray<string> = [
-  'React',
-  'Next.js',
-  'Express',
-  'Firebase',
-  'Supabase',
-  'Tailwind'
-];
 
 const STUDIO_TABS: ReadonlyArray<{
   id: StudioMode;
@@ -119,7 +112,9 @@ export function BuatPRD() {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, ensureAnonymous } = useAuth();
+  const { isAdmin: aiIsAdmin, isPro: aiIsPro } = useAiSlot();
   const { draft, prds, quota, createDraft, setDraft, syncQuota } = usePrdStore();
+  const canUseProTechStack = Boolean(aiIsAdmin || aiIsPro || quota.isAdmin);
   const { showToast } = useToast();
 
   const routeState = (location.state as StudioRouteState | null) ?? null;
@@ -278,19 +273,6 @@ export function BuatPRD() {
     : null;
   const greetingName = getGreetingName(user?.email, Boolean(user?.isAnonymous ?? true));
 
-  const parsedStackTokens = techStack
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean);
-
-  const toggleTechStackChip = (chip: string) => {
-    const exists = parsedStackTokens.some((t) => t.toLowerCase() === chip.toLowerCase());
-    const nextTokens = exists
-      ? parsedStackTokens.filter((t) => t.toLowerCase() !== chip.toLowerCase())
-      : [...parsedStackTokens, chip];
-    setTechStack(nextTokens.join(', ').slice(0, 240));
-  };
-
   const latestPrd = prds
     .slice()
     .sort(
@@ -400,14 +382,18 @@ export function BuatPRD() {
       return;
     }
 
+    const selectedTechStack =
+      isDeveloperMode && techStack.trim()
+        ? techStack.replace(/\s+/g, ' ').trim().slice(0, 240)
+        : '';
     const contextNotes: string[] = [];
     if (activeDesignMeta) {
       contextNotes.push(
         `[Arah visual pilihan: ${activeDesignMeta.label} — ${activeDesignMeta.summary}]`
       );
     }
-    if (isDeveloperMode && techStack.trim()) {
-      contextNotes.push(`[Tech Stack pilihan: ${techStack.trim()}]`);
+    if (selectedTechStack) {
+      contextNotes.push(`[Tech Stack pilihan: ${selectedTechStack}]`);
     }
     const finalIdea = contextNotes.length > 0 ? `${trimmed}\n${contextNotes.join('\n')}` : trimmed;
 
@@ -418,7 +404,12 @@ export function BuatPRD() {
       const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
       const res = await requestClarifyQuestions(finalIdea, projectType, activeSlotId);
       const questions = Array.isArray(res.questions) ? res.questions : null;
-      const nextDraft = createDraft(finalIdea, projectType, questions);
+      const nextDraft = createDraft(
+        finalIdea,
+        projectType,
+        questions,
+        selectedTechStack || undefined
+      );
       setDraft(nextDraft);
       navigate('/klarifikasi');
     } catch (error) {
@@ -621,38 +612,11 @@ export function BuatPRD() {
                 inert={!isDeveloperMode ? true : undefined}
               >
                 <div className="mode-collapse__inner">
-                  <div className="studio-tech-strip" role="group" aria-label="Tech stack opsional">
-                    <div className="studio-tech-strip__head">
-                      <label className="mono studio-tech-strip__label" htmlFor="studio-tech-stack">
-                        TECH STACK
-                      </label>
-                      <div className="studio-tech-chips">
-                        {TECH_STACK_CHIPS.map((chip) => {
-                          const active = parsedStackTokens.some(
-                            (t) => t.toLowerCase() === chip.toLowerCase()
-                          );
-                          return (
-                            <button
-                              key={chip}
-                              type="button"
-                              className={`studio-preset-btn${active ? ' is-active' : ''}`}
-                              aria-pressed={active ? 'true' : 'false'}
-                              onClick={() => toggleTechStackChip(chip)}
-                            >
-                              {chip}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    <input
-                      id="studio-tech-stack"
-                      type="text"
-                      className="input studio-tech-strip__input"
-                      maxLength={240}
+                  <div className="border-t border-[#eceae4] bg-[#fcfbf9]/70 px-3.5 py-2.5 sm:px-4 min-w-0">
+                    <TechStackPicker
                       value={techStack}
-                      onChange={(event) => setTechStack(event.target.value)}
-                      placeholder="Opsional — mis. React, Express, Firebase"
+                      onChange={setTechStack}
+                      canUsePro={canUseProTechStack}
                     />
                   </div>
                 </div>

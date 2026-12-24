@@ -5,6 +5,11 @@ import { config } from '../config.js';
 import type { AuthUser } from '../types.js';
 
 let cachedFirestore: Firestore | null = null;
+let testFirestoreOverride: Firestore | null = null;
+
+export function setAdminFirestoreForTest(db: Firestore | null): void {
+  testFirestoreOverride = db;
+}
 
 export function getAdminApp(): App {
   if (getApps().length > 0) {
@@ -25,10 +30,13 @@ export function getAdminApp(): App {
 }
 
 export function isFirestoreStorageConfigured(): boolean {
-  return Boolean(config.firebaseServiceAccount);
+  return Boolean(testFirestoreOverride || config.firebaseServiceAccount);
 }
 
 export function getAdminFirestore(): Firestore | null {
+  if (testFirestoreOverride) {
+    return testFirestoreOverride;
+  }
   if (!config.firebaseServiceAccount) {
     return null;
   }

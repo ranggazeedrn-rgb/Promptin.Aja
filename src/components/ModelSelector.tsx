@@ -1,9 +1,9 @@
-import { Check, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAiSlot } from '../hooks/useAiSlot';
 import type { PublicAiSlotDto } from '../types';
-import { PixelCard } from './ui/PixelCard';
+import { ProUpgradeModal } from './ProUpgradeModal';
 import { dedupeSlotLabel, getShortSlotLabel } from './ui/PromptBar';
 
 interface ModelSelectorProps {
@@ -135,18 +135,6 @@ export function ModelSelector({
       window.removeEventListener('scroll', handleReposition, true);
     };
   }, [isOpen, updatePosition]);
-
-  useEffect(() => {
-    if (!upgradeModalOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setUpgradeModalOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [upgradeModalOpen]);
 
   const handleSelectSlot = (slot: PublicAiSlotDto) => {
     const isLocked = isAdmin ? false : slot.locked;
@@ -394,103 +382,10 @@ export function ModelSelector({
 
       {popoverPortal}
 
-      {/* Upgrade Invitation Modal / Bottom Sheet */}
-      {upgradeModalOpen && typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              className="fixed inset-0 z-[90] flex items-end justify-center sm:items-center sm:p-4"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="pro-access-title"
-            >
-              <div
-                className="fixed inset-0 z-[90] bg-[#171717]/45 backdrop-blur-[4px]"
-                aria-hidden="true"
-                onClick={() => setUpgradeModalOpen(false)}
-              />
-
-              <div className="relative z-[100] h-auto max-h-[90dvh] w-full overflow-y-auto overscroll-contain rounded-t-3xl border border-b-0 border-[#e5e5e5] bg-[#fcfbf9] p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] shadow-2xl sm:max-w-md sm:rounded-3xl sm:border sm:p-6">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-sans text-[0.6875rem] font-semibold uppercase tracking-[0.06em] text-[#4338ca]">
-                      PAKET PRO
-                    </p>
-                    <h2
-                      id="pro-access-title"
-                      className="mt-1 font-serif text-2xl font-normal leading-tight text-[#171717]"
-                    >
-                      Akses model Pro
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setUpgradeModalOpen(false)}
-                    aria-label="Tutup modal akses model Pro"
-                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#e5e5e5] bg-white text-[#666666] transition hover:border-[#171717] hover:text-[#171717]"
-                  >
-                    <X size={16} aria-hidden="true" />
-                  </button>
-                </div>
-
-                <p className="mt-3 text-sm leading-relaxed text-[#4b5563]">
-                  Model Arsitek &amp; Frontier tersedia di paket Pro untuk perancangan PRD,
-                  DESIGN.md, dan Live Canvas yang lebih mendalam.
-                </p>
-
-                <PixelCard
-                  variant="indigo"
-                  theme="light"
-                  colors={['#312e81', '#4338ca', '#6366f1', '#a5b4fc']}
-                  glowColor="#6366f1"
-                  origin="pointer"
-                  clickPulse={true}
-                  trigger="hover"
-                  radius={16}
-                  className="mt-4"
-                >
-                  <ul className="space-y-2.5 p-4">
-                    <li className="flex items-start gap-2.5 text-xs font-medium text-[#171717] sm:text-[13px]">
-                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[#4338ca]">
-                        <Check size={12} strokeWidth={2.5} aria-hidden="true" />
-                      </span>
-                      <span>Akses model Arsitek &amp; Frontier</span>
-                    </li>
-                    <li className="flex items-start gap-2.5 text-xs font-medium text-[#171717] sm:text-[13px]">
-                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[#4338ca]">
-                        <Check size={12} strokeWidth={2.5} aria-hidden="true" />
-                      </span>
-                      <span>Kuota generasi Live Canvas lebih besar</span>
-                    </li>
-                    <li className="flex items-start gap-2.5 text-xs font-medium text-[#171717] sm:text-[13px]">
-                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[#4338ca]">
-                        <Check size={12} strokeWidth={2.5} aria-hidden="true" />
-                      </span>
-                      <span>Ekspor lengkap: PRD.md, DESIGN.md, AGENTS.md, CLAUDE.md</span>
-                    </li>
-                  </ul>
-                </PixelCard>
-
-                <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                  <a
-                    href="#/harga"
-                    onClick={() => setUpgradeModalOpen(false)}
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-[#4338ca] px-5 py-2.5 text-center text-sm font-medium text-white shadow-xs transition hover:bg-[#3730a3]"
-                  >
-                    Lihat Paket Pro →
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => setUpgradeModalOpen(false)}
-                    className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#e5e5e5] bg-white px-5 py-2.5 text-sm font-medium text-[#171717] transition hover:bg-[#f5f2eb]"
-                  >
-                    Tutup
-                  </button>
-                </div>
-              </div>
-            </div>,
-            document.body
-          )
-        : null}
+      <ProUpgradeModal
+        open={upgradeModalOpen}
+        onClose={() => setUpgradeModalOpen(false)}
+      />
     </div>
   );
 }

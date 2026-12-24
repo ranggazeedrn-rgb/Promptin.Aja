@@ -40,7 +40,8 @@ interface PrdStoreContextValue {
   createDraft: (
     idea: string,
     projectType: ProjectTypeId,
-    questions?: ClarifyQuestion[] | null
+    questions?: ClarifyQuestion[] | null,
+    techStack?: string
   ) => DraftState;
   setDraft: (draft: DraftState) => void;
   clearDraft: () => void;
@@ -240,11 +241,17 @@ export function PrdStoreProvider({ children }: { children: ReactNode }) {
     (
       idea: string,
       projectType: ProjectTypeId,
-      questions?: ClarifyQuestion[] | null
+      questions?: ClarifyQuestion[] | null,
+      techStack?: string
     ): DraftState => {
+      const cleanedStack =
+        typeof techStack === 'string'
+          ? techStack.replace(/\s+/g, ' ').trim().slice(0, 240)
+          : '';
       return {
         idea: idea.trim(),
         projectType: sanitizeProjectType(projectType),
+        ...(cleanedStack ? { techStack: cleanedStack } : {}),
         questions: Array.isArray(questions) && questions.length ? questions : null,
         answers: {},
         skipped: {},
