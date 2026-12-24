@@ -2,22 +2,35 @@ import crypto from 'node:crypto';
 import { Router, type Response } from 'express';
 import { testStoredProvider } from '../gateway/index.js';
 import { fetchOpenAICompatibleModels } from '../gateway/openai-client.js';
-import { decryptSecret, encryptSecret, maskApiKey } from '../lib/crypto.js';
 import {
+  buildAdminMcpStats,
+  buildAdminOverview,
+  buildAdminUsersList,
+  buildEnvChecklist
+} from '../lib/admin-analytics.js';
+import { decryptSecret, encryptSecret, maskApiKey } from '../lib/crypto.js';
+import { getAdminFirestore } from '../lib/firebase-auth.js';
+import {
+  appendAdminAuditLog,
+  clearOldUsageLogs,
   DEFAULT_AI_SLOTS,
   DEFAULT_OUTPUT_CONFIG,
   deleteProviderById,
   deleteSkillById,
   getOutputConfig,
   getStorageMode,
+  getSystemConfig,
+  listAdminAuditLogs,
   listSkills,
   readStore,
+  resetUserQuotaToday,
   saveAiSlots,
   saveAllProviders,
   saveDailyLimit,
   saveOutputConfig,
   saveProvider,
   saveSkill,
+  saveSystemConfig,
   syncAndPersistProviderCounters,
   todayKey,
   toPublicProvider,
@@ -38,17 +51,228 @@ import {
   validateProviderBaseUrl,
   validateSkillTextBuffer
 } from '../middleware/validate.js';
-import type { AiSlotRecord, AiSlotTier, ProviderRecord, SkillCategory, SkillRecord } from '../types.js';
+import type { AiSlotRecord, AiSlotTier, ProviderRecord, SkillCategory, SkillRecord, SystemConfig } from '../types.js';
 
 export const adminRouter = Router();
 
 const ADMIN_RESOURCE_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
+const FIREBASE_UID_RE = /^[a-zA-Z0-9_-]{4,128}$/;
 
 function isValidAdminResourceId(id: string): boolean {
   return ADMIN_RESOURCE_ID_RE.test(id);
 }
 
+function getActorInfo(req: AuthenticatedRequest): { actorEmail: string; actorUid: string } {
+  return {
+    actorEmail: req.authUser?.email || 'unknown-admin',
+    actorUid: req.authUser?.uid || 'unknown'
+  };
+}
+
 adminRouter.use('/admin', requireAuth, requireAdmin);
+
+adminRouter.get('/admin/overview', async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const overview = await buildAdminOverview();
+    res.json(overview);
+  } catch (error) {
+    console.error('[admin/overview] gagal:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Gagal memuat ringkasan analitik admin.' });
+  }
+});
+
+adminRouter.get('/admin/users', async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const data = await buildAdminUsersList();
+    res.json(data);
+  } catch (error) {
+    console.error('[admin/users] gagal:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Gagal memuat daftar pengguna.' });
+  }
+});
+
+adminRouter.patch('/admin/users/:uid/plan', async (req: AuthenticatedRequest, res: Response) => {
+  const uid = String(req.params.uid ?? '').trim();
+  if (!FIREBASE_UID_RE.test(uid)) {
+    res.status(400).json({ error: 'UID pengguna tidak valid.' });
+    return;
+  }
+
+  const body = req.body as Record<string, unknown> | undefined;
+  const plan = body?.plan === 'pro' ? 'pro' : body?.plan === 'free' ? 'free' : null;
+  if (!plan) {
+    res.status(400).json({ error: 'Paket harus bernilai "free" atau "pro".' });
+    return;
+  }
+
+  let proExpiresAt: string | null = null;
+  if (plan === 'pro') {
+    if (body?.durationDays !== undefined && body.durationDays !== null && body.durationDays !== '') {
+      const days = Number(body.durationDays);
+      if (!Number.isInteger(days) || days < 1 || days > 3650) {
+        res.status(400).json({ error: 'Durasi Pro harus angka bulat 1 sampai 3650 hari.' });
+        return;
+      }
+      proExpiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+    } else if (typeof body?.proExpiresAt === 'string' && body.proExpiresAt.trim()) {
+      const parsed = new Date(body.proExpiresAt.trim());
+      if (!Number.isFinite(parsed.getTime())) {
+        res.status(400).json({ error: 'Format tanggal kedaluwarsa Pro tidak valid.' });
+        return;
+      }
+      proExpiresAt = parsed.toISOString();
+    }
+  }
+
+  const db = getAdminFirestore();
+  if (!db) {
+    res.status(503).json({
+      error: 'Firestore belum terhubung di server. Perubahan paket pengguna tidak dapat disimpan permanen.'
+    });
+    return;
+  }
+
+  const actor = getActorInfo(req);
+  const nowIso = new Date().toISOString();
+  await db.collection('users').doc(uid).set(
+    {
+      plan,
+      tier: plan,
+      isPro: plan === 'pro',
+      proExpiresAt,
+      updatedAt: nowIso,
+      updatedBy: actor.actorEmail
+    },
+    { merge: true }
+  );
+
+  await appendAdminAuditLog({
+    action: 'user.plan_update',
+    ...actor,
+    target: uid,
+    summary:
+      plan === 'pro'
+        ? `Upgrade user ke Pro${proExpiresAt ? ` (hingga ${proExpiresAt.slice(0, 10)})` : ' (tanpa batas)'}`
+        : 'Ubah paket user menjadi Free'
+  });
+
+  res.json({
+    ok: true,
+    uid,
+    plan,
+    isPro: plan === 'pro',
+    proExpiresAt,
+    updatedAt: nowIso
+  });
+});
+
+adminRouter.post('/admin/users/:uid/reset-quota', async (req: AuthenticatedRequest, res: Response) => {
+  const uid = String(req.params.uid ?? '').trim();
+  if (!FIREBASE_UID_RE.test(uid)) {
+    res.status(400).json({ error: 'UID pengguna tidak valid.' });
+    return;
+  }
+
+  const storeBefore = await readStore({ forceRefresh: true });
+  const today = todayKey();
+  const prevEntry = storeBefore.quotasByUid[uid];
+  const previousCount = prevEntry && prevEntry.date === today ? prevEntry.count : 0;
+
+  const result = await resetUserQuotaToday(uid);
+  const actor = getActorInfo(req);
+  await appendAdminAuditLog({
+    action: 'user.quota_reset',
+    ...actor,
+    target: uid,
+    summary: `Reset kuota harian user (sebelumnya ${previousCount})`
+  });
+
+  res.json({
+    ok: result.reset,
+    uid,
+    previousCount,
+    date: result.date
+  });
+});
+
+adminRouter.get('/admin/mcp-stats', async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const stats = await buildAdminMcpStats();
+    res.json(stats);
+  } catch (error) {
+    console.error('[admin/mcp-stats] gagal:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Gagal memuat statistik MCP & Bridge.' });
+  }
+});
+
+adminRouter.get('/admin/system', async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const [systemConfig, auditLogs] = await Promise.all([
+      getSystemConfig({ forceRefresh: true }),
+      listAdminAuditLogs(100)
+    ]);
+    res.json({
+      systemConfig,
+      envChecklist: buildEnvChecklist(),
+      auditLogs,
+      storageMode: getStorageMode()
+    });
+  } catch (error) {
+    console.error('[admin/system] gagal:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Gagal memuat status sistem.' });
+  }
+});
+
+adminRouter.patch('/admin/system/flags', async (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as Record<string, unknown> | undefined;
+  const patch: Partial<Omit<SystemConfig, 'updatedAt' | 'updatedBy'>> = {};
+  const changedLabels: string[] = [];
+
+  if (typeof body?.maintenanceMode === 'boolean') {
+    patch.maintenanceMode = body.maintenanceMode;
+    changedLabels.push(`Maintenance=${body.maintenanceMode ? 'ON' : 'OFF'}`);
+  }
+  if (typeof body?.maintenanceMessage === 'string') {
+    patch.maintenanceMessage = cleanInputString(body.maintenanceMessage, 240);
+    changedLabels.push('pesan maintenance');
+  }
+  if (typeof body?.enableGeneratePrd === 'boolean') {
+    patch.enableGeneratePrd = body.enableGeneratePrd;
+    changedLabels.push(`GeneratePRD=${body.enableGeneratePrd ? 'ON' : 'OFF'}`);
+  }
+  if (typeof body?.enableLiveCanvas === 'boolean') {
+    patch.enableLiveCanvas = body.enableLiveCanvas;
+    changedLabels.push(`LiveCanvas=${body.enableLiveCanvas ? 'ON' : 'OFF'}`);
+  }
+  if (typeof body?.enableChatPomi === 'boolean') {
+    patch.enableChatPomi = body.enableChatPomi;
+    changedLabels.push(`ChatPomi=${body.enableChatPomi ? 'ON' : 'OFF'}`);
+  }
+  if (typeof body?.enableSignup === 'boolean') {
+    patch.enableSignup = body.enableSignup;
+    changedLabels.push(`Signup=${body.enableSignup ? 'ON' : 'OFF'}`);
+  }
+
+  if (Object.keys(patch).length === 0) {
+    res.status(400).json({ error: 'Tidak ada flag sistem yang diubah.' });
+    return;
+  }
+
+  const actor = getActorInfo(req);
+  const saved = await saveSystemConfig(patch, actor.actorEmail);
+  await appendAdminAuditLog({
+    action: 'system.flags_update',
+    ...actor,
+    target: 'systemConfig',
+    summary: `Perbarui flag sistem: ${changedLabels.join(', ')}`
+  });
+
+  res.json({
+    ok: true,
+    systemConfig: saved,
+    storageMode: getStorageMode()
+  });
+});
 
 adminRouter.get('/admin/providers', async (_req: AuthenticatedRequest, res: Response) => {
   const store = await readStore({ forceRefresh: true });
@@ -135,6 +359,12 @@ adminRouter.post('/admin/providers', async (req: AuthenticatedRequest, res: Resp
     p.priority = idx + 1;
   });
   await saveAllProviders(store.providers);
+  await appendAdminAuditLog({
+    action: 'provider.create',
+    ...getActorInfo(req),
+    target: record.id,
+    summary: `Tambah provider "${record.name}" (${record.model})`
+  });
 
   res.status(201).json({
     provider: toPublicProvider(record),
@@ -240,6 +470,11 @@ adminRouter.patch('/admin/providers/reorder', async (req: AuthenticatedRequest, 
     p.priority = idx + 1;
   });
   await saveAllProviders(store.providers);
+  await appendAdminAuditLog({
+    action: 'provider.reorder',
+    ...getActorInfo(req),
+    summary: `Ubah urutan prioritas ${store.providers.length} provider AI`
+  });
 
   res.json({
     providers: store.providers.map(toPublicProvider),
@@ -342,6 +577,13 @@ adminRouter.patch('/admin/providers/:id', async (req: AuthenticatedRequest, res:
     await saveProvider(provider);
   }
 
+  await appendAdminAuditLog({
+    action: 'provider.update',
+    ...getActorInfo(req),
+    target: provider.id,
+    summary: `Perbarui provider "${provider.name}" (${provider.isActive ? 'aktif' : 'nonaktif'}, ${provider.model})`
+  });
+
   res.json({
     provider: toPublicProvider(provider),
     storageMode: getStorageMode()
@@ -359,6 +601,13 @@ adminRouter.delete('/admin/providers/:id', async (req: AuthenticatedRequest, res
     res.status(404).json({ error: 'Provider tidak ditemukan.' });
     return;
   }
+
+  await appendAdminAuditLog({
+    action: 'provider.delete',
+    ...getActorInfo(req),
+    target: id,
+    summary: `Hapus provider AI (${id})`
+  });
 
   res.json({ deleted: true, id, storageMode: getStorageMode() });
 });
@@ -418,6 +667,36 @@ adminRouter.get('/admin/logs', async (_req: AuthenticatedRequest, res: Response)
   });
 });
 
+adminRouter.delete('/admin/logs', async (req: AuthenticatedRequest, res: Response) => {
+  const raw = req.query.olderThanDays;
+  const parsed = raw === undefined ? 7 : Number(raw);
+  if (parsed !== 0 && parsed !== 7 && parsed !== 30) {
+    res.status(400).json({ error: 'Parameter olderThanDays harus bernilai 0, 7, atau 30.' });
+    return;
+  }
+
+  const removed = await clearOldUsageLogs(parsed);
+  const storeAfter = await readStore({ forceRefresh: true });
+  const remaining = storeAfter.usageLogs.length;
+
+  await appendAdminAuditLog({
+    action: 'logs.clear',
+    ...getActorInfo(req),
+    target: 'usageLogs',
+    summary:
+      parsed === 0
+        ? `Hapus semua log AI (${removed} dihapus, ${remaining} tersisa)`
+        : `Bersihkan log AI > ${parsed} hari (${removed} dihapus, ${remaining} tersisa)`
+  });
+
+  res.json({
+    ok: true,
+    olderThanDays: parsed,
+    removed,
+    remaining
+  });
+});
+
 adminRouter.get('/admin/settings', async (_req: AuthenticatedRequest, res: Response) => {
   const store = await readStore({ forceRefresh: true });
   res.json({
@@ -435,6 +714,12 @@ adminRouter.patch('/admin/settings', async (req: AuthenticatedRequest, res: Resp
   }
 
   const saved = await saveDailyLimit(dailyLimit);
+  await appendAdminAuditLog({
+    action: 'quota.daily_limit',
+    ...getActorInfo(req),
+    target: 'dailyLimit',
+    summary: `Ubah batas generate harian per user menjadi ${saved}`
+  });
 
   res.json({
     dailyLimit: saved,
@@ -499,6 +784,12 @@ adminRouter.post('/admin/skills', async (req: AuthenticatedRequest, res: Respons
   };
 
   await saveSkill(skill);
+  await appendAdminAuditLog({
+    action: 'skill.create',
+    ...getActorInfo(req),
+    target: skill.id,
+    summary: `Tambah skill "${skill.name}" (${skill.category})`
+  });
 
   res.status(201).json({
     skill,
@@ -702,6 +993,12 @@ adminRouter.post('/admin/skills/import-github', async (req: AuthenticatedRequest
   };
 
   await saveSkill(skill);
+  await appendAdminAuditLog({
+    action: 'skill.create',
+    ...getActorInfo(req),
+    target: skill.id,
+    summary: `Impor skill "${skill.name}" dari GitHub`
+  });
 
   res.status(201).json({
     skill,
@@ -758,6 +1055,12 @@ adminRouter.patch('/admin/skills/:id', async (req: AuthenticatedRequest, res: Re
 
   updated.updatedAt = new Date().toISOString();
   await saveSkill(updated);
+  await appendAdminAuditLog({
+    action: 'skill.update',
+    ...getActorInfo(req),
+    target: updated.id,
+    summary: `Perbarui skill "${updated.name}" (${updated.active ? 'aktif' : 'nonaktif'})`
+  });
 
   res.json({
     skill: updated,
@@ -776,6 +1079,13 @@ adminRouter.delete('/admin/skills/:id', async (req: AuthenticatedRequest, res: R
     res.status(404).json({ error: 'Skill tidak ditemukan.' });
     return;
   }
+
+  await appendAdminAuditLog({
+    action: 'skill.delete',
+    ...getActorInfo(req),
+    target: id,
+    summary: `Hapus skill AI (${id})`
+  });
 
   res.json({
     deleted: true,
@@ -811,6 +1121,12 @@ adminRouter.put('/admin/ai-slots', async (req: AuthenticatedRequest, res: Respon
   }));
 
   await saveAiSlots(slots);
+  await appendAdminAuditLog({
+    action: 'slots.update',
+    ...getActorInfo(req),
+    target: 'aiSlots',
+    summary: `Perbarui mapping ${slots.length} slot model AI`
+  });
   res.json({ slots, ok: true, storageMode: getStorageMode() });
 });
 
@@ -831,6 +1147,12 @@ adminRouter.put('/admin/output-config', async (req: AuthenticatedRequest, res: R
   }
 
   const saved = await saveOutputConfig(checked.value);
+  await appendAdminAuditLog({
+    action: 'output.update',
+    ...getActorInfo(req),
+    target: 'outputConfig',
+    summary: `Perbarui konfigurasi output AI (${Object.keys(saved.tasks).length} tugas)`
+  });
   res.json({
     outputConfig: saved,
     ok: true,

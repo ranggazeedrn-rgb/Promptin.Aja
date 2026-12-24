@@ -3,8 +3,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import type {
+  AdminAuditLogRecord,
   AiSlotRecord,
   AiSlotTier,
+  McpToolLogRecord,
   OutputConfig,
   OutputTaskConfig,
   OutputTaskId,
@@ -15,13 +17,17 @@ import type {
   SkillCategory,
   SkillRecord,
   StorageMode,
+  SystemConfig,
   UsageLogRecord
 } from '../types.js';
 import { getAdminFirestore } from './firebase-auth.js';
 
-const MAX_USAGE_LOGS = 200;
+const MAX_USAGE_LOGS = 250;
+const MAX_AUDIT_LOGS = 300;
+const MAX_MCP_TOOL_LOGS = 500;
 const SETTINGS_DOC_ID = 'global';
 const OUTPUT_CONFIG_DOC_ID = 'outputConfig';
+const SYSTEM_CONFIG_DOC_ID = 'systemConfig';
 const VALID_SKILL_CATEGORIES = new Set<SkillCategory>([
   'ui-design',
   'copywriting',
@@ -106,7 +112,7 @@ export const DEFAULT_OUTPUT_CONFIG: OutputConfig = {
   ],
   tasks: {
     clarify: { systemPrompt: '', temperature: 0.4, maxTokens: 2048 },
-    prd: { systemPrompt: '', temperature: 0.35, maxTokens: 4096 },
+    prd: { systemPrompt: '', temperature: 0.35, maxTokens: 8192 },
     design: { systemPrompt: '', temperature: 0.35, maxTokens: 4096 },
     canvas: { systemPrompt: '', temperature: 0.45, maxTokens: 4096 },
     agents: { systemPrompt: '', temperature: 0.3, maxTokens: 4096 },
@@ -114,6 +120,33 @@ export const DEFAULT_OUTPUT_CONFIG: OutputConfig = {
     chat: { systemPrompt: '', temperature: 0.5, maxTokens: 2048 }
   }
 };
+
+export const DEFAULT_SYSTEM_CONFIG: SystemConfig = {
+  maintenanceMode: false,
+  maintenanceMessage:
+    'Sistem sedang menjalani pemeliharaan singkat untuk peningkatan kualitas layanan. Silakan coba lagi beberapa saat lagi.',
+  enableGeneratePrd: true,
+  enableLiveCanvas: true,
+  enableChatPomi: true,
+  enableSignup: true
+};
+
+export function sanitizeSystemConfig(raw: unknown): SystemConfig {
+  const base: SystemConfig = { ...DEFAULT_SYSTEM_CONFIG };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.maintenanceMode === 'boolean') base.maintenanceMode = obj.maintenanceMode;
+  if (typeof obj.maintenanceMessage === 'string' && obj.maintenanceMessage.trim()) {
+    base.maintenanceMessage = obj.maintenanceMessage.trim().slice(0, 320);
+  }
+  if (typeof obj.enableGeneratePrd === 'boolean') base.enableGeneratePrd = obj.enableGeneratePrd;
+  if (typeof obj.enableLiveCanvas === 'boolean') base.enableLiveCanvas = obj.enableLiveCanvas;
+  if (typeof obj.enableChatPomi === 'boolean') base.enableChatPomi = obj.enableChatPomi;
+  if (typeof obj.enableSignup === 'boolean') base.enableSignup = obj.enableSignup;
+  if (typeof obj.updatedAt === 'string' && obj.updatedAt.trim()) base.updatedAt = obj.updatedAt.trim();
+  if (typeof obj.updatedBy === 'string' && obj.updatedBy.trim()) base.updatedBy = obj.updatedBy.trim();
+  return base;
+}
 
 export function cloneDefaultOutputConfig(): OutputConfig {
   return {
@@ -140,7 +173,7 @@ function clampTemperature(value: unknown, fallback: number): number {
 function clampMaxTokens(value: unknown, fallback: number): number {
   const num = Number(value);
   if (!Number.isFinite(num)) return fallback;
-  return Math.min(8192, Math.max(256, Math.round(num)));
+  return Math.min(16384, Math.max(256, Math.round(num)));
 }
 
 export function sanitizeOutputConfig(raw: unknown): OutputConfig {
@@ -243,8 +276,8 @@ export function validateOutputConfigInput(raw: unknown):
       return { ok: false, error: `Temperature untuk "${taskId}" harus antara 0 dan 1.2.` };
     }
     const maxTokens = Number(rec.maxTokens);
-    if (!Number.isFinite(maxTokens) || maxTokens < 256 || maxTokens > 8192) {
-      return { ok: false, error: `Max tokens untuk "${taskId}" harus antara 256 dan 8192.` };
+    if (!Number.isFinite(maxTokens) || maxTokens < 256 || maxTokens > 16384) {
+      return { ok: false, error: `Max tokens untuk "${taskId}" harus antara 256 dan 16384.` };
     }
     tasks[taskId] = {
       systemPrompt: rec.systemPrompt.trim().slice(0, 2000),
@@ -290,7 +323,10 @@ function defaultStore(): ServerStoreData {
     skills: [],
     aiSlots: DEFAULT_AI_SLOTS.map((s) => ({ ...s })),
     outputConfig: cloneDefaultOutputConfig(),
+    systemConfig: { ...DEFAULT_SYSTEM_CONFIG },
     usageLogs: [],
+    auditLogs: [],
+    mcpToolLogs: [],
     quotasByUid: {},
     quotasByIp: {}
   };
@@ -424,6 +460,23 @@ export function sanitizeStore(raw: unknown): ServerStoreData {
   }
 
   base.outputConfig = sanitizeOutputConfig(obj.outputConfig);
+  base.systemConfig = sanitizeSystemConfig(obj.systemConfig);
+
+  if (Array.isArray(obj.auditLogs)) {
+    base.auditLogs = obj.auditLogs
+      .filter((item): item is AdminAuditLogRecord =>
+        Boolean(item && typeof item === 'object' && typeof (item as AdminAuditLogRecord).id === 'string')
+      )
+      .slice(0, MAX_AUDIT_LOGS);
+  }
+
+  if (Array.isArray(obj.mcpToolLogs)) {
+    base.mcpToolLogs = obj.mcpToolLogs
+      .filter((item): item is McpToolLogRecord =>
+        Boolean(item && typeof item === 'object' && typeof (item as McpToolLogRecord).id === 'string')
+      )
+      .slice(0, MAX_MCP_TOOL_LOGS);
+  }
 
   if (obj.quotasByUid && typeof obj.quotasByUid === 'object') {
     base.quotasByUid = obj.quotasByUid as ServerStoreData['quotasByUid'];
@@ -475,9 +528,10 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
 
   try {
     const today = todayKey();
-    const [settingsSnap, outputConfigSnap, providersSnap, skillsSnap, aiSlotsSnap, logsSnap, quotasSnap] = await Promise.all([
+    const [settingsSnap, outputConfigSnap, systemConfigSnap, providersSnap, skillsSnap, aiSlotsSnap, logsSnap, quotasSnap] = await Promise.all([
       db.collection('settings').doc(SETTINGS_DOC_ID).get(),
       db.collection('settings').doc(OUTPUT_CONFIG_DOC_ID).get(),
+      db.collection('settings').doc(SYSTEM_CONFIG_DOC_ID).get(),
       db.collection('providers').get(),
       db.collection('skills').get(),
       db.collection('aiSlots').get(),
@@ -495,6 +549,9 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
     const outputConfig = outputConfigSnap.exists
       ? sanitizeOutputConfig(outputConfigSnap.data())
       : cloneDefaultOutputConfig();
+    const systemConfig = systemConfigSnap.exists
+      ? sanitizeSystemConfig(systemConfigSnap.data())
+      : { ...DEFAULT_SYSTEM_CONFIG };
 
     const providers: ProviderRecord[] = [];
     for (const docSnap of providersSnap.docs) {
@@ -526,6 +583,11 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
           usedToday: Number.isFinite(Number(data.usedToday)) ? Number(data.usedToday) : 0,
           usageDate: typeof data.usageDate === 'string' ? data.usageDate : today,
           cooldownUntil: Number.isFinite(Number(data.cooldownUntil)) ? Number(data.cooldownUntil) : 0,
+          ...(typeof data.lastTestOk === 'boolean' ? { lastTestOk: data.lastTestOk } : {}),
+          ...(typeof data.lastTestStatusCode === 'number' ? { lastTestStatusCode: data.lastTestStatusCode } : {}),
+          ...(typeof data.lastTestLatencyMs === 'number' ? { lastTestLatencyMs: data.lastTestLatencyMs } : {}),
+          ...(typeof data.lastTestMessage === 'string' ? { lastTestMessage: data.lastTestMessage } : {}),
+          ...(typeof data.lastTestAt === 'string' ? { lastTestAt: data.lastTestAt } : {}),
           createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
           updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString()
         });
@@ -599,6 +661,18 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
           ...(typeof data.modelId === 'string' && data.modelId ? { modelId: data.modelId } : {}),
           ...(typeof data.errorMessage === 'string' && data.errorMessage
             ? { errorMessage: data.errorMessage }
+            : {}),
+          ...(typeof data.errorCategory === 'string' && data.errorCategory
+            ? { errorCategory: data.errorCategory }
+            : {}),
+          ...(typeof data.responseSnippet === 'string' && data.responseSnippet
+            ? { responseSnippet: data.responseSnippet }
+            : {}),
+          ...(typeof data.fallbackTriggered === 'boolean'
+            ? { fallbackTriggered: data.fallbackTriggered }
+            : {}),
+          ...(typeof data.fallbackFromProvider === 'string' && data.fallbackFromProvider
+            ? { fallbackFromProvider: data.fallbackFromProvider }
             : {})
         });
       }
@@ -631,7 +705,10 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
       skills,
       aiSlots,
       outputConfig,
+      systemConfig,
       usageLogs,
+      auditLogs: memoryStore?.auditLogs ?? [],
+      mcpToolLogs: memoryStore?.mcpToolLogs ?? [],
       quotasByUid,
       quotasByIp
     });
@@ -1048,6 +1125,17 @@ export function toPublicProvider(provider: ProviderRecord): PublicProviderDto {
     dailyLimit: provider.dailyLimit,
     usedToday: provider.usedToday,
     cooldownUntil: provider.cooldownUntil,
+    ...(typeof provider.lastTestOk === 'boolean' ? { lastTestOk: provider.lastTestOk } : {}),
+    ...(typeof provider.lastTestStatusCode === 'number'
+      ? { lastTestStatusCode: provider.lastTestStatusCode }
+      : {}),
+    ...(typeof provider.lastTestLatencyMs === 'number'
+      ? { lastTestLatencyMs: provider.lastTestLatencyMs }
+      : {}),
+    ...(typeof provider.lastTestMessage === 'string'
+      ? { lastTestMessage: provider.lastTestMessage }
+      : {}),
+    ...(typeof provider.lastTestAt === 'string' ? { lastTestAt: provider.lastTestAt } : {}),
     createdAt: provider.createdAt,
     updatedAt: provider.updatedAt
   };
@@ -1068,7 +1156,11 @@ export async function appendUsageLog(
     latencyMs: entry.latencyMs,
     ...(entry.slotId ? { slotId: entry.slotId } : {}),
     ...(entry.modelId ? { modelId: entry.modelId } : {}),
-    ...(entry.errorMessage ? { errorMessage: entry.errorMessage } : {})
+    ...(entry.errorMessage ? { errorMessage: entry.errorMessage } : {}),
+    ...(entry.errorCategory ? { errorCategory: entry.errorCategory } : {}),
+    ...(entry.responseSnippet ? { responseSnippet: entry.responseSnippet } : {}),
+    ...(entry.fallbackTriggered ? { fallbackTriggered: true } : {}),
+    ...(entry.fallbackFromProvider ? { fallbackFromProvider: entry.fallbackFromProvider } : {})
   };
   store.usageLogs.unshift(record);
   if (store.usageLogs.length > MAX_USAGE_LOGS) {
@@ -1088,6 +1180,200 @@ export async function appendUsageLog(
 
   writeFileStore(store);
   return record;
+}
+
+export async function clearOldUsageLogs(olderThanDays: number): Promise<number> {
+  const store = await readStore({ forceRefresh: true });
+  const cutoffMs =
+    olderThanDays <= 0 ? Number.POSITIVE_INFINITY : Date.now() - olderThanDays * 24 * 60 * 60 * 1000;
+  const toDelete = store.usageLogs.filter((l) => new Date(l.createdAt).getTime() <= cutoffMs);
+  const keep = store.usageLogs.filter((l) => new Date(l.createdAt).getTime() > cutoffMs);
+  if (toDelete.length === 0) return 0;
+
+  store.usageLogs = keep;
+  memoryStore = store;
+
+  const db = getAdminFirestore();
+  if (db && !firestoreDisabledReason) {
+    try {
+      // Firestore batch limit is 500
+      for (let i = 0; i < toDelete.length; i += 400) {
+        const batch = db.batch();
+        for (const item of toDelete.slice(i, i + 400)) {
+          batch.delete(db.collection('usageLogs').doc(item.id));
+        }
+        await batch.commit();
+      }
+      return toDelete.length;
+    } catch (error) {
+      handleFirestoreFallback('clearOldUsageLogs', error);
+    }
+  }
+
+  writeFileStore(store);
+  return toDelete.length;
+}
+
+export async function resetUserQuotaToday(uid: string): Promise<{ date: string; reset: boolean }> {
+  const today = todayKey();
+  const db = getAdminFirestore();
+  if (db && !firestoreDisabledReason) {
+    try {
+      const uidDocId = safeQuotaDocId('uid', uid);
+      await db.collection('quotas').doc(uidDocId).set({
+        type: 'uid',
+        key: uid,
+        date: today,
+        count: 0,
+        resetAt: new Date().toISOString()
+      });
+      if (memoryStore) {
+        memoryStore.quotasByUid[uid] = { date: today, count: 0 };
+      }
+      return { date: today, reset: true };
+    } catch (error) {
+      handleFirestoreFallback('resetUserQuotaToday', error);
+    }
+  }
+
+  return withLocalQuotaLock(async () => {
+    const store = await readStore();
+    store.quotasByUid[uid] = { date: today, count: 0 };
+    memoryStore = store;
+    writeFileStore(store);
+    return { date: today, reset: true };
+  });
+}
+
+export async function getSystemConfig(options: { forceRefresh?: boolean } = {}): Promise<SystemConfig> {
+  const store = await readStore(options);
+  return sanitizeSystemConfig(store.systemConfig);
+}
+
+export async function saveSystemConfig(
+  patch: Partial<SystemConfig>,
+  actorEmail: string
+): Promise<SystemConfig> {
+  const store = await readStore({ forceRefresh: true });
+  const next = sanitizeSystemConfig({
+    ...store.systemConfig,
+    ...patch,
+    updatedAt: new Date().toISOString(),
+    updatedBy: actorEmail
+  });
+  store.systemConfig = next;
+  memoryStore = store;
+
+  const db = getAdminFirestore();
+  if (db && !firestoreDisabledReason) {
+    try {
+      await db.collection('settings').doc(SYSTEM_CONFIG_DOC_ID).set(next);
+      lastLoadedFromFirestoreAt = Date.now();
+      return next;
+    } catch (error) {
+      handleFirestoreFallback('saveSystemConfig', error);
+    }
+  }
+  writeFileStore(store);
+  return next;
+}
+
+export async function appendAdminAuditLog(
+  entry: Omit<AdminAuditLogRecord, 'id' | 'createdAt'>
+): Promise<AdminAuditLogRecord> {
+  const record: AdminAuditLogRecord = {
+    id: `audit-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+    createdAt: new Date().toISOString(),
+    action: entry.action,
+    actorEmail: entry.actorEmail.slice(0, 160),
+    actorUid: entry.actorUid.slice(0, 128),
+    ...(entry.target ? { target: entry.target.slice(0, 160) } : {}),
+    summary: entry.summary.slice(0, 320)
+  };
+  const store = await readStore();
+  store.auditLogs = [record, ...(store.auditLogs || [])].slice(0, MAX_AUDIT_LOGS);
+  memoryStore = store;
+
+  const db = getAdminFirestore();
+  if (db && !firestoreDisabledReason) {
+    try {
+      await db.collection('adminAuditLogs').doc(record.id).set(record);
+      return record;
+    } catch (error) {
+      handleFirestoreFallback('appendAdminAuditLog', error);
+    }
+  }
+  writeFileStore(store);
+  return record;
+}
+
+export async function listAdminAuditLogs(limitCount = 100): Promise<AdminAuditLogRecord[]> {
+  const safeLimit = Math.min(300, Math.max(1, Math.round(limitCount)));
+  const db = getAdminFirestore();
+  if (db && !firestoreDisabledReason) {
+    try {
+      const snap = await db
+        .collection('adminAuditLogs')
+        .orderBy('createdAt', 'desc')
+        .limit(safeLimit)
+        .get();
+      return snap.docs.map((d) => d.data() as AdminAuditLogRecord);
+    } catch (error) {
+      handleFirestoreFallback('listAdminAuditLogs', error);
+    }
+  }
+  const store = await readStore();
+  return (store.auditLogs || []).slice(0, safeLimit);
+}
+
+export async function appendMcpToolLog(
+  entry: Omit<McpToolLogRecord, 'id' | 'createdAt'>
+): Promise<McpToolLogRecord> {
+  const record: McpToolLogRecord = {
+    id: `mcp-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+    createdAt: new Date().toISOString(),
+    toolName: entry.toolName.slice(0, 80),
+    ok: Boolean(entry.ok),
+    latencyMs: Math.max(0, Math.round(entry.latencyMs || 0)),
+    uid: entry.uid.slice(0, 128),
+    scope: entry.scope === 'project' ? 'project' : 'account',
+    ...(entry.tokenPrefix ? { tokenPrefix: entry.tokenPrefix.slice(0, 32) } : {}),
+    ...(entry.errorCategory ? { errorCategory: entry.errorCategory.slice(0, 80) } : {})
+  };
+  const store = await readStore();
+  store.mcpToolLogs = [record, ...(store.mcpToolLogs || [])].slice(0, MAX_MCP_TOOL_LOGS);
+  memoryStore = store;
+
+  const db = getAdminFirestore();
+  if (db && !firestoreDisabledReason) {
+    try {
+      await db.collection('mcpToolLogs').doc(record.id).set(record);
+      return record;
+    } catch (error) {
+      handleFirestoreFallback('appendMcpToolLog', error);
+    }
+  }
+  writeFileStore(store);
+  return record;
+}
+
+export async function listMcpToolLogs(limitCount = 200): Promise<McpToolLogRecord[]> {
+  const safeLimit = Math.min(500, Math.max(1, Math.round(limitCount)));
+  const db = getAdminFirestore();
+  if (db && !firestoreDisabledReason) {
+    try {
+      const snap = await db
+        .collection('mcpToolLogs')
+        .orderBy('createdAt', 'desc')
+        .limit(safeLimit)
+        .get();
+      return snap.docs.map((d) => d.data() as McpToolLogRecord);
+    } catch (error) {
+      handleFirestoreFallback('listMcpToolLogs', error);
+    }
+  }
+  const store = await readStore();
+  return (store.mcpToolLogs || []).slice(0, safeLimit);
 }
 
 export async function listSkills(options: { forceRefresh?: boolean } = {}): Promise<SkillRecord[]> {

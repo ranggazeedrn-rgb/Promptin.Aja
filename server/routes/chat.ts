@@ -12,8 +12,13 @@ import {
   sanitizeIdentityLeaks,
   STANDARD_IDENTITY_REPLY
 } from '../lib/identityGuard.js';
-import { buildOutputControlContext } from '../lib/store.js';
-import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import { buildOutputControlContext, getSystemConfig } from '../lib/store.js';
+import {
+  assertSlotAccess,
+  isVerifiedAdmin,
+  requireAuth,
+  type AuthenticatedRequest
+} from '../middleware/auth.js';
 import {
   consumeQuotaForRequest,
   getQuotaStatusForRequest,
@@ -162,6 +167,18 @@ chatRouter.post(
             : body?.thinkingEnabled === true
               ? 'max'
               : 'default';
+
+    if (!isVerifiedAdmin(req.authUser)) {
+      const sys = await getSystemConfig();
+      if (sys.maintenanceMode) {
+        res.status(503).json({ error: sys.maintenanceMessage });
+        return;
+      }
+      if (!sys.enableChatPomi) {
+        res.status(503).json({ error: 'Fitur Chat Pomi sedang dinonaktifkan sementara untuk perbaikan.' });
+        return;
+      }
+    }
 
     const access = await assertSlotAccess(slotId, req.authUser);
     if (access.error) {

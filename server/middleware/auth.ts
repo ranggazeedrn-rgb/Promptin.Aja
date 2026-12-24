@@ -52,7 +52,14 @@ export async function isUserPro(authUser?: AuthUser): Promise<boolean> {
     const userDoc = await db.collection('users').doc(authUser.uid).get();
     if (userDoc.exists) {
       const data = userDoc.data();
-      if (data?.isPro === true || data?.tier === 'pro' || data?.plan === 'pro') {
+      const flaggedPro = data?.isPro === true || data?.tier === 'pro' || data?.plan === 'pro';
+      if (flaggedPro) {
+        if (typeof data?.proExpiresAt === 'string' && data.proExpiresAt.trim()) {
+          const expMs = new Date(data.proExpiresAt).getTime();
+          if (Number.isFinite(expMs) && expMs <= Date.now()) {
+            return false;
+          }
+        }
         return true;
       }
     }

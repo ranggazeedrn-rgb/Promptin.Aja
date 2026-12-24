@@ -13,8 +13,13 @@ import {
   ensureDesignFirstGate
 } from '../lib/design-first-gate.js';
 import { resolvePublicSlotMeta } from '../lib/identityGuard.js';
-import { buildOutputControlContext } from '../lib/store.js';
-import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import { buildOutputControlContext, getSystemConfig } from '../lib/store.js';
+import {
+  assertSlotAccess,
+  isVerifiedAdmin,
+  requireAuth,
+  type AuthenticatedRequest
+} from '../middleware/auth.js';
 import {
   consumeQuotaForRequest,
   refundQuotaForRequest,
@@ -186,6 +191,18 @@ exportRouter.post(
     const designMd = cleanInputString(body?.designMd, 15000);
     const revisionPrompt = cleanInputString(body?.revisionPrompt, 400);
     const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
+
+    if (!isVerifiedAdmin(req.authUser)) {
+      const sys = await getSystemConfig();
+      if (sys.maintenanceMode) {
+        res.status(503).json({ error: sys.maintenanceMessage });
+        return;
+      }
+      if (!sys.enableLiveCanvas) {
+        res.status(503).json({ error: 'Fitur Live Canvas sedang dinonaktifkan sementara untuk perbaikan.' });
+        return;
+      }
+    }
 
     const access = await assertSlotAccess(slotId, req.authUser);
     if (access.error) {

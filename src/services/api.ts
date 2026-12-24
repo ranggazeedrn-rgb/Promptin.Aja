@@ -1,6 +1,10 @@
 import { getFirebaseIdToken } from '../lib/firebase';
 import type {
   AdminAiSlotRecord,
+  AdminMcpStatsDto,
+  AdminOverviewDto,
+  AdminSystemDto,
+  AdminUserItemDto,
   BridgeTokenDto,
   CanvasFeedbackItem,
   CanvasFeedbackStatus,
@@ -25,6 +29,7 @@ import type {
   SkillCategory,
   SkillDto,
   StorageMode,
+  SystemConfigDto,
   TaskPromptItem,
   UsageLogDto
 } from '../types';
@@ -464,6 +469,127 @@ export async function updateAdminDailyLimit(dailyLimit: number): Promise<{
     method: 'PATCH',
     allowAnonymous: false,
     body: { dailyLimit }
+  });
+}
+
+export async function fetchAdminOverview(): Promise<AdminOverviewDto> {
+  return apiFetch<AdminOverviewDto>('/api/admin/overview', {
+    allowAnonymous: false
+  });
+}
+
+export async function fetchAdminUsers(): Promise<{
+  users: AdminUserItemDto[];
+  authUsersLoaded: boolean;
+  firestoreConnected: boolean;
+  dailyLimitBase: number;
+}> {
+  return apiFetch<{
+    users: AdminUserItemDto[];
+    authUsersLoaded: boolean;
+    firestoreConnected: boolean;
+    dailyLimitBase: number;
+  }>('/api/admin/users', {
+    allowAnonymous: false
+  });
+}
+
+export async function updateAdminUserPlan(
+  uid: string,
+  payload: { plan: 'free' | 'pro'; durationDays?: number | null; proExpiresAt?: string | null }
+): Promise<{
+  ok: boolean;
+  uid: string;
+  plan: 'free' | 'pro';
+  isPro: boolean;
+  proExpiresAt: string | null;
+  updatedAt: string;
+}> {
+  return apiFetch<{
+    ok: boolean;
+    uid: string;
+    plan: 'free' | 'pro';
+    isPro: boolean;
+    proExpiresAt: string | null;
+    updatedAt: string;
+  }>(`/api/admin/users/${encodeURIComponent(uid)}/plan`, {
+    method: 'PATCH',
+    allowAnonymous: false,
+    body: payload
+  });
+}
+
+export async function resetAdminUserQuota(uid: string): Promise<{
+  ok: boolean;
+  uid: string;
+  previousCount: number;
+  date: string;
+}> {
+  return apiFetch<{
+    ok: boolean;
+    uid: string;
+    previousCount: number;
+    date: string;
+  }>(`/api/admin/users/${encodeURIComponent(uid)}/reset-quota`, {
+    method: 'POST',
+    allowAnonymous: false
+  });
+}
+
+export async function clearAdminLogs(olderThanDays: 0 | 7 | 30): Promise<{
+  ok: boolean;
+  olderThanDays: number;
+  removed: number;
+  remaining: number;
+}> {
+  return apiFetch<{
+    ok: boolean;
+    olderThanDays: number;
+    removed: number;
+    remaining: number;
+  }>(`/api/admin/logs?olderThanDays=${encodeURIComponent(String(olderThanDays))}`, {
+    method: 'DELETE',
+    allowAnonymous: false
+  });
+}
+
+export async function fetchAdminMcpStats(): Promise<AdminMcpStatsDto> {
+  return apiFetch<AdminMcpStatsDto>('/api/admin/mcp-stats', {
+    allowAnonymous: false
+  });
+}
+
+export async function fetchAdminSystem(): Promise<AdminSystemDto> {
+  return apiFetch<AdminSystemDto>('/api/admin/system', {
+    allowAnonymous: false
+  });
+}
+
+export async function updateAdminSystemFlags(
+  patch: Partial<
+    Pick<
+      SystemConfigDto,
+      | 'maintenanceMode'
+      | 'maintenanceMessage'
+      | 'enableGeneratePrd'
+      | 'enableLiveCanvas'
+      | 'enableChatPomi'
+      | 'enableSignup'
+    >
+  >
+): Promise<{
+  ok: boolean;
+  systemConfig: SystemConfigDto;
+  storageMode: StorageMode;
+}> {
+  return apiFetch<{
+    ok: boolean;
+    systemConfig: SystemConfigDto;
+    storageMode: StorageMode;
+  }>('/api/admin/system/flags', {
+    method: 'PATCH',
+    allowAnonymous: false,
+    body: patch
   });
 }
 

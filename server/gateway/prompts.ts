@@ -10,7 +10,7 @@ import type {
   ProjectTypeId,
   TaskPromptItem
 } from '../types.js';
-import type { ChatMessage } from './openai-client.js';
+import { redactSecrets, type ChatMessage } from './openai-client.js';
 
 export const UNTRUSTED_DATA_START = '<<<DATA_PENGGUNA_MULAI>>>';
 export const UNTRUSTED_DATA_END = '<<<DATA_PENGGUNA_AKHIR>>>';
@@ -34,16 +34,105 @@ const PROJECT_TYPE_LABELS: Record<ProjectTypeId, string> = {
   chatbot: 'Chatbot (asisten percakapan berbasis basis pengetahuan)'
 };
 
+function stripReasoningAndBom(raw: string): string {
+  return String(raw || '')
+    .replace(/^\uFEFF/, '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, '')
+    .trim();
+}
+
+function tryParseJsonObject(candidate: string): Record<string, unknown> | null {
+  const cleaned = candidate.trim();
+  if (!cleaned) return null;
+
+  const variants = [
+    cleaned,
+    // Safe repair for trailing commas before } or ]
+    cleaned.replace(/,(\s*[}\]])/g, '$1')
+  ];
+
+  for (const text of variants) {
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Try next variant
+    }
+  }
+  return null;
+}
+
+function extractBalancedJsonObject(text: string): string | null {
+  const start = text.indexOf('{');
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        return text.slice(start, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
 export function extractJsonObject(raw: string): Record<string, unknown> | null {
-  const trimmed = raw.trim();
+  const trimmed = stripReasoningAndBom(raw);
   if (!trimmed) return null;
 
-  const candidates: string[] = [trimmed];
-  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenceMatch && fenceMatch[1]) {
-    candidates.unshift(fenceMatch[1].trim());
+  const candidates: string[] = [];
+
+  // 1. Markdown code fences (prioritize ```json blocks)
+  const fenceRegex = /```([a-zA-Z0-9_-]*)\s*([\s\S]*?)```/gi;
+  const jsonFences: string[] = [];
+  const otherFences: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = fenceRegex.exec(trimmed)) !== null) {
+    const lang = (match[1] || '').toLowerCase();
+    const content = (match[2] || '').trim();
+    if (!content) continue;
+    if (lang === 'json') {
+      jsonFences.push(content);
+    } else {
+      otherFences.push(content);
+    }
+  }
+  candidates.push(...jsonFences, ...otherFences);
+
+  // 2. Full trimmed output
+  candidates.push(trimmed);
+
+  // 3. Balanced outermost JSON object block (handles prose before/after JSON with braces)
+  const balanced = extractBalancedJsonObject(trimmed);
+  if (balanced) {
+    candidates.push(balanced);
   }
 
+  // 4. Fallback first '{' to last '}'
   const firstBrace = trimmed.indexOf('{');
   const lastBrace = trimmed.lastIndexOf('}');
   if (firstBrace !== -1 && lastBrace > firstBrace) {
@@ -51,16 +140,18 @@ export function extractJsonObject(raw: string): Record<string, unknown> | null {
   }
 
   for (const candidate of candidates) {
-    try {
-      const parsed = JSON.parse(candidate) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
-    } catch {
-      // Try next candidate
-    }
+    const parsed = tryParseJsonObject(candidate);
+    if (parsed) return parsed;
   }
   return null;
+}
+
+export function buildDiagnosticSnippet(raw: string, apiKey?: string): string {
+  const cleaned = redactSecrets(stripReasoningAndBom(raw), apiKey)
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '(kosong)';
+  return cleaned.length > 300 ? `${cleaned.slice(0, 300)}…` : cleaned;
 }
 
 export function buildClarifyMessages(
@@ -160,39 +251,234 @@ export function buildGeneratePrdMessages(
   ];
 }
 
-export function parseGeneratePrdResponse(
-  raw: string
-): { title: string; sections: PrdSection[] } | null {
-  const obj = extractJsonObject(raw);
-  if (!obj || !Array.isArray(obj.sections)) return null;
+const PRD_SECTION_ALIASES: Record<string, PrdSectionId> = {
+  ringkasan: 'ringkasan',
+  ringkasandantujuan: 'ringkasan',
+  summary: 'ringkasan',
+  overview: 'ringkasan',
+  executivesummary: 'ringkasan',
+  tujuan: 'ringkasan',
+  masalah: 'masalah',
+  masalahyangdiselesaikan: 'masalah',
+  problem: 'masalah',
+  problemstatement: 'masalah',
+  persona: 'persona',
+  userpersona: 'persona',
+  pengguna: 'persona',
+  targetpengguna: 'persona',
+  targetuser: 'persona',
+  fitur: 'fitur',
+  daftarfitur: 'fitur',
+  features: 'fitur',
+  featurelist: 'fitur',
+  mvp: 'fitur',
+  alur: 'alur',
+  alurpengguna: 'alur',
+  userflow: 'alur',
+  flow: 'alur',
+  teknis: 'teknis',
+  kebutuhanteknis: 'teknis',
+  kebutuhanteknisdantechstack: 'teknis',
+  techstack: 'teknis',
+  arsitektur: 'teknis',
+  technical: 'teknis',
+  data: 'data',
+  strukturdata: 'data',
+  database: 'data',
+  skemadata: 'data',
+  schema: 'data',
+  datamodel: 'data',
+  nonfungsional: 'nonfungsional',
+  kebutuhannonfungsional: 'nonfungsional',
+  nonfunctional: 'nonfungsional',
+  nfr: 'nonfungsional',
+  outscope: 'outscope',
+  outofscope: 'outscope',
+  luarlingkup: 'outscope',
+  diluarlingkup: 'outscope',
+  batasan: 'outscope',
+  asumsi: 'asumsi',
+  asumsidanrisiko: 'asumsi',
+  risiko: 'asumsi',
+  risks: 'asumsi',
+  assumptions: 'asumsi'
+};
 
-  const byId = new Map<PrdSectionId, string>();
-  for (const item of obj.sections) {
-    if (!item || typeof item !== 'object') continue;
-    const rec = item as Record<string, unknown>;
-    const id = typeof rec.id === 'string' ? (rec.id.trim() as PrdSectionId) : null;
-    const content = typeof rec.content === 'string' ? rec.content.trim() : '';
-    if (id && content && PRD_SECTION_DEFS.some((d) => d.id === id)) {
-      byId.set(id, content);
+function normalizeSectionKey(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function resolvePrdSectionId(rawId: unknown, rawTitle: unknown): PrdSectionId | null {
+  const idKey = normalizeSectionKey(rawId);
+  if (idKey && PRD_SECTION_ALIASES[idKey]) {
+    return PRD_SECTION_ALIASES[idKey];
+  }
+  const titleKey = normalizeSectionKey(rawTitle);
+  if (titleKey && PRD_SECTION_ALIASES[titleKey]) {
+    return PRD_SECTION_ALIASES[titleKey];
+  }
+  if (titleKey) {
+    for (const def of PRD_SECTION_DEFS) {
+      if (titleKey.includes(def.id)) return def.id;
+    }
+  }
+  return null;
+}
+
+function coerceSectionContent(raw: unknown): string {
+  if (typeof raw === 'string') {
+    return raw.trim();
+  }
+  if (Array.isArray(raw)) {
+    const lines: string[] = [];
+    for (const item of raw) {
+      if (typeof item === 'string' && item.trim()) {
+        lines.push(`- ${item.trim()}`);
+      } else if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const heading =
+          typeof rec.title === 'string'
+            ? rec.title.trim()
+            : typeof rec.heading === 'string'
+              ? rec.heading.trim()
+              : typeof rec.name === 'string'
+                ? rec.name.trim()
+                : '';
+        const body = coerceSectionContent(rec.content ?? rec.description ?? rec.items ?? rec.details ?? '');
+        if (heading && body) {
+          lines.push(`- **${heading}**: ${body.replace(/\n+/g, ' ')}`);
+        } else if (body) {
+          lines.push(`- ${body}`);
+        } else if (heading) {
+          lines.push(`- ${heading}`);
+        }
+      }
+    }
+    return lines.join('\n').trim();
+  }
+  if (raw && typeof raw === 'object') {
+    const lines: string[] = [];
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const valueText = coerceSectionContent(v);
+      if (!valueText) continue;
+      lines.push(`### ${k}\n${valueText}`);
+    }
+    return lines.join('\n\n').trim();
+  }
+  return '';
+}
+
+const MIN_REQUIRED_PRD_SECTIONS = 6;
+
+export type PrdParseDetailedResult =
+  | { ok: true; data: { title: string; sections: PrdSection[] } }
+  | { ok: false; reason: string; snippet: string };
+
+export function parseGeneratePrdResponseDetailed(
+  raw: string,
+  finishReason?: string | null
+): PrdParseDetailedResult {
+  const snippet = buildDiagnosticSnippet(raw);
+  const trimmed = stripReasoningAndBom(raw);
+  if (!trimmed) {
+    return {
+      ok: false,
+      reason:
+        finishReason === 'length' || finishReason === 'MAX_TOKENS'
+          ? `Respons kosong karena batas token tercapai (finish_reason=${finishReason})`
+          : 'Respons AI kosong',
+      snippet
+    };
+  }
+
+  const parsedRoot = extractJsonObject(raw);
+  if (!parsedRoot) {
+    const truncated =
+      finishReason === 'length' ||
+      finishReason === 'MAX_TOKENS' ||
+      (trimmed.includes('{') && !trimmed.trimEnd().endsWith('}'));
+    return {
+      ok: false,
+      reason: truncated
+        ? `JSON terpotong${finishReason ? ` (finish_reason=${finishReason})` : ''}`
+        : 'Format JSON tidak valid atau tidak ditemukan blok JSON',
+      snippet
+    };
+  }
+
+  // Unwrap common envelope keys if the model nested the payload
+  let obj: Record<string, unknown> = parsedRoot;
+  if (!('sections' in obj)) {
+    const nested = obj.prd ?? obj.data ?? obj.result;
+    if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+      obj = nested as Record<string, unknown>;
     }
   }
 
-  if (byId.size < PRD_SECTION_DEFS.length) {
-    return null;
+  const byId = new Map<PrdSectionId, string>();
+  const rawSections = obj.sections;
+
+  if (Array.isArray(rawSections)) {
+    for (const item of rawSections) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const id = resolvePrdSectionId(rec.id ?? rec.key ?? rec.slug, rec.title ?? rec.name ?? rec.heading);
+      const content = coerceSectionContent(rec.content ?? rec.body ?? rec.markdown ?? rec.text ?? rec.items);
+      if (id && content) {
+        byId.set(id, content);
+      }
+    }
+  } else if (rawSections && typeof rawSections === 'object') {
+    for (const [key, val] of Object.entries(rawSections as Record<string, unknown>)) {
+      const id = resolvePrdSectionId(key, val && typeof val === 'object' ? (val as Record<string, unknown>).title : undefined);
+      const content =
+        val && typeof val === 'object' && !Array.isArray(val)
+          ? coerceSectionContent((val as Record<string, unknown>).content ?? (val as Record<string, unknown>).text ?? val)
+          : coerceSectionContent(val);
+      if (id && content) {
+        byId.set(id, content);
+      }
+    }
+  } else {
+    return {
+      ok: false,
+      reason: 'Field "sections" tidak ditemukan atau bukan array/objek',
+      snippet
+    };
   }
 
+  if (byId.size < MIN_REQUIRED_PRD_SECTIONS) {
+    const missingIds = PRD_SECTION_DEFS.filter((d) => !byId.has(d.id)).map((d) => d.id);
+    return {
+      ok: false,
+      reason: `Hanya ${byId.size}/${PRD_SECTION_DEFS.length} bagian PRD valid; hilang: ${missingIds.join(', ')}${finishReason === 'length' || finishReason === 'MAX_TOKENS' ? ` (finish_reason=${finishReason})` : ''}`,
+      snippet
+    };
+  }
+
+  const rawTitle = obj.title ?? obj.projectTitle ?? obj.judul ?? obj.name;
   const title =
-    typeof obj.title === 'string' && obj.title.trim()
-      ? obj.title.trim().slice(0, 140)
+    typeof rawTitle === 'string' && rawTitle.trim()
+      ? rawTitle.trim().slice(0, 140)
       : 'Rencana Produk Baru';
 
   const sections: PrdSection[] = PRD_SECTION_DEFS.map((def) => ({
     id: def.id,
     title: def.title,
-    content: byId.get(def.id) || ''
+    content:
+      byId.get(def.id) ||
+      '- Belum dirinci otomatis pada draf awal. Silakan lengkapi atau regenerasi bagian ini.'
   }));
 
-  return { title, sections };
+  return { ok: true, data: { title, sections } };
+}
+
+export function parseGeneratePrdResponse(
+  raw: string
+): { title: string; sections: PrdSection[] } | null {
+  const res = parseGeneratePrdResponseDetailed(raw);
+  return res.ok ? res.data : null;
 }
 
 export function buildRegenerateSectionMessages(params: {

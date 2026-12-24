@@ -87,6 +87,11 @@ export interface ProviderRecord {
   usedToday: number;
   usageDate: string;
   cooldownUntil: number;
+  lastTestOk?: boolean;
+  lastTestStatusCode?: number;
+  lastTestLatencyMs?: number;
+  lastTestMessage?: string;
+  lastTestAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -103,6 +108,11 @@ export interface PublicProviderDto {
   dailyLimit: number;
   usedToday: number;
   cooldownUntil: number;
+  lastTestOk?: boolean;
+  lastTestStatusCode?: number;
+  lastTestLatencyMs?: number;
+  lastTestMessage?: string;
+  lastTestAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -119,6 +129,59 @@ export interface UsageLogRecord {
   slotId?: string;
   modelId?: string;
   errorMessage?: string;
+  errorCategory?: string;
+  responseSnippet?: string;
+  fallbackTriggered?: boolean;
+  fallbackFromProvider?: string;
+}
+
+export interface SystemConfig {
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  enableGeneratePrd: boolean;
+  enableLiveCanvas: boolean;
+  enableChatPomi: boolean;
+  enableSignup: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type AdminAuditAction =
+  | 'provider.create'
+  | 'provider.update'
+  | 'provider.delete'
+  | 'provider.reorder'
+  | 'slots.update'
+  | 'output.update'
+  | 'skill.create'
+  | 'skill.update'
+  | 'skill.delete'
+  | 'quota.daily_limit'
+  | 'user.plan_update'
+  | 'user.quota_reset'
+  | 'logs.clear'
+  | 'system.flags_update';
+
+export interface AdminAuditLogRecord {
+  id: string;
+  action: AdminAuditAction;
+  actorEmail: string;
+  actorUid: string;
+  target?: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface McpToolLogRecord {
+  id: string;
+  toolName: string;
+  ok: boolean;
+  latencyMs: number;
+  uid: string;
+  scope: 'account' | 'project';
+  tokenPrefix?: string;
+  errorCategory?: string;
+  createdAt: string;
 }
 
 export interface QuotaEntry {
@@ -181,7 +244,10 @@ export interface ServerStoreData {
   skills: SkillRecord[];
   aiSlots: AiSlotRecord[];
   outputConfig: OutputConfig;
+  systemConfig: SystemConfig;
   usageLogs: UsageLogRecord[];
+  auditLogs: AdminAuditLogRecord[];
+  mcpToolLogs: McpToolLogRecord[];
   quotasByUid: Record<string, QuotaEntry>;
   quotasByIp: Record<string, QuotaEntry>;
 }

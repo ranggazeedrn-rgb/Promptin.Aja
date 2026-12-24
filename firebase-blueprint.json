@@ -162,6 +162,66 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["workspaceMode", "updatedAt"]
+    },
+    "UserAccount": {
+      "title": "User Account Profile",
+      "description": "Server-managed user plan and entitlement metadata isolated from client writes.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "plan": { "type": "string", "enum": ["free", "pro"] },
+        "isPro": { "type": "boolean" },
+        "proExpiresAt": { "type": ["string", "null"], "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["plan", "isPro"]
+    },
+    "SystemConfig": {
+      "title": "System Feature Flags",
+      "description": "Server-only feature toggles and maintenance mode configuration.",
+      "type": "object",
+      "properties": {
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 320 },
+        "enableGeneratePrd": { "type": "boolean" },
+        "enableLiveCanvas": { "type": "boolean" },
+        "enableChatPomi": { "type": "boolean" },
+        "enableSignup": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["maintenanceMode", "enableGeneratePrd", "enableLiveCanvas", "enableChatPomi", "enableSignup"]
+    },
+    "AdminAuditLog": {
+      "title": "Admin Audit Log",
+      "description": "Immutable chronological record of administrative changes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 64 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "target": { "type": "string", "maxLength": 160 },
+        "summary": { "type": "string", "maxLength": 320 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "actorEmail", "actorUid", "summary", "createdAt"]
+    },
+    "McpToolLog": {
+      "title": "MCP Tool Call Log",
+      "description": "Aggregate server-side record of MCP bridge tool invocations without secrets.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "toolName": { "type": "string", "maxLength": 80 },
+        "ok": { "type": "boolean" },
+        "latencyMs": { "type": "integer" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "scope": { "type": "string", "enum": ["account", "project"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "toolName", "ok", "latencyMs", "uid", "scope", "createdAt"]
     }
   },
   "firestore": {
@@ -196,6 +256,22 @@
     "/userPreferences/{uid}": {
       "schema": { "$ref": "#/entities/UserPreference" },
       "description": "Per-user display preferences (Simple vs Developer mode) readable and writable only by the owning user."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Server-managed user billing/plan metadata. Denied to client SDKs."
+    },
+    "/systemConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SystemConfig" },
+      "description": "Server-only system feature flags and maintenance mode config."
+    },
+    "/adminAuditLogs/{auditId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Server-only admin audit trail."
+    },
+    "/mcpToolLogs/{logId}": {
+      "schema": { "$ref": "#/entities/McpToolLog" },
+      "description": "Server-only MCP tool invocation telemetry without raw tokens."
     }
   }
 }

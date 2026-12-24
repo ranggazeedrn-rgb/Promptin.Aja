@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { HashRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
@@ -22,6 +22,7 @@ import { Riwayat } from './pages/Riwayat';
 import { Syarat } from './pages/Syarat';
 import { TaskPrompt } from './pages/TaskPrompt';
 import { Template } from './pages/Template';
+import { fetchHealth } from './services/api';
 
 function getPageTitle(pathname: string, search: string): string {
   const params = new URLSearchParams(search);
@@ -52,7 +53,7 @@ function getPageTitle(pathname: string, search: string): string {
     case routeMatchDesain(pathname):
       return 'Live Design Canvas';
     case '/admin':
-      return 'Admin Provider AI';
+      return 'Admin Control Center';
     case '/privasi':
       return 'Kebijakan Privasi';
     case '/syarat':
@@ -71,12 +72,43 @@ function AppShell() {
   const location = useLocation();
   const mainRef = useRef<HTMLElement | null>(null);
   const { redirectPending, redirectError, clearRedirectError } = useAuth();
+  const [maintenanceBanner, setMaintenanceBanner] = useState<{
+    active: boolean;
+    message: string;
+  }>({ active: false, message: '' });
 
   useEffect(() => {
     const title = getPageTitle(location.pathname, location.search);
     document.title = title ? `${title} · Promptin.Aja` : 'Promptin.Aja · Tulis ide, jadi PRD';
     window.scrollTo(0, 0);
   }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    let active = true;
+    fetchHealth()
+      .then((res) => {
+        if (!active) return;
+        const flags = res.systemFlags;
+        if (flags?.maintenanceMode) {
+          setMaintenanceBanner({
+            active: true,
+            message:
+              flags.maintenanceMessage ||
+              'Sistem sedang dalam pemeliharaan singkat. Pembuatan konten AI dijeda sementara.'
+          });
+        } else {
+          setMaintenanceBanner({ active: false, message: '' });
+        }
+      })
+      .catch(() => {
+        // non-blocking health probe
+      });
+    return () => {
+      active = false;
+    };
+  }, [location.pathname]);
+
+  const showMaintenance = maintenanceBanner.active && location.pathname !== '/admin';
 
   return (
     <>
@@ -97,6 +129,16 @@ function AppShell() {
       </a>
 
       <Header />
+
+      {showMaintenance ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-[115] w-[calc(100vw-2rem)] max-w-xl rounded-2xl bg-[#fffbeb]/95 backdrop-blur border border-[#f59e0b]/40 px-4 py-2.5 text-xs text-[#92400e] shadow-sm text-center font-medium"
+        >
+          <span className="font-semibold">Mode Pemeliharaan:</span> {maintenanceBanner.message}
+        </div>
+      ) : null}
 
       {redirectPending ? (
         <div

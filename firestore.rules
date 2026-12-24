@@ -281,6 +281,22 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /users/{uid} {
+      allow read, write: if false;
+    }
+
+    match /systemConfig/{configId} {
+      allow read, write: if false;
+    }
+
+    match /adminAuditLogs/{auditId} {
+      allow read, write: if false;
+    }
+
+    match /mcpToolLogs/{logId} {
+      allow read, write: if false;
+    }
+
     function isValidUserPreference(data) {
       return data.keys().hasAll(['workspaceMode', 'updatedAt'])
         && data.keys().hasOnly(['workspaceMode', 'updatedAt'])

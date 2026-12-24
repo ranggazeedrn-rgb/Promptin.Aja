@@ -23,6 +23,7 @@ import type {
 } from '../types.js';
 import { ensureDesignFirstGate } from './design-first-gate.js';
 import { getAdminFirestore } from './firebase-auth.js';
+import { appendMcpToolLog } from './store.js';
 
 export const BRIDGE_TOKEN_PREFIX = 'pa_live_';
 export const MAX_HARNESS_FRAME_HTML_BYTES = 150 * 1024; // 153,600 bytes (150 KB)
@@ -1732,7 +1733,19 @@ export async function handleBridgeMcpJsonRpc(
       };
     }
 
+    const startedAt = Date.now();
     const outcome = await executor(uid, toolName, args, auth);
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    void appendMcpToolLog({
+      toolName,
+      ok: outcome.ok,
+      latencyMs,
+      uid,
+      scope: auth.scope,
+      ...(!outcome.ok ? { errorCategory: outcome.error.slice(0, 60) } : {})
+    }).catch(() => {
+      // Telemetry must never break MCP tool calls
+    });
     if (!outcome.ok) {
       return {
         statusCode: 200,

@@ -11,7 +11,7 @@ import {
   syncAndPersistProviderCounters
 } from '../lib/store.js';
 import type { ProviderRecord, UsageLogRecord } from '../types.js';
-import { callOpenAICompatible, type ChatMessage } from './openai-client.js';
+import { callOpenAICompatible, redactSecrets, type ChatMessage } from './openai-client.js';
 
 export class GatewayUnavailableError extends Error {
   constructor(message = 'Server sedang sibuk, coba lagi sebentar.') {
@@ -153,6 +153,19 @@ function shouldCooldown(statusCode: number, timedOut: boolean): boolean {
   return timedOut || statusCode === 429 || statusCode >= 500;
 }
 
+function classifyGatewayError(statusCode: number, timedOut: boolean, isJsonParseError = false): string {
+  if (isJsonParseError) return 'JSON Invalid';
+  if (timedOut || statusCode === 504) return 'Timeout';
+  if (statusCode === 404) return 'Model 404';
+  if (statusCode === 429) return 'Rate Limit 429';
+  if (statusCode === 503) return 'Overload 503';
+  if (statusCode === 401 || statusCode === 403) return `Auth ${statusCode}`;
+  if (statusCode === 502) return 'Bad Gateway 502';
+  if (statusCode >= 500) return `Error ${statusCode}`;
+  if (statusCode >= 400) return `HTTP ${statusCode}`;
+  return 'OK';
+}
+
 async function markProviderSuccess(providerId: string): Promise<void> {
   const store = await readStore();
   const target = store.providers.find((p) => p.id === providerId);
@@ -177,7 +190,12 @@ export interface GatewayCallOptions<T> {
   jsonMode?: boolean;
   temperature?: number;
   maxTokens?: number;
+  minJsonMaxTokens?: number;
   parse: (rawContent: string) => T | null;
+  parseDetailed?: (
+    rawContent: string,
+    finishReason?: string | null
+  ) => { ok: true; data: T } | { ok: false; reason: string; snippet: string };
 }
 
 export async function runGatewayWithFallback<T>(
@@ -195,26 +213,71 @@ export async function runGatewayWithFallback<T>(
   }
 
   let lastErrorReason: string | undefined;
-
+  let previousFailedProviderName: string | undefined;
+  const gatewayStartedAt = Date.now();
+  const totalBudgetMs = config.gatewayTimeoutMs;
   const protectedMessages = prependIdentitySystemMessage(options.messages);
 
-  for (const candidate of candidates) {
+  for (let idx = 0; idx < candidates.length; idx++) {
+    const candidate = candidates[idx];
+    const hasNext = idx < candidates.length - 1;
+    const isFallbackAttempt = idx > 0;
+    const elapsedMs = Date.now() - gatewayStartedAt;
+    const remainingMs = totalBudgetMs - elapsedMs;
+
+    if (remainingMs < 3_000) {
+      console.warn(
+        `[Gateway Fallback] Budget waktu habis sebelum mencoba ${candidate.name} (sisa ${remainingMs} ms).`
+      );
+      break;
+    }
+
+    // Reserve headroom so one slow provider cannot exhaust Vercel's 55s timeout
+    const attemptTimeoutMs = hasNext
+      ? Math.min(config.providerAttemptTimeoutMs, Math.max(8_000, remainingMs - 10_000))
+      : Math.min(config.providerAttemptTimeoutMs + 10_000, remainingMs);
+
     const result = await callOpenAICompatible({
       baseUrl: candidate.baseUrl,
       apiKey: candidate.apiKey,
       model: candidate.model,
       messages: protectedMessages,
-      timeoutMs: config.gatewayTimeoutMs,
+      timeoutMs: attemptTimeoutMs,
       jsonMode: options.jsonMode,
       temperature: options.temperature,
-      maxTokens: options.maxTokens
+      maxTokens: options.maxTokens,
+      minJsonMaxTokens: options.minJsonMaxTokens
     });
 
     if (result.ok) {
-      const parsed = options.parse(result.content);
-      if (parsed !== null) {
+      let parsedData: T | null = null;
+      let failureDetail = 'Output AI tidak sesuai format JSON/skema yang diharapkan.';
+      let safeSnippetForLog = '';
+
+      if (options.parseDetailed) {
+        const detailed = options.parseDetailed(result.content, result.finishReason);
+        if (detailed.ok) {
+          parsedData = detailed.data;
+        } else {
+          safeSnippetForLog = redactSecrets(detailed.snippet, candidate.apiKey);
+          failureDetail = `Output AI tidak sesuai format JSON/skema (${detailed.reason}). Awal respons: ${safeSnippetForLog}`;
+        }
+      } else {
+        parsedData = options.parse(result.content);
+        if (parsedData === null) {
+          safeSnippetForLog = redactSecrets(
+            result.content.replace(/\s+/g, ' ').trim().slice(0, 300),
+            candidate.apiKey
+          );
+          failureDetail = `Output AI tidak sesuai format JSON/skema yang diharapkan${
+            result.finishReason ? ` (finish_reason=${result.finishReason})` : ''
+          }. Awal respons: ${safeSnippetForLog || '(kosong)'}`;
+        }
+      }
+
+      if (parsedData !== null) {
         const sanitizedData =
-          options.kind === 'design' ? parsed : sanitizeStructuredOutput(parsed);
+          options.kind === 'design' ? parsedData : sanitizeStructuredOutput(parsedData);
         await appendUsageLog({
           providerId: candidate.id,
           providerName: candidate.name,
@@ -223,7 +286,13 @@ export async function runGatewayWithFallback<T>(
           tokens: result.tokens,
           latencyMs: result.latencyMs,
           ...(options.slotId ? { slotId: options.slotId } : {}),
-          modelId: candidate.model
+          modelId: candidate.model,
+          ...(isFallbackAttempt
+            ? {
+                fallbackTriggered: true,
+                ...(previousFailedProviderName ? { fallbackFromProvider: previousFailedProviderName } : {})
+              }
+            : {})
         });
         if (!candidate.isEnvDefault) {
           await markProviderSuccess(candidate.id);
@@ -237,8 +306,11 @@ export async function runGatewayWithFallback<T>(
         };
       }
 
-      // Provider returned HTTP 200 but malformed/invalid JSON schema
+      // Provider returned HTTP 200 but malformed/invalid/truncated JSON schema — log diagnostic and try next fallback
       lastErrorReason = 'server_error';
+      console.warn(
+        `[Gateway 502] ${candidate.name} (${candidate.model}): ${failureDetail}`
+      );
       await appendUsageLog({
         providerId: candidate.id,
         providerName: candidate.name,
@@ -248,8 +320,17 @@ export async function runGatewayWithFallback<T>(
         latencyMs: result.latencyMs,
         ...(options.slotId ? { slotId: options.slotId } : {}),
         modelId: candidate.model,
-        errorMessage: 'Output AI tidak sesuai format JSON/skema yang diharapkan.'
+        errorMessage: failureDetail,
+        errorCategory: classifyGatewayError(502, false, true),
+        ...(safeSnippetForLog ? { responseSnippet: safeSnippetForLog.slice(0, 300) } : {}),
+        ...(isFallbackAttempt
+          ? {
+              fallbackTriggered: true,
+              ...(previousFailedProviderName ? { fallbackFromProvider: previousFailedProviderName } : {})
+            }
+          : {})
       });
+      previousFailedProviderName = candidate.name;
       if (!candidate.isEnvDefault) {
         await markProviderCooldown(candidate.id);
       }
@@ -257,6 +338,12 @@ export async function runGatewayWithFallback<T>(
     }
 
     lastErrorReason = result.errorReason;
+    const safeErrMsg = result.errorMessage
+      ? redactSecrets(result.errorMessage, candidate.apiKey)
+      : undefined;
+    console.warn(
+      `[Gateway ${result.statusCode}] ${candidate.name} (${candidate.model}) gagal dalam ${result.latencyMs} ms${hasNext ? ' — lanjut ke fallback.' : '.'}${safeErrMsg ? ` ${safeErrMsg}` : ''}`
+    );
     await appendUsageLog({
       providerId: candidate.id,
       providerName: candidate.name,
@@ -266,11 +353,24 @@ export async function runGatewayWithFallback<T>(
       latencyMs: result.latencyMs,
       ...(options.slotId ? { slotId: options.slotId } : {}),
       modelId: candidate.model,
-      ...(result.errorMessage ? { errorMessage: result.errorMessage } : {})
+      ...(safeErrMsg ? { errorMessage: safeErrMsg } : {}),
+      errorCategory: classifyGatewayError(result.statusCode, result.timedOut, false),
+      ...(isFallbackAttempt
+        ? {
+            fallbackTriggered: true,
+            ...(previousFailedProviderName ? { fallbackFromProvider: previousFailedProviderName } : {})
+          }
+        : {})
     });
+    previousFailedProviderName = candidate.name;
 
     if (!candidate.isEnvDefault && shouldCooldown(result.statusCode, result.timedOut)) {
       await markProviderCooldown(candidate.id);
+    }
+
+    // Automatically continue to the next active fallback on 502, 503, 404, 429, timeout, etc.
+    if (hasNext && (result.statusCode === 502 || result.statusCode === 503 || result.statusCode === 404 || result.statusCode === 429 || result.timedOut)) {
+      continue;
     }
   }
 
@@ -317,6 +417,18 @@ export async function testStoredProvider(provider: ProviderRecord): Promise<{
     allowReasoningFallback: true
   });
 
+  const safeErrMsg = result.errorMessage
+    ? redactSecrets(result.errorMessage, apiKey)
+    : undefined;
+  const testedAt = new Date().toISOString();
+  const message = result.ok
+    ? `Uji koneksi: ${result.statusCode} OK dalam ${result.latencyMs} ms untuk model ${provider.model}.`
+    : result.timedOut
+      ? 'Timeout setelah 25 detik — coba ulang atau gunakan model yang lebih cepat.'
+      : safeErrMsg
+        ? `HTTP ${result.statusCode}: ${safeErrMsg}`
+        : `Uji koneksi gagal dengan status HTTP ${result.statusCode} (${result.latencyMs} ms).`;
+
   await appendUsageLog({
     providerId: provider.id,
     providerName: provider.name,
@@ -325,34 +437,29 @@ export async function testStoredProvider(provider: ProviderRecord): Promise<{
     tokens: result.tokens,
     latencyMs: result.latencyMs,
     modelId: provider.model,
-    ...(result.errorMessage ? { errorMessage: result.errorMessage } : {})
+    ...(safeErrMsg ? { errorMessage: safeErrMsg } : {}),
+    ...(!result.ok ? { errorCategory: classifyGatewayError(result.statusCode, result.timedOut, false) } : {})
   });
 
-  if (result.ok) {
-    const store = await readStore();
-    const target = store.providers.find((p) => p.id === provider.id);
-    if (target) {
+  const store = await readStore();
+  const target = store.providers.find((p) => p.id === provider.id);
+  if (target) {
+    if (result.ok) {
       target.cooldownUntil = 0;
-      await saveProvider(target);
     }
-    return {
-      ok: true,
-      statusCode: result.statusCode,
-      latencyMs: result.latencyMs,
-      tokens: result.tokens,
-      message: `Uji koneksi: ${result.statusCode} OK dalam ${result.latencyMs} ms untuk model ${provider.model}.`
-    };
+    target.lastTestOk = result.ok;
+    target.lastTestStatusCode = result.statusCode;
+    target.lastTestLatencyMs = result.latencyMs;
+    target.lastTestMessage = message.slice(0, 260);
+    target.lastTestAt = testedAt;
+    await saveProvider(target);
   }
 
   return {
-    ok: false,
+    ok: result.ok,
     statusCode: result.statusCode,
     latencyMs: result.latencyMs,
     tokens: result.latencyMs ? result.tokens : 0,
-    message: result.timedOut
-      ? 'Timeout setelah 25 detik — coba ulang atau gunakan model yang lebih cepat.'
-      : result.errorMessage
-        ? `HTTP ${result.statusCode}: ${result.errorMessage}`
-        : `Uji koneksi gagal dengan status HTTP ${result.statusCode} (${result.latencyMs} ms).`
+    message
   };
 }

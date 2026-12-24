@@ -1,21 +1,27 @@
 import {
   Activity,
+  AlertTriangle,
   ArrowDown,
   ArrowRight,
   ArrowUp,
-  Check,
+  BarChart3,
   ChevronDown,
+  Cpu,
   Database,
   Download,
   GripVertical,
   HardDrive,
   Pencil,
+  PlugZap,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
-  Search,
+  ScrollText,
+  Settings2,
+  Sparkles,
   Trash2,
+  Users,
   X
 } from 'lucide-react';
 import {
@@ -28,8 +34,13 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
+import { AdminLogsTab } from '../components/admin/AdminLogsTab';
+import { AdminMcpTab } from '../components/admin/AdminMcpTab';
+import { AdminOverviewTab } from '../components/admin/AdminOverviewTab';
+import { AdminSystemTab } from '../components/admin/AdminSystemTab';
+import { AdminUsersTab } from '../components/admin/AdminUsersTab';
 import { AuthDialog } from '../components/AuthDialog';
-import { AdminAnalytics, type AdminTrendMode } from '../components/AdminAnalytics';
+import { type AdminTrendMode } from '../components/AdminAnalytics';
 import { AdminOutputConfigPanel } from '../components/AdminOutputConfigPanel';
 import { AdminSkillsPanel } from '../components/AdminSkillsPanel';
 import { AppFooter } from '../components/AppFooter';
@@ -38,7 +49,6 @@ import { Dialog } from '../components/Dialog';
 import { ProcessingCard } from '../components/ProcessingCard';
 import { ProviderDialog } from '../components/ProviderDialog';
 import { StatePanel } from '../components/StatePanel';
-import { ActivityRibbon } from '../components/ui/ActivityRibbon';
 import { ContextMeter, type ContextMeterItem } from '../components/ui/ContextMeter';
 import { LatticeLoader } from '../components/ui/LatticeLoader';
 import { RubberSegment } from '../components/ui/RubberSegment';
@@ -53,10 +63,14 @@ import {
   deleteAdminProvider,
   fetchAdminAiSlots,
   fetchAdminLogs,
+  fetchAdminMcpStats,
   fetchAdminOutputConfig,
+  fetchAdminOverview,
   fetchAdminProviderModels,
   fetchAdminProviders,
   fetchAdminSkills,
+  fetchAdminSystem,
+  fetchAdminUsers,
   reorderAdminProviders,
   testAdminProvider,
   updateAdminAiSlots,
@@ -65,6 +79,10 @@ import {
 } from '../services/api';
 import type {
   AdminAiSlotRecord,
+  AdminMcpStatsDto,
+  AdminOverviewDto,
+  AdminSystemDto,
+  AdminUserItemDto,
   OutputConfigDto,
   ProviderDto,
   ProviderFormInput,
@@ -74,8 +92,9 @@ import type {
   UsageLogDto
 } from '../types';
 
-type AdminTab = 'overview' | 'providers' | 'slots' | 'skills' | 'output' | 'logs';
-type LogStatusFilter = 'all' | 'ok' | 'err';
+type AdminTab = 'overview' | 'users' | 'providers' | 'output' | 'mcp' | 'logs' | 'system';
+type ProviderSubTab = 'providers' | 'slots';
+type OutputSubTab = 'output' | 'skills';
 
 const FALLBACK_OUTPUT_CONFIG: OutputConfigDto = {
   globalStyleRules:
@@ -137,9 +156,18 @@ function getProviderStatus(
   if (latestTest && !latestTest.ok) {
     return {
       key: 'error',
-      label: 'Error',
+      label: latestTest.statusCode === 504 ? 'Timeout' : `Error ${latestTest.statusCode}`,
       badgeClass: 'bg-[#fef2f2] text-[#b91c1c] border-[#fecaca]',
       note: 'Uji koneksi terakhir gagal'
+    };
+  }
+  if (!latestTest && provider.lastTestOk === false) {
+    const code = provider.lastTestStatusCode || 502;
+    return {
+      key: 'error',
+      label: code === 504 ? 'Timeout' : `Error ${code}`,
+      badgeClass: 'bg-[#fef2f2] text-[#b91c1c] border-[#fecaca]',
+      note: 'Uji koneksi tersimpan gagal'
     };
   }
   if (provider.usedToday >= provider.dailyLimit) {
@@ -158,30 +186,52 @@ function getProviderStatus(
   };
 }
 
-function todayWibKey(): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Jakarta',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    }).format(new Date());
-  } catch {
-    return new Date().toISOString().slice(0, 10);
+function getPersistentHealthBadge(
+  provider: ProviderDto,
+  latestTest?: ProviderTestBadge
+): { label: string; cls: string; timestamp?: string } {
+  if (latestTest) {
+    const secs = latestTest.latencyMs > 0 ? ` · ${(latestTest.latencyMs / 1000).toFixed(1)}s` : '';
+    if (latestTest.ok) {
+      return {
+        label: `Sehat${secs}`,
+        cls: 'bg-[#f0fdf4] text-[#166534] border-[#bbf7d0]',
+        timestamp: 'Baru saja'
+      };
+    }
+    return {
+      label: latestTest.statusCode === 504 ? 'Timeout' : `Error ${latestTest.statusCode}`,
+      cls: 'bg-[#fef2f2] text-[#b91c1c] border-[#fecaca]',
+      timestamp: 'Baru saja'
+    };
   }
-}
-
-function logDayWib(iso: string): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Jakarta',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    }).format(new Date(iso));
-  } catch {
-    return iso.slice(0, 10);
+  if (provider.lastTestOk === true) {
+    const secs =
+      typeof provider.lastTestLatencyMs === 'number' && provider.lastTestLatencyMs > 0
+        ? ` · ${(provider.lastTestLatencyMs / 1000).toFixed(1)}s`
+        : '';
+    return {
+      label: `Sehat${secs}`,
+      cls: 'bg-[#f0fdf4] text-[#166534] border-[#bbf7d0]',
+      timestamp: provider.lastTestAt
+        ? `${formatDate(provider.lastTestAt)} ${formatClock(provider.lastTestAt)}`
+        : undefined
+    };
   }
+  if (provider.lastTestOk === false) {
+    const code = provider.lastTestStatusCode || 502;
+    return {
+      label: code === 504 ? 'Timeout' : `Error ${code}`,
+      cls: 'bg-[#fef2f2] text-[#b91c1c] border-[#fecaca]',
+      timestamp: provider.lastTestAt
+        ? `${formatDate(provider.lastTestAt)} ${formatClock(provider.lastTestAt)}`
+        : undefined
+    };
+  }
+  return {
+    label: 'Belum diuji',
+    cls: 'bg-[#f5f5f5] text-[#525252] border-[#e5e5e5]'
+  };
 }
 
 const LOG_KIND_MAP: Record<UsageLogDto['kind'], string> = {
@@ -198,13 +248,15 @@ const LOG_KIND_MAP: Record<UsageLogDto['kind'], string> = {
 export function Admin() {
   const { user, authReady, redirectPending, redirectError, clearRedirectError, signInGoogle, signOut } = useAuth();
   const navigate = useNavigate();
-  const { quota, syncHealth, syncQuota } = usePrdStore();
+  const { syncHealth, syncQuota } = usePrdStore();
   const { showToast } = useToast();
 
   const googleAdmin = user && !user.isAnonymous ? user : null;
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [providerSubTab, setProviderSubTab] = useState<ProviderSubTab>('providers');
+  const [outputSubTab, setOutputSubTab] = useState<OutputSubTab>('output');
   const [providers, setProviders] = useState<ProviderDto[]>([]);
   const [skills, setSkills] = useState<SkillDto[]>([]);
   const [aiSlots, setAiSlots] = useState<AdminAiSlotRecord[]>([]);
@@ -218,13 +270,29 @@ export function Admin() {
   const [quotaOverview, setQuotaOverview] = useState<QuotaOverviewDto | null>(null);
   const [storageMode, setStorageMode] = useState<StorageMode>('local');
 
+  // New Control Center states
+  const [overview, setOverview] = useState<AdminOverviewDto | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [usersList, setUsersList] = useState<AdminUserItemDto[]>([]);
+  const [usersMeta, setUsersMeta] = useState<{ authUsersLoaded: boolean; firestoreConnected: boolean }>({
+    authUsersLoaded: true,
+    firestoreConnected: true
+  });
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersError, setUsersError] = useState<string | null>(null);
+  const [mcpStats, setMcpStats] = useState<AdminMcpStatsDto | null>(null);
+  const [mcpLoading, setMcpLoading] = useState(false);
+  const [mcpError, setMcpError] = useState<string | null>(null);
+  const [systemData, setSystemData] = useState<AdminSystemDto | null>(null);
+  const [systemLoading, setSystemLoading] = useState(false);
+  const [systemError, setSystemError] = useState<string | null>(null);
+  const [testingAllProviders, setTestingAllProviders] = useState(false);
+
   // Overview & Logs filters
   const [trendMode, setTrendMode] = useState<AdminTrendMode>('hourly');
   const [providerFilter, setProviderFilter] = useState<string>('all');
   const [kindFilter, setKindFilter] = useState<UsageLogDto['kind'] | 'all'>('all');
-  const [logStatusFilter, setLogStatusFilter] = useState<LogStatusFilter>('all');
-  const [logProviderFilter, setLogProviderFilter] = useState<string>('all');
-  const [logSearch, setLogSearch] = useState('');
   const [selectedLog, setSelectedLog] = useState<UsageLogDto | null>(null);
 
   // Daily quota settings
@@ -262,6 +330,62 @@ export function Admin() {
     }));
   };
 
+  const loadOverview = useCallback(async () => {
+    setOverviewLoading(true);
+    setOverviewError(null);
+    try {
+      const data = await fetchAdminOverview();
+      setOverview(data);
+    } catch (err) {
+      setOverviewError(err instanceof Error ? err.message : 'Gagal memuat ringkasan analitik.');
+    } finally {
+      setOverviewLoading(false);
+    }
+  }, []);
+
+  const loadUsers = useCallback(async () => {
+    setUsersLoading(true);
+    setUsersError(null);
+    try {
+      const res = await fetchAdminUsers();
+      setUsersList(Array.isArray(res.users) ? res.users : []);
+      setUsersMeta({
+        authUsersLoaded: res.authUsersLoaded,
+        firestoreConnected: res.firestoreConnected
+      });
+    } catch (err) {
+      setUsersError(err instanceof Error ? err.message : 'Gagal memuat daftar pengguna.');
+    } finally {
+      setUsersLoading(false);
+    }
+  }, []);
+
+  const loadMcpStats = useCallback(async () => {
+    setMcpLoading(true);
+    setMcpError(null);
+    try {
+      const res = await fetchAdminMcpStats();
+      setMcpStats(res);
+    } catch (err) {
+      setMcpError(err instanceof Error ? err.message : 'Gagal memuat statistik MCP.');
+    } finally {
+      setMcpLoading(false);
+    }
+  }, []);
+
+  const loadSystemData = useCallback(async () => {
+    setSystemLoading(true);
+    setSystemError(null);
+    try {
+      const res = await fetchAdminSystem();
+      setSystemData(res);
+    } catch (err) {
+      setSystemError(err instanceof Error ? err.message : 'Gagal memuat status sistem.');
+    } finally {
+      setSystemLoading(false);
+    }
+  }, []);
+
   const loadAdminData = useCallback(async () => {
     setLoading(true);
     setForbidden(false);
@@ -297,6 +421,7 @@ export function Admin() {
       setLogs(Array.isArray(logsRes.logs) ? logsRes.logs : []);
       setQuotaOverview(logsRes.quotaOverview ?? null);
       setLoaded(true);
+      void loadOverview();
       await syncQuota();
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) {
@@ -307,7 +432,7 @@ export function Admin() {
     } finally {
       setLoading(false);
     }
-  }, [syncQuota]);
+  }, [loadOverview, syncQuota]);
 
   useEffect(() => {
     if (!authReady || !googleAdmin) {
@@ -318,10 +443,37 @@ export function Admin() {
       setSkills([]);
       setAiSlots([]);
       setLogs([]);
+      setOverview(null);
+      setUsersList([]);
+      setMcpStats(null);
+      setSystemData(null);
       return;
     }
     void loadAdminData();
   }, [authReady, googleAdmin?.uid, loadAdminData]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    if (activeTab === 'users' && usersList.length === 0 && !usersLoading) {
+      void loadUsers();
+    } else if (activeTab === 'mcp' && !mcpStats && !mcpLoading) {
+      void loadMcpStats();
+    } else if (activeTab === 'system' && !systemData && !systemLoading) {
+      void loadSystemData();
+    }
+  }, [
+    activeTab,
+    loaded,
+    loadMcpStats,
+    loadSystemData,
+    loadUsers,
+    mcpLoading,
+    mcpStats,
+    systemData,
+    systemLoading,
+    usersList.length,
+    usersLoading
+  ]);
 
   useEffect(() => {
     if (!selectedLog) return;
@@ -371,56 +523,6 @@ export function Admin() {
       return true;
     });
   }, [logs, providerFilter, kindFilter]);
-
-  // Filtered logs for Log tab
-  const sortedLogs = useMemo(() => {
-    const q = logSearch.trim().toLowerCase();
-    return logs
-      .filter((log) => {
-        const ok = Number(log.statusCode) < 400;
-        if (logStatusFilter === 'ok' && !ok) return false;
-        if (logStatusFilter === 'err' && ok) return false;
-        if (logProviderFilter !== 'all') {
-          const logKey = log.providerId || log.providerName;
-          if (logKey !== logProviderFilter) return false;
-        }
-        if (q) {
-          const kindLabel = (LOG_KIND_MAP[log.kind] || log.kind).toLowerCase();
-          const provName = (log.providerName || log.providerId || '').toLowerCase();
-          const codeStr = String(log.statusCode);
-          const modelStr = (log.modelId || '').toLowerCase();
-          const slotStr = (log.slotId || '').toLowerCase();
-          const errStr = (log.errorMessage || '').toLowerCase();
-          if (
-            !provName.includes(q) &&
-            !kindLabel.includes(q) &&
-            !codeStr.includes(q) &&
-            !modelStr.includes(q) &&
-            !slotStr.includes(q) &&
-            !errStr.includes(q)
-          ) {
-            return false;
-          }
-        }
-        return true;
-      })
-      .slice()
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [logs, logStatusFilter, logProviderFilter, logSearch]);
-
-  const logProviderOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const p of providers) {
-      map.set(p.id, p.name);
-    }
-    for (const l of logs) {
-      const id = l.providerId || l.providerName;
-      if (id && !map.has(id)) {
-        map.set(id, l.providerName || id);
-      }
-    }
-    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [providers, logs]);
 
   const slotTokenItems = useMemo<ContextMeterItem[]>(() => {
     const palette: Record<string, string> = {
@@ -724,11 +826,27 @@ export function Admin() {
         return next;
       });
       try {
-        const logsRes = await fetchAdminLogs();
+        const [logsRes, provRes] = await Promise.all([
+          fetchAdminLogs(),
+          fetchAdminProviders()
+        ]);
         if (Array.isArray(logsRes.logs)) setLogs(logsRes.logs);
+        if (Array.isArray(provRes.providers)) setProviders(provRes.providers);
       } catch {
-        // Ignore silent log refresh failure
+        // Ignore silent refresh failure
       }
+    }
+  };
+
+  const handleTestAllActiveProviders = async () => {
+    const active = providers.filter((p) => p.isActive);
+    if (active.length === 0 || testingAllProviders) return;
+    setTestingAllProviders(true);
+    try {
+      await Promise.allSettled(active.map((p) => handleRunTest(p)));
+      void loadOverview();
+    } finally {
+      setTestingAllProviders(false);
     }
   };
 
@@ -927,26 +1045,6 @@ export function Admin() {
     }
   };
 
-  // Top KPI calculations (real data only)
-  const activeReadyCount = providers.filter((p) => {
-    const status = getProviderStatus(p, testResults[p.id]);
-    return status.key === 'healthy';
-  }).length;
-  const activeEnabledCount = providers.filter((p) => p.isActive).length;
-  const todayStr = todayWibKey();
-  const requestsTodayFromLogs = logs.filter((l) => logDayWib(l.createdAt) === todayStr).length;
-  const requestsToday = Math.max(
-    requestsTodayFromLogs,
-    quotaOverview?.totalGeneratesToday ?? 0
-  );
-  const totalErrorLogs = logs.filter((l) => Number(l.statusCode) >= 400).length;
-  const overallSuccessRate = logs.length
-    ? Math.round(((logs.length - totalErrorLogs) / logs.length) * 1000) / 10
-    : 0;
-  const avgLatencyAll = logs.length
-    ? Math.round(logs.reduce((sum, l) => sum + (Number(l.latencyMs) || 0), 0) / logs.length)
-    : 0;
-
   const storageLabel =
     storageMode === 'firestore'
       ? 'Cloud Firestore · Permanen'
@@ -973,12 +1071,26 @@ export function Admin() {
       !hasModelChoices ||
       Boolean(manualSlotModels[slot.id]) ||
       (Boolean(slot.modelId) && !modelOptions.includes(slot.modelId));
+    const activeChainCount = providers.filter((p) => p.isActive).length;
+    const hasInactiveAssigned = Boolean(slot.providerId && (!matchedProvider || !matchedProvider.isActive));
+    const noFallbackWarning = slot.enabled && activeChainCount < 2;
 
     return (
       <div
         key={slot.id}
         className="rounded-2xl border border-[#e5e5e5] bg-white p-4 sm:p-5 space-y-4"
       >
+        {hasInactiveAssigned || noFallbackWarning ? (
+          <div className="rounded-xl border border-[#fde68a] bg-[#fffbeb] px-3 py-2 flex items-start gap-2 text-xs text-[#92400e]">
+            <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+            <span>
+              {hasInactiveAssigned
+                ? 'Provider yang dipilih sedang nonaktif atau sudah dihapus — slot ini berisiko gagal.'
+                : 'Belum ada provider cadangan aktif (minimal 2 provider aktif untuk fallback otomatis).'}
+            </span>
+          </div>
+        ) : null}
+
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#f0ede6] pb-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -1101,20 +1213,23 @@ export function Admin() {
     );
   };
 
-  const tabs: Array<{ id: AdminTab; label: string; count?: number }> = [
-    { id: 'overview', label: 'Ringkasan' },
-    { id: 'providers', label: 'Provider AI', count: providers.length },
-    { id: 'slots', label: 'Slot Model', count: aiSlots.length || 5 },
-    { id: 'skills', label: 'Skill AI', count: skills.length },
-    { id: 'output', label: 'Output AI' },
-    { id: 'logs', label: 'Log', count: logs.length }
+  const activeFallbackChain = providers.filter((p) => p.isActive);
+
+  const tabs: Array<{ id: AdminTab; label: string; icon: typeof BarChart3; count?: number }> = [
+    { id: 'overview', label: 'Ringkasan', icon: BarChart3 },
+    { id: 'users', label: 'Pengguna', icon: Users, count: usersList.length || undefined },
+    { id: 'providers', label: 'Provider', icon: Cpu, count: providers.length },
+    { id: 'output', label: 'Output AI', icon: Sparkles },
+    { id: 'mcp', label: 'MCP', icon: PlugZap },
+    { id: 'logs', label: 'Log', icon: ScrollText, count: logs.length },
+    { id: 'system', label: 'Sistem', icon: Settings2 }
   ];
 
   return (
     <div className="min-h-[100dvh] bg-[#fcfbf9] text-[#171717] overflow-x-clip">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-[calc(var(--header-h)+1.25rem)] pb-16">
         {/* Compact Header */}
-        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5">
+        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4">
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#666666]">
               <Link to="/" className="hover:text-[#171717] transition">
@@ -1160,7 +1275,7 @@ export function Admin() {
               onClick={() => {
                 void loadAdminData();
               }}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
               <RefreshCw
                 size={14}
@@ -1172,14 +1287,15 @@ export function Admin() {
           </div>
         </header>
 
-        {/* Horizontal Scrollable Tab Bar */}
+        {/* Sticky Horizontal Scrollable 7-Tab Bar */}
         <nav
-          className="flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-[#e5e5e5] mb-6"
+          className="sticky top-[var(--header-h)] z-30 -mx-4 sm:-mx-6 px-4 sm:px-6 bg-[#fcfbf9]/95 backdrop-blur-md flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-[#e5e5e5] mb-6"
           role="tablist"
           aria-label="Navigasi Admin Panel"
         >
           {tabs.map((tab) => {
             const active = activeTab === tab.id;
+            const Icon = tab.icon;
             return (
               <button
                 key={tab.id}
@@ -1189,12 +1305,13 @@ export function Admin() {
                 aria-selected={active}
                 aria-controls={`tab-panel-${tab.id}`}
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative inline-flex items-center gap-2 min-h-[44px] px-3.5 sm:px-4 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition ${
+                className={`relative inline-flex items-center gap-1.5 min-h-[44px] px-3 sm:px-3.5 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition cursor-pointer ${
                   active
                     ? 'border-[#4338ca] text-[#171717]'
                     : 'border-transparent text-[#666666] hover:text-[#171717]'
                 }`}
               >
+                <Icon size={14} className={active ? 'text-[#4338ca]' : 'text-[#737373]'} aria-hidden="true" />
                 <span>{tab.label}</span>
                 {typeof tab.count === 'number' ? (
                   <span
@@ -1217,68 +1334,17 @@ export function Admin() {
             id="tab-panel-overview"
             role="tabpanel"
             aria-labelledby="tab-btn-overview"
-            className="space-y-6 admin-tab-enter"
+            className="admin-tab-enter"
           >
-            {/* 4 KPI Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" aria-label="Ringkasan KPI Gateway">
-              <article className="admin-kpi-card rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
-                <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
-                  Total Request
-                </p>
-                <p className="font-mono text-2xl sm:text-3xl font-medium text-[#171717] tabular-nums">
-                  {logs.length.toLocaleString('id-ID')}
-                </p>
-                <p className="text-xs text-[#666666] tabular-nums">
-                  {requestsToday.toLocaleString('id-ID')} tercatat hari ini
-                </p>
-              </article>
-
-              <article className="admin-kpi-card rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
-                <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
-                  Tingkat Sukses
-                </p>
-                <p className="font-mono text-2xl sm:text-3xl font-medium text-[#171717] tabular-nums">
-                  {logs.length > 0 ? `${overallSuccessRate.toLocaleString('id-ID')}%` : '—'}
-                </p>
-                <p className="text-xs text-[#666666] tabular-nums">
-                  {logs.length > 0
-                    ? `${logs.length - totalErrorLogs} sukses · ${totalErrorLogs} gagal`
-                    : 'Belum ada log pemakaian'}
-                </p>
-              </article>
-
-              <article className="admin-kpi-card rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
-                <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
-                  Rata-rata Latensi
-                </p>
-                <p className="font-mono text-2xl sm:text-3xl font-medium text-[#171717] tabular-nums">
-                  {logs.length > 0 ? `${avgLatencyAll.toLocaleString('id-ID')} ms` : '—'}
-                </p>
-                <p className="text-xs text-[#666666]">
-                  {logs.length > 0 ? `Dari ${logs.length} log terbaru` : 'Menunggu request AI'}
-                </p>
-              </article>
-
-              <article className="admin-kpi-card rounded-2xl border border-[#e5e5e5] bg-white p-4 space-y-1">
-                <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
-                  Provider Aktif
-                </p>
-                <p className="font-mono text-2xl sm:text-3xl font-medium text-[#171717] tabular-nums">
-                  {activeReadyCount} / {providers.length}
-                </p>
-                <p className="text-xs text-[#666666] tabular-nums">
-                  {providers.length === 0
-                    ? 'Fallback env jika tersedia'
-                    : `${activeEnabledCount} aktif · ${Math.max(0, activeEnabledCount - activeReadyCount)} jeda`}
-                </p>
-              </article>
-            </div>
-
-            {/* Real Charts */}
-            <AdminAnalytics
-              logs={analyticsFilteredLogs}
-              allLogs={logs}
+            <AdminOverviewTab
+              overview={overview}
+              overviewLoading={overviewLoading}
+              overviewError={overviewError}
+              onRefreshOverview={() => void loadOverview()}
               providers={providers}
+              allLogs={logs}
+              filteredLogs={analyticsFilteredLogs}
+              quotaOverview={quotaOverview}
               trendMode={trendMode}
               onTrendModeChange={setTrendMode}
               providerFilter={providerFilter}
@@ -1296,156 +1362,41 @@ export function Admin() {
                     }
                   : undefined
               }
+              onNavigateTab={(t) => setActiveTab(t)}
+              dailyLimitInput={dailyLimitInput}
+              savedDailyLimit={savedDailyLimit}
+              quotaMsg={quotaMsg}
+              quotaInvalid={quotaInvalid}
+              savingQuota={savingQuota}
+              onDailyLimitInputChange={(v) => {
+                setDailyLimitInput(v);
+                if (quotaInvalid) setQuotaInvalid(false);
+              }}
+              onSaveDailyLimit={handleQuotaSubmit}
             />
-
-            {/* Quick Health Card + Daily Quota Setting */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Kartu Kesehatan Cepat */}
-              <article className="rounded-2xl border border-[#e5e5e5] bg-white p-4 sm:p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
-                        KESEHATAN PROVIDER
-                      </p>
-                      <h3 className="text-base font-semibold text-[#171717] mt-0.5">
-                        Status rantai fallback saat ini
-                      </h3>
-                    </div>
-                  </div>
-
-                  {providers.length === 0 ? (
-                    <p className="text-xs text-[#666666] py-4 border-y border-[#f0ede6]">
-                      Belum ada provider tersimpan. Tambahkan minimal satu provider di tab Provider AI.
-                    </p>
-                  ) : (
-                    <ul className="divide-y divide-[#f0ede6]">
-                      {providers.map((p) => {
-                        const status = getProviderStatus(p, testResults[p.id]);
-                        return (
-                          <li
-                            key={p.id}
-                            className="py-2.5 flex items-center justify-between gap-3 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-medium text-[#171717] truncate">{p.name}</p>
-                              <p className="font-mono text-[11px] text-[#666666] truncate">
-                                {p.model} · {p.usedToday}/{p.dailyLimit} hari ini
-                              </p>
-                            </div>
-                            <span
-                              className={`shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full border font-mono text-[11px] font-medium ${status.badgeClass}`}
-                            >
-                              {status.label}
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('providers')}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] text-xs font-medium text-[#171717] hover:border-[#171717] transition"
-                  >
-                    <span>Kelola Provider AI</span>
-                    <ArrowRight size={13} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('slots')}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] text-xs font-medium text-[#171717] hover:border-[#171717] transition"
-                  >
-                    <span>Atur Slot Model</span>
-                    <ArrowRight size={13} aria-hidden="true" />
-                  </button>
-                </div>
-              </article>
-
-              {/* Pengaturan Kuota Harian */}
-              <form
-                id="quota-form"
-                onSubmit={handleQuotaSubmit}
-                noValidate
-                className="rounded-2xl border border-[#e5e5e5] bg-white p-4 sm:p-5 flex flex-col justify-between gap-4"
-              >
-                <div className="space-y-3">
-                  <div>
-                    <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#666666]">
-                      KUOTA HARIAN PENGGUNA
-                    </p>
-                    <h3 className="text-base font-semibold text-[#171717] mt-0.5">
-                      Batas generate PRD per hari
-                    </h3>
-                    <p className="text-xs text-[#666666] mt-1">
-                      Mengatur batas maksimal pembuatan PRD baru per pengguna (1–20 PRD/hari, reset 00.00 WIB).
-                    </p>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
-                    <div className="flex-1">
-                      <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="quota-input">
-                        Batas aktif saat ini: <span className="font-mono">{savedDailyLimit} PRD</span>
-                      </label>
-                      <input
-                        id="quota-input"
-                        name="dailyLimit"
-                        type="number"
-                        inputMode="numeric"
-                        min={1}
-                        max={20}
-                        step={1}
-                        value={dailyLimitInput}
-                        aria-invalid={quotaInvalid ? 'true' : undefined}
-                        onChange={(event) => {
-                          setDailyLimitInput(event.target.value);
-                          if (quotaInvalid) setQuotaInvalid(false);
-                        }}
-                        className={`min-h-[42px] w-full rounded-xl border px-3.5 py-2 font-mono text-xs tabular-nums text-[#171717] focus:outline-none focus:border-[#4338ca] ${
-                          quotaInvalid ? 'border-[#dc2626]' : 'border-[#e5e5e5]'
-                        }`}
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={savingQuota}
-                      className="min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition disabled:opacity-50 shrink-0"
-                    >
-                      {savingQuota ? 'Menyimpan...' : 'Simpan Batas'}
-                    </button>
-                  </div>
-
-                  {quotaMsg ? (
-                    <p
-                      className={`text-xs rounded-xl px-3 py-2 border ${
-                        quotaMsg.isError
-                          ? 'bg-[#fef2f2] border-[#fecaca] text-[#b91c1c]'
-                          : 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
-                      }`}
-                      role="status"
-                    >
-                      {quotaMsg.text}
-                    </p>
-                  ) : null}
-                </div>
-
-                <div className="text-xs text-[#666666] border-t border-[#f0ede6] pt-3 flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
-                  <span>Kuota akun ini: {quota.used}/{quota.limit}</span>
-                  <span>
-                    {quotaOverview
-                      ? `${quotaOverview.activeUsersToday} user aktif hari ini`
-                      : 'Reset 00.00 WIB'}
-                  </span>
-                </div>
-              </form>
-            </div>
           </section>
         ) : null}
 
-        {/* TAB 2: PROVIDER AI */}
+        {/* TAB 2: PENGGUNA & KUOTA */}
+        {activeTab === 'users' ? (
+          <section
+            key="tab-users"
+            id="tab-panel-users"
+            role="tabpanel"
+            aria-labelledby="tab-btn-users"
+            className="admin-tab-enter"
+          >
+            <AdminUsersTab
+              users={usersList}
+              loading={usersLoading}
+              error={usersError}
+              authUsersLoaded={usersMeta.authUsersLoaded}
+              firestoreConnected={usersMeta.firestoreConnected}
+              onRefresh={() => void loadUsers()}
+            />
+          </section>
+        ) : null}
+        {/* TAB 3: PROVIDER AI & SLOT AI */}
         {activeTab === 'providers' ? (
           <section
             key="tab-providers"
@@ -1454,27 +1405,87 @@ export function Admin() {
             aria-labelledby="tab-btn-providers"
             className="space-y-5 admin-tab-enter"
           >
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <RubberSegment
+                ariaLabel="Sub-tab Provider dan Slot AI"
+                value={providerSubTab}
+                onChange={setProviderSubTab}
+                options={[
+                  { value: 'providers', label: `Provider (${providers.length})` },
+                  { value: 'slots', label: `Slot AI (${aiSlots.length || 5})` }
+                ]}
+              />
+
+              {providerSubTab === 'providers' ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={testingAllProviders || activeFallbackChain.length === 0}
+                    onClick={() => void handleTestAllActiveProviders()}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full border border-[#c7d2fe] bg-[#eef2ff] text-[#4338ca] text-xs font-semibold hover:bg-[#e0e7ff] transition disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                  >
+                    <Activity size={14} aria-hidden="true" />
+                    <span>
+                      {testingAllProviders ? 'Menguji Semua…' : 'Uji Semua Provider Aktif'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    id="add-provider"
+                    onClick={() => {
+                      setEditingProvider(null);
+                      setDialogOpen(true);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition shrink-0 whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus size={15} aria-hidden="true" />
+                    <span>Tambah Provider</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Compact 1-row visual fallback chain */}
+            {activeFallbackChain.length > 0 ? (
+              <div className="rounded-2xl border border-black/10 bg-white px-4 py-3 overflow-x-auto">
+                <div className="flex items-center gap-2 min-w-max">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#737373] mr-1">
+                    Alur Fallback:
+                  </span>
+                  {activeFallbackChain.map((prov, idx) => (
+                    <div key={prov.id} className="inline-flex items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium ${
+                          idx === 0
+                            ? 'bg-[#eef2ff] border-[#c7d2fe] text-[#4338ca]'
+                            : 'bg-[#fcfbf9] border-black/10 text-[#171717]'
+                        }`}
+                      >
+                        <span className="font-mono text-[10px] opacity-75">
+                          {idx === 0 ? 'Utama' : `Cadangan ${idx}`}
+                        </span>
+                        <span className="font-semibold">{prov.name}</span>
+                      </span>
+                      {idx < activeFallbackChain.length - 1 ? (
+                        <ArrowRight size={13} className="text-[#a3a3a3] shrink-0" />
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {providerSubTab === 'providers' ? (
+              <>
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
               <div>
                 <h2 className="font-serif text-xl sm:text-2xl font-normal text-[#171717]">
                   Provider AI &amp; Urutan Fallback
                 </h2>
-                <p className="text-xs sm:text-sm text-[#666666] mt-1">
+                <p className="text-xs sm:text-sm text-[#666666] mt-0.5">
                   Dipanggil dari prioritas atas ke bawah. API key terenkripsi AES-256-GCM dan tidak pernah dikirim ulang ke browser.
                 </p>
               </div>
-              <button
-                type="button"
-                id="add-provider"
-                onClick={() => {
-                  setEditingProvider(null);
-                  setDialogOpen(true);
-                }}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition shrink-0 whitespace-nowrap"
-              >
-                <Plus size={15} aria-hidden="true" />
-                <span>Tambah Provider</span>
-              </button>
             </div>
 
             {providers.length === 0 ? (
@@ -1598,6 +1609,20 @@ export function Admin() {
                               >
                                 {status.label}
                               </span>
+                              {(() => {
+                                const health = getPersistentHealthBadge(provider, testResult);
+                                return (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-mono text-[10px] font-medium ${health.cls}`}
+                                    title={health.timestamp ? `Uji terakhir: ${health.timestamp}` : 'Belum pernah diuji'}
+                                  >
+                                    {health.label}
+                                    {health.timestamp ? (
+                                      <span className="opacity-70">({health.timestamp})</span>
+                                    ) : null}
+                                  </span>
+                                );
+                              })()}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#666666] font-mono">
@@ -1893,7 +1918,6 @@ export function Admin() {
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      setLogProviderFilter(provider.id);
                                       setActiveTab('logs');
                                     }}
                                     className="font-mono text-[11px] text-[#4338ca] hover:underline"
@@ -1957,18 +1981,9 @@ export function Admin() {
                 })}
               </ol>
             )}
-          </section>
-        ) : null}
-
-        {/* TAB 3: SLOT MODEL */}
-        {activeTab === 'slots' ? (
-          <section
-            key="tab-slots"
-            id="tab-panel-slots"
-            role="tabpanel"
-            aria-labelledby="tab-btn-slots"
-            className="space-y-6 admin-tab-enter"
-          >
+              </>
+            ) : (
+              <div className="space-y-6">
             <div>
               <h2 className="font-serif text-xl sm:text-2xl font-normal text-[#171717]">
                 Slot Model AI (Gratis vs Pro)
@@ -2030,247 +2045,108 @@ export function Admin() {
                 <Save size={14} aria-hidden="true" />
                 <span>{savingSlots ? 'Menyimpan...' : 'Simpan Perubahan'}</span>
               </button>
+              </div>
             </div>
+            )}
           </section>
         ) : null}
 
-        {/* TAB 4: SKILL AI */}
-        {activeTab === 'skills' ? (
-          <AdminSkillsPanel
-            skills={skills}
-            onSkillsChange={setSkills}
-            onStorageMode={setStorageMode}
-            onToast={showToast}
-          />
-        ) : null}
-
-        {/* TAB 5: OUTPUT AI */}
+        {/* TAB 4: OUTPUT AI & SKILL AI */}
         {activeTab === 'output' ? (
-          <AdminOutputConfigPanel
-            outputConfig={outputConfig}
-            defaultConfig={defaultOutputConfig}
-            onConfigChange={setOutputConfig}
-            onStorageMode={setStorageMode}
-            onToast={showToast}
-          />
+          <section
+            key="tab-output"
+            id="tab-panel-output"
+            role="tabpanel"
+            aria-labelledby="tab-btn-output"
+            className="space-y-5 admin-tab-enter"
+          >
+            <RubberSegment
+              ariaLabel="Sub-tab Output AI dan Skill AI"
+              value={outputSubTab}
+              onChange={setOutputSubTab}
+              options={[
+                { value: 'output', label: 'Output AI' },
+                { value: 'skills', label: `Skill AI (${skills.length})` }
+              ]}
+            />
+            {outputSubTab === 'output' ? (
+              <AdminOutputConfigPanel
+                outputConfig={outputConfig}
+                defaultConfig={defaultOutputConfig}
+                onConfigChange={setOutputConfig}
+                onStorageMode={setStorageMode}
+                onToast={showToast}
+              />
+            ) : (
+              <AdminSkillsPanel
+                skills={skills}
+                onSkillsChange={setSkills}
+                onStorageMode={setStorageMode}
+                onToast={showToast}
+              />
+            )}
+          </section>
         ) : null}
 
-        {/* TAB 6: LOG */}
+        {/* TAB 5: MCP & HARNESS BRIDGE */}
+        {activeTab === 'mcp' ? (
+          <section
+            key="tab-mcp"
+            id="tab-panel-mcp"
+            role="tabpanel"
+            aria-labelledby="tab-btn-mcp"
+            className="admin-tab-enter"
+          >
+            <AdminMcpTab
+              stats={mcpStats}
+              loading={mcpLoading}
+              error={mcpError}
+              onRefresh={() => void loadMcpStats()}
+            />
+          </section>
+        ) : null}
+
+        {/* TAB 6: LOG AI */}
         {activeTab === 'logs' ? (
           <section
             key="tab-logs"
             id="tab-panel-logs"
             role="tabpanel"
             aria-labelledby="tab-btn-logs"
-            className="space-y-4 admin-tab-enter"
+            className="admin-tab-enter"
           >
-            <div>
-              <h2 className="font-serif text-xl sm:text-2xl font-normal text-[#171717]">
-                Log Pemakaian Gateway
-              </h2>
-              <p className="text-xs sm:text-sm text-[#666666] mt-0.5">
-                Klik baris atau kartu log untuk memeriksa rincian status, latensi, slot/model, dan pesan error.
-              </p>
-            </div>
+            <AdminLogsTab
+              logs={logs}
+              loading={loading}
+              onRefresh={() => void loadAdminData()}
+              onTestProviderById={(providerId) => {
+                const prov = providers.find((p) => p.id === providerId);
+                if (prov) {
+                  void handleRunTest(prov);
+                } else {
+                  showToast('Provider tidak ditemukan di daftar saat ini.', 'error');
+                }
+              }}
+              pendingTests={pendingTests}
+            />
+          </section>
+        ) : null}
 
-            {logs.length > 0 ? (
-              <article className="admin-kpi-card rounded-2xl border border-[#e5e5e5] bg-white p-4">
-                <ActivityRibbon
-                  label="TREN LATENSI REQUEST TERBARU"
-                  unit="ms"
-                  color="#4338ca"
-                  height={118}
-                  strokeWidth={2.25}
-                  rounded
-                  showGrid
-                  showDelta
-                  showRange
-                  data={sortedLogs
-                    .slice(0, 24)
-                    .reverse()
-                    .map((item) => ({
-                      label: formatClock(item.createdAt),
-                      value: Math.max(0, Number(item.latencyMs) || 0),
-                      detail: `${LOG_KIND_MAP[item.kind] || item.kind} · HTTP ${item.statusCode}`
-                    }))}
-                />
-              </article>
-            ) : null}
-
-            {/* Compact Filter Bar */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-                <label
-                  htmlFor="admin-log-search-input"
-                  className="flex items-center gap-2 min-h-[42px] px-3.5 rounded-full border border-[#e5e5e5] bg-white flex-1 min-w-[200px] focus-within:border-[#4338ca]"
-                >
-                  <Search size={14} className="text-[#737373] shrink-0" aria-hidden="true" />
-                  <input
-                    id="admin-log-search-input"
-                    type="search"
-                    placeholder="Cari endpoint, pesan error, provider, model..."
-                    value={logSearch}
-                    onChange={(event) => setLogSearch(event.target.value)}
-                    className="w-full text-xs bg-transparent text-[#171717] focus:outline-none placeholder:text-[#8c8c8c]"
-                  />
-                </label>
-
-                <RubberSegment
-                  ariaLabel="Filter status log"
-                  trackColor="#f3f2ef"
-                  thumbColor="#171717"
-                  activeTextColor="#ffffff"
-                  textColor="#525252"
-                  size="md"
-                  radius={13}
-                  inset={4}
-                  draggable
-                  value={logStatusFilter}
-                  onChange={setLogStatusFilter}
-                  options={[
-                    { value: 'all', label: 'Semua' },
-                    { value: 'ok', label: 'Sukses' },
-                    { value: 'err', label: 'Gagal' }
-                  ]}
-                />
-
-                <select
-                  aria-label="Filter log berdasarkan provider"
-                  value={logProviderFilter}
-                  onChange={(e) => setLogProviderFilter(e.target.value)}
-                  className="min-h-[40px] px-3.5 rounded-full border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
-                >
-                  <option value="all">Semua provider</option>
-                  {logProviderOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {sortedLogs.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[#d4d4d4] bg-white p-6 sm:p-8 text-center space-y-2">
-                <p className="font-serif text-xl text-[#171717]">
-                  {logs.length === 0 ? 'Belum ada log pemakaian' : 'Tidak ada log yang cocok'}
-                </p>
-                <p className="text-xs sm:text-sm text-[#666666]">
-                  {logs.length === 0
-                    ? 'Uji koneksi salah satu provider atau jalankan request AI untuk mulai mencatat log.'
-                    : 'Coba ubah filter status, provider, atau kata kunci pencarian.'}
-                </p>
-              </div>
-            ) : (
-              <>
-                {/* Desktop Table */}
-                <div className="hidden md:block overflow-x-auto rounded-2xl border border-[#e5e5e5] bg-white">
-                  <table className="w-full text-left border-collapse">
-                    <caption className="sr-only">Log pemakaian provider AI</caption>
-                    <thead>
-                      <tr className="border-b border-[#e5e5e5] bg-[#fcfbf9] font-mono text-[11px] uppercase tracking-[0.06em] text-[#666666]">
-                        <th className="py-3 px-4 font-medium" scope="col">Waktu (WIB)</th>
-                        <th className="py-3 px-4 font-medium" scope="col">Endpoint</th>
-                        <th className="py-3 px-4 font-medium" scope="col">Provider</th>
-                        <th className="py-3 px-4 font-medium" scope="col">Slot / Model</th>
-                        <th className="py-3 px-4 font-medium" scope="col">Status</th>
-                        <th className="py-3 px-4 font-medium text-right" scope="col">Latensi</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#f0ede6] text-xs">
-                      {sortedLogs.map((log) => {
-                        const ok = Number(log.statusCode) < 400;
-                        const kindLabel = LOG_KIND_MAP[log.kind] || log.kind;
-                        return (
-                          <tr
-                            key={log.id}
-                            tabIndex={0}
-                            onClick={() => setSelectedLog(log)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                setSelectedLog(log);
-                              }
-                            }}
-                            className="hover:bg-[#fcfbf9] cursor-pointer transition"
-                          >
-                            <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">
-                              <span className="text-[#171717]">{formatClock(log.createdAt)}</span>{' '}
-                              <span className="text-[#737373]">{formatDate(log.createdAt)}</span>
-                            </td>
-                            <td className="py-3 px-4 font-medium text-[#171717]">{kindLabel}</td>
-                            <td className="py-3 px-4 text-[#525252]">{log.providerName}</td>
-                            <td className="py-3 px-4 font-mono text-[11px] text-[#525252] max-w-[200px] truncate">
-                              {log.slotId ? `${log.slotId} · ` : ''}
-                              {log.modelId || '—'}
-                            </td>
-                            <td className="py-3 px-4">
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-mono text-[11px] tabular-nums ${
-                                  ok
-                                    ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
-                                    : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
-                                }`}
-                              >
-                                {ok ? <Check size={10} aria-hidden="true" /> : null}
-                                {log.statusCode}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 font-mono tabular-nums text-right text-[#171717]">
-                              {(Number(log.latencyMs) || 0).toLocaleString('id-ID')} ms
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Mobile Compact Cards */}
-                <ul className="md:hidden space-y-2.5" aria-label="Daftar log pemakaian mobile">
-                  {sortedLogs.map((log) => {
-                    const ok = Number(log.statusCode) < 400;
-                    const kindLabel = LOG_KIND_MAP[log.kind] || log.kind;
-                    return (
-                      <li key={log.id}>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedLog(log)}
-                          className="w-full text-left rounded-2xl border border-[#e5e5e5] bg-white p-3.5 space-y-2 active:bg-[#fcfbf9] transition"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-semibold text-[#171717]">
-                              {kindLabel}
-                            </span>
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-full border font-mono text-[11px] tabular-nums ${
-                                ok
-                                  ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
-                                  : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
-                              }`}
-                            >
-                              HTTP {log.statusCode}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#666666]">
-                            <span className="truncate max-w-[60%]">{log.providerName}</span>
-                            <span className="font-mono tabular-nums text-[#171717]">
-                              {(Number(log.latencyMs) || 0).toLocaleString('id-ID')} ms ·{' '}
-                              {formatClock(log.createdAt)}
-                            </span>
-                          </div>
-                          {log.errorMessage ? (
-                            <p className="text-[11px] text-[#b91c1c] truncate font-mono">
-                              {log.errorMessage}
-                            </p>
-                          ) : null}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </>
-            )}
+        {/* TAB 7: SISTEM & AUDIT TRAIL */}
+        {activeTab === 'system' ? (
+          <section
+            key="tab-system"
+            id="tab-panel-system"
+            role="tabpanel"
+            aria-labelledby="tab-btn-system"
+            className="admin-tab-enter"
+          >
+            <AdminSystemTab
+              system={systemData}
+              loading={systemLoading}
+              error={systemError}
+              onRefresh={() => void loadSystemData()}
+            />
           </section>
         ) : null}
 

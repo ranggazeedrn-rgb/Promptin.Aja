@@ -5,12 +5,18 @@ import {
   buildRegenerateSectionMessages,
   buildTasksMessages,
   parseGeneratePrdResponse,
+  parseGeneratePrdResponseDetailed,
   parseRegenerateResponse,
   parseTasksResponse
 } from '../gateway/prompts.js';
 import { resolvePublicSlotMeta } from '../lib/identityGuard.js';
-import { buildOutputControlContext } from '../lib/store.js';
-import { assertSlotAccess, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import { buildOutputControlContext, getSystemConfig } from '../lib/store.js';
+import {
+  assertSlotAccess,
+  isVerifiedAdmin,
+  requireAuth,
+  type AuthenticatedRequest
+} from '../middleware/auth.js';
 import {
   consumeQuotaForRequest,
   getQuotaStatusForRequest,
@@ -45,6 +51,18 @@ prdRouter.post(
     const projectType = body?.projectType;
     const answers = sanitizeAnswers(body?.answers);
     const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
+
+    if (!isVerifiedAdmin(req.authUser)) {
+      const sys = await getSystemConfig();
+      if (sys.maintenanceMode) {
+        res.status(503).json({ error: sys.maintenanceMessage });
+        return;
+      }
+      if (!sys.enableGeneratePrd) {
+        res.status(503).json({ error: 'Fitur Generate PRD sedang dinonaktifkan sementara untuk perbaikan.' });
+        return;
+      }
+    }
 
     const access = await assertSlotAccess(slotId, req.authUser);
     if (access.error) {
@@ -85,8 +103,10 @@ prdRouter.post(
         messages: buildGeneratePrdMessages(idea, projectType, answers, outputControl.promptSuffix),
         jsonMode: true,
         temperature: outputControl.temperature,
-        maxTokens: outputControl.maxTokens,
-        parse: parseGeneratePrdResponse
+        maxTokens: Math.max(8192, outputControl.maxTokens),
+        minJsonMaxTokens: 8192,
+        parse: parseGeneratePrdResponse,
+        parseDetailed: parseGeneratePrdResponseDetailed
       });
 
       const slotMeta = resolvePublicSlotMeta(slotId);

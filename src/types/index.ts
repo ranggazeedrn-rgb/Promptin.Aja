@@ -109,10 +109,25 @@ export interface GatewayHealth {
   mode: 'ready' | 'store' | 'env-gemini' | 'unconfigured' | 'unknown';
 }
 
+export interface SystemConfigDto {
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  enableGeneratePrd: boolean;
+  enableLiveCanvas: boolean;
+  enableChatPomi: boolean;
+  enableSignup: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface HealthResponse {
   ok: boolean;
   status: string;
   gateway: GatewayHealth;
+  systemFlags?: Pick<
+    SystemConfigDto,
+    'maintenanceMode' | 'maintenanceMessage' | 'enableGeneratePrd' | 'enableLiveCanvas' | 'enableChatPomi' | 'enableSignup'
+  >;
 }
 
 export interface ProviderDto {
@@ -127,6 +142,11 @@ export interface ProviderDto {
   dailyLimit: number;
   usedToday: number;
   cooldownUntil: number;
+  lastTestOk?: boolean;
+  lastTestStatusCode?: number;
+  lastTestLatencyMs?: number;
+  lastTestMessage?: string;
+  lastTestAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -166,6 +186,10 @@ export interface UsageLogDto {
   slotId?: string;
   modelId?: string;
   errorMessage?: string;
+  errorCategory?: string;
+  responseSnippet?: string;
+  fallbackTriggered?: boolean;
+  fallbackFromProvider?: string;
 }
 
 export interface LogSummaryDto {
@@ -398,4 +422,138 @@ export interface BridgeDesignSyncState {
   designMarkdown: string;
   updatedAt: string;
   updatedBy: 'user' | 'agent';
+}
+
+export interface AdminProviderAlert {
+  providerId: string;
+  providerName: string;
+  statusCode: number;
+  consecutiveErrors: number;
+  modelId?: string;
+  message: string;
+}
+
+export interface AdminOverviewTrendPoint {
+  dateKey: string;
+  label: string;
+  prds: number;
+  aiRequests: number;
+  errors: number;
+}
+
+export interface AdminOverviewDto {
+  globalDailyAiLimit: number;
+  dailyGenerateLimit: number;
+  ai: {
+    requests24h: number;
+    requestsToday: number;
+    totalLogs: number;
+    successCount: number;
+    errorCount: number;
+    successRate: number;
+    avgLatencyMs: number;
+    timeoutOr5xxCount: number;
+    healthyProviders: number;
+    activeProviders: number;
+    totalProviders: number;
+  };
+  providerAlerts: AdminProviderAlert[];
+  product: {
+    totalUsers: number;
+    newUsersToday: number;
+    newUsers7d: number;
+    proUsers: number;
+    freeUsers: number;
+    totalPrds: number;
+    prdsToday: number;
+    prds7d: number;
+    totalCanvasFrames: number;
+    totalChatSessions: number;
+    activeGlobalMcpTokens: number;
+    pendingCanvasFeedback: number;
+    resolvedCanvasFeedback: number;
+  };
+  trend7d: AdminOverviewTrendPoint[];
+  popular: {
+    workspaceModes: { simple: number; developer: number };
+    topTechStacks: Array<{ label: string; count: number }>;
+    slotDistribution: Array<{ slotId: string; label: string; count: number; tokens: number }>;
+  };
+  dataAvailability: {
+    firestoreConnected: boolean;
+    authUsersLoaded: boolean;
+    prdsLoaded: boolean;
+    mcpLoaded: boolean;
+  };
+}
+
+export interface AdminUserItemDto {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL: string | null;
+  emailVerified: boolean;
+  plan: 'free' | 'pro' | 'admin';
+  isPro: boolean;
+  proExpiresAt: string | null;
+  prdCount: number;
+  canvasFrameCount: number;
+  quotaUsedToday: number;
+  quotaLimitToday: number;
+  hasActiveMcpToken: boolean;
+  activeMcpTokenCount: number;
+  createdAt: string | null;
+  lastActiveAt: string | null;
+  source: 'auth' | 'quota-only';
+}
+
+export interface AdminAuditLogDto {
+  id: string;
+  action: string;
+  actorEmail: string;
+  actorUid: string;
+  target?: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface AdminEnvChecklistItem {
+  key: string;
+  label: string;
+  configured: boolean;
+  category: 'security' | 'firebase' | 'limits' | 'ai' | 'billing';
+}
+
+export interface AdminSystemDto {
+  systemConfig: SystemConfigDto;
+  envChecklist: AdminEnvChecklistItem[];
+  auditLogs: AdminAuditLogDto[];
+  storageMode: StorageMode;
+}
+
+export interface AdminMcpStatsDto {
+  accountsWithGlobalToken: number;
+  totalActiveTokens: number;
+  calls24h: number;
+  calls7d: number;
+  totalCalls: number;
+  errorCalls7d: number;
+  toolBreakdown: Array<{ toolName: string; count: number; okCount: number; errorCount: number }>;
+  pendingFeedback: number;
+  resolvedFeedback: number;
+  totalFrames: number;
+  recentCalls: Array<{
+    id: string;
+    toolName: string;
+    ok: boolean;
+    latencyMs: number;
+    scope: 'account' | 'project';
+    tokenPrefix?: string;
+    errorCategory?: string;
+    createdAt: string;
+  }>;
+  dataAvailability: {
+    firestoreConnected: boolean;
+    tokensLoaded: boolean;
+  };
 }
