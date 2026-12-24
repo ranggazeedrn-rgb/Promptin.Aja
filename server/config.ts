@@ -139,5 +139,8 @@ export const config = {
   allowLocalProviderUrl: process.env.ALLOW_LOCAL_PROVIDER_URL === 'true',
   gatewayTimeoutMs: 50_000,
   providerAttemptTimeoutMs: 24_000,
+  generateGatewayTimeoutMs: 100_000,
+  generatePrimaryTimeoutMs: 45_000,
+  generateFallbackTimeoutMs: 35_000,
   cooldownMs: 60_000
 } as const;

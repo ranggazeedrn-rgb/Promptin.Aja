@@ -16,6 +16,7 @@ export interface OpenAICompatibleRequest {
   maxTokens?: number;
   minJsonMaxTokens?: number;
   allowReasoningFallback?: boolean;
+  disableThinkingForJson?: boolean;
 }
 
 export type GatewayErrorReason =
@@ -408,13 +409,40 @@ async function executeOnce(
   }
 }
 
+export function shouldDisableGeminiThinking(model: string): boolean {
+  const lower = (model || '').toLowerCase();
+  return lower.includes('flash') || lower.includes('lite');
+}
+
+export function isThinkingConfigRejection(errorMessage: string | undefined): boolean {
+  if (!errorMessage) return false;
+  const lower = errorMessage.toLowerCase();
+  return (
+    lower.includes('thinkingconfig') ||
+    lower.includes('thinking_config') ||
+    lower.includes('thinkingbudget') ||
+    lower.includes('thinking_budget') ||
+    (lower.includes('thinking') &&
+      (lower.includes('unknown') ||
+        lower.includes('unsupported') ||
+        lower.includes('not supported') ||
+        lower.includes('invalid') ||
+        lower.includes('cannot find field')))
+  );
+}
+
 async function executeGeminiNativeOnce(
   url: string,
   params: OpenAICompatibleRequest,
-  useJsonMimeType: boolean
+  options: {
+    useJsonMimeType: boolean;
+    useThinkingOff: boolean;
+    timeoutMs?: number;
+  }
 ): Promise<OpenAICompatibleResult> {
+  const effectiveTimeoutMs = Math.max(2_000, options.timeoutMs ?? params.timeoutMs);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+  const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
   const startedAt = Date.now();
   const effectiveMaxTokens = resolveEffectiveMaxTokens(params);
 
@@ -435,8 +463,11 @@ async function executeGeminiNativeOnce(
     if (typeof effectiveMaxTokens === 'number') {
       generationConfig.maxOutputTokens = effectiveMaxTokens;
     }
-    if (useJsonMimeType) {
+    if (options.useJsonMimeType) {
       generationConfig.responseMimeType = 'application/json';
+    }
+    if (options.useThinkingOff) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
     }
 
     const body: Record<string, unknown> = {
@@ -559,10 +590,66 @@ export async function callOpenAICompatible(
 ): Promise<OpenAICompatibleResult> {
   if (isGeminiNativeUrl(params.baseUrl)) {
     const url = resolveGeminiGenerateContentUrl(params.baseUrl, params.model);
-    const first = await executeGeminiNativeOnce(url, params, Boolean(params.jsonMode));
-    if (!first.ok && params.jsonMode && first.statusCode === 400) {
-      return executeGeminiNativeOnce(url, params, false);
+    const deadlineAt = Date.now() + params.timeoutMs;
+    const useJsonMimeType = Boolean(params.jsonMode);
+    const useThinkingOff = Boolean(
+      params.disableThinkingForJson && shouldDisableGeminiThinking(params.model)
+    );
+
+    const first = await executeGeminiNativeOnce(url, params, {
+      useJsonMimeType,
+      useThinkingOff,
+      timeoutMs: params.timeoutMs
+    });
+
+    if (!first.ok && first.statusCode === 400) {
+      const remainingAfterFirst = deadlineAt - Date.now();
+      if (remainingAfterFirst >= 3_000) {
+        if (useThinkingOff && isThinkingConfigRejection(first.errorMessage)) {
+          const retryWithoutThinking = await executeGeminiNativeOnce(url, params, {
+            useJsonMimeType,
+            useThinkingOff: false,
+            timeoutMs: remainingAfterFirst
+          });
+          if (
+            !retryWithoutThinking.ok &&
+            useJsonMimeType &&
+            retryWithoutThinking.statusCode === 400 &&
+            deadlineAt - Date.now() >= 3_000
+          ) {
+            return executeGeminiNativeOnce(url, params, {
+              useJsonMimeType: false,
+              useThinkingOff: false,
+              timeoutMs: deadlineAt - Date.now()
+            });
+          }
+          return retryWithoutThinking;
+        }
+
+        if (useJsonMimeType) {
+          const retryWithoutJsonMime = await executeGeminiNativeOnce(url, params, {
+            useJsonMimeType: false,
+            useThinkingOff,
+            timeoutMs: remainingAfterFirst
+          });
+          if (
+            !retryWithoutJsonMime.ok &&
+            useThinkingOff &&
+            retryWithoutJsonMime.statusCode === 400 &&
+            isThinkingConfigRejection(retryWithoutJsonMime.errorMessage) &&
+            deadlineAt - Date.now() >= 3_000
+          ) {
+            return executeGeminiNativeOnce(url, params, {
+              useJsonMimeType: false,
+              useThinkingOff: false,
+              timeoutMs: deadlineAt - Date.now()
+            });
+          }
+          return retryWithoutJsonMime;
+        }
+      }
     }
+
     return first;
   }
 

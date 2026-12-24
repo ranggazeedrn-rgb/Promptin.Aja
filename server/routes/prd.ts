@@ -1,4 +1,5 @@
 import { Router, type Response } from 'express';
+import { config } from '../config.js';
 import { GatewayUnavailableError, runGatewayWithFallback } from '../gateway/index.js';
 import {
   buildGeneratePrdMessages,
@@ -102,9 +103,13 @@ prdRouter.post(
         slotId,
         messages: buildGeneratePrdMessages(idea, projectType, answers, outputControl.promptSuffix),
         jsonMode: true,
+        disableThinkingForJson: true,
         temperature: outputControl.temperature,
         maxTokens: Math.max(8192, outputControl.maxTokens),
         minJsonMaxTokens: 8192,
+        totalBudgetMs: config.generateGatewayTimeoutMs,
+        primaryAttemptTimeoutMs: config.generatePrimaryTimeoutMs,
+        fallbackAttemptTimeoutMs: config.generateFallbackTimeoutMs,
         parse: parseGeneratePrdResponse,
         parseDetailed: parseGeneratePrdResponseDetailed
       });

@@ -191,6 +191,10 @@ export interface GatewayCallOptions<T> {
   temperature?: number;
   maxTokens?: number;
   minJsonMaxTokens?: number;
+  totalBudgetMs?: number;
+  primaryAttemptTimeoutMs?: number;
+  fallbackAttemptTimeoutMs?: number;
+  disableThinkingForJson?: boolean;
   parse: (rawContent: string) => T | null;
   parseDetailed?: (
     rawContent: string,
@@ -215,7 +219,9 @@ export async function runGatewayWithFallback<T>(
   let lastErrorReason: string | undefined;
   let previousFailedProviderName: string | undefined;
   const gatewayStartedAt = Date.now();
-  const totalBudgetMs = config.gatewayTimeoutMs;
+  const totalBudgetMs = options.totalBudgetMs ?? config.gatewayTimeoutMs;
+  const primaryTimeoutMs = options.primaryAttemptTimeoutMs ?? config.providerAttemptTimeoutMs;
+  const fallbackTimeoutMs = options.fallbackAttemptTimeoutMs ?? config.providerAttemptTimeoutMs;
   const protectedMessages = prependIdentitySystemMessage(options.messages);
 
   for (let idx = 0; idx < candidates.length; idx++) {
@@ -225,17 +231,18 @@ export async function runGatewayWithFallback<T>(
     const elapsedMs = Date.now() - gatewayStartedAt;
     const remainingMs = totalBudgetMs - elapsedMs;
 
-    if (remainingMs < 3_000) {
+    if (remainingMs < 4_000) {
       console.warn(
         `[Gateway Fallback] Budget waktu habis sebelum mencoba ${candidate.name} (sisa ${remainingMs} ms).`
       );
       break;
     }
 
-    // Reserve headroom so one slow provider cannot exhaust Vercel's 55s timeout
+    // Reserve small headroom when more fallbacks remain so slow primary never consumes full budget
+    const configuredAttemptMs = isFallbackAttempt ? fallbackTimeoutMs : primaryTimeoutMs;
     const attemptTimeoutMs = hasNext
-      ? Math.min(config.providerAttemptTimeoutMs, Math.max(8_000, remainingMs - 10_000))
-      : Math.min(config.providerAttemptTimeoutMs + 10_000, remainingMs);
+      ? Math.min(configuredAttemptMs, Math.max(8_000, remainingMs - 5_000))
+      : Math.min(configuredAttemptMs, remainingMs);
 
     const result = await callOpenAICompatible({
       baseUrl: candidate.baseUrl,
@@ -246,7 +253,8 @@ export async function runGatewayWithFallback<T>(
       jsonMode: options.jsonMode,
       temperature: options.temperature,
       maxTokens: options.maxTokens,
-      minJsonMaxTokens: options.minJsonMaxTokens
+      minJsonMaxTokens: options.minJsonMaxTokens,
+      disableThinkingForJson: options.disableThinkingForJson
     });
 
     if (result.ok) {
@@ -368,8 +376,16 @@ export async function runGatewayWithFallback<T>(
       await markProviderCooldown(candidate.id);
     }
 
-    // Automatically continue to the next active fallback on 502, 503, 404, 429, timeout, etc.
-    if (hasNext && (result.statusCode === 502 || result.statusCode === 503 || result.statusCode === 404 || result.statusCode === 429 || result.timedOut)) {
+    // Automatically continue to the next active fallback on 502, 503, 504, 404, 429, or timeout
+    if (
+      hasNext &&
+      (result.statusCode === 502 ||
+        result.statusCode === 503 ||
+        result.statusCode === 504 ||
+        result.statusCode === 404 ||
+        result.statusCode === 429 ||
+        result.timedOut)
+    ) {
       continue;
     }
   }
