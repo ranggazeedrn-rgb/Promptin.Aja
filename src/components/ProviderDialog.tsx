@@ -1,9 +1,9 @@
-import { Check, Download, Lock, Search, X } from 'lucide-react';
+import { Check, Download, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { createPortal } from 'react-dom';
 import { buildProviderNameForModel, filterModelIds } from '../lib/model-import';
 import { fetchAdminProviderModels } from '../services/api';
 import type { ProviderDto, ProviderFormInput } from '../types';
+import { Dialog } from './Dialog';
 
 interface ProviderDialogProps {
   open: boolean;
@@ -55,7 +55,7 @@ const BASE_URL_PRESETS: ReadonlyArray<BaseUrlPreset> = [
     baseUrl: '',
     defaultModel: '',
     defaultName: '',
-    hint: 'Endpoint OpenAI-compatible HTTPS lainnya'
+    hint: 'Gunakan endpoint OpenAI-compatible HTTPS lainnya'
   }
 ];
 
@@ -111,7 +111,6 @@ export function ProviderDialog({
       setDailyLimit(String(provider.dailyLimit ?? 100));
       setIsActive(provider.isActive);
       setSelectedPreset(detectPreset(provider.baseUrl ?? ''));
-      setImportedModels(Array.isArray(provider.availableModels) ? provider.availableModels : []);
     } else {
       const firstPreset = BASE_URL_PRESETS[0];
       setName('');
@@ -120,12 +119,12 @@ export function ProviderDialog({
       setDailyLimit('100');
       setIsActive(true);
       setSelectedPreset('gemini');
-      setImportedModels([]);
     }
     setApiKey('');
     setErrors({});
     setErrorMsg('');
     setSubmitting(false);
+    setImportedModels([]);
     setImportingModels(false);
     setModelPanelOpen(false);
     setModelFilter('');
@@ -134,23 +133,10 @@ export function ProviderDialog({
     setSelectedModels([]);
   }, [open, provider]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
-
   const filteredModels = useMemo(
     () => filterModelIds(importedModels, modelFilter),
     [importedModels, modelFilter]
   );
-
-  if (!open || typeof document === 'undefined') return null;
 
   const clearError = (field: keyof FieldErrors) => {
     setErrors((prev) => ({ ...prev, [field]: false }));
@@ -288,7 +274,6 @@ export function ProviderDialog({
         name: buildProviderNameForModel(name, trimmedBaseUrl, modelId),
         baseUrl: trimmedBaseUrl,
         model: modelId,
-        availableModels: importedModels.length ? importedModels : undefined,
         apiKey: trimmedKey,
         isActive,
         dailyLimit: limitNum
@@ -357,7 +342,6 @@ export function ProviderDialog({
         name: trimmedName,
         baseUrl: trimmedBaseUrl,
         model: trimmedModel,
-        ...(importedModels.length > 0 ? { availableModels: importedModels } : {}),
         isActive,
         dailyLimit: limitNum
       };
@@ -377,424 +361,374 @@ export function ProviderDialog({
   const activePresetInfo =
     BASE_URL_PRESETS.find((preset) => preset.id === selectedPreset) ?? BASE_URL_PRESETS[2];
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center sm:p-4 bg-[#171717]/45 backdrop-blur-xs"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      narrow
+      eyebrow={isEdit ? 'UBAH PROVIDER' : 'TAMBAH PROVIDER'}
+      title={isEdit && provider ? `Ubah ${provider.name}` : 'Tambah provider baru'}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="provider-dialog-title"
-        className="z-[100] w-full sm:max-w-xl h-auto max-h-[90dvh] flex flex-col bg-white border border-[#e5e5e5] rounded-t-3xl sm:rounded-3xl shadow-[0_24px_64px_rgba(23,23,23,0.18)] overflow-hidden"
-      >
-        <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4 border-b border-[#e5e5e5]">
-          <div className="min-w-0">
-            <p className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#4338ca]">
-              {isEdit ? 'UBAH PROVIDER' : 'TAMBAH PROVIDER'}
-            </p>
-            <h2
-              id="provider-dialog-title"
-              className="font-serif text-2xl font-normal text-[#171717] mt-0.5 [text-wrap:balance]"
-            >
-              {isEdit && provider ? `Ubah ${provider.name}` : 'Tambah provider baru'}
-            </h2>
+      <form id="provider-form" className="provider-form" onSubmit={handleSubmit} noValidate>
+        <div className="dialog__body dialog-form">
+          <div className="dialog-form__note">
+            API key dienkripsi di server menggunakan AES-256-GCM, disimpan permanen di database
+            server, dan hanya tampil tersamarkan di dashboard.
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup dialog"
-            className="w-10 h-10 shrink-0 rounded-full border border-[#e5e5e5] bg-[#fcfbf9] text-[#171717] flex items-center justify-center hover:border-[#171717] transition"
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-        </div>
 
-        <form
-          id="provider-form"
-          className="flex flex-col min-h-0 flex-1"
-          onSubmit={handleSubmit}
-          noValidate
-        >
-          <div className="overflow-y-auto overscroll-contain px-5 py-4 space-y-4">
-            {/* Preset Base URL */}
-            <div>
-              <span className="block text-xs font-semibold text-[#171717] mb-1.5">
-                Preset Base URL
-              </span>
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Pilih preset Base URL">
-                {BASE_URL_PRESETS.map((preset) => {
-                  const active = selectedPreset === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => handleSelectPreset(preset)}
-                      className={`min-h-[38px] px-3.5 rounded-full text-xs font-medium border transition whitespace-nowrap ${
-                        active
-                          ? 'bg-[#171717] text-white border-[#171717]'
-                          : 'bg-[#fcfbf9] text-[#171717] border-[#e5e5e5] hover:border-[#171717]'
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-xs text-[#666666] mt-1.5">{activePresetInfo.hint}</p>
+          <div className="field">
+            <span className="field__label">Preset cepat Base URL</span>
+            <div className="preset-chips" role="group" aria-label="Pilih preset Base URL">
+              {BASE_URL_PRESETS.map((preset) => {
+                const active = selectedPreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`preset-chip${active ? ' is-active' : ''}`}
+                    aria-pressed={active}
+                    onClick={() => handleSelectPreset(preset)}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
+            <p className="field__hint">{activePresetInfo.hint}</p>
+          </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="provider-name">
-                Nama provider
+          <div className="field">
+            <label className="field__label" htmlFor="provider-name">
+              Nama provider
+            </label>
+            <input
+              className="input"
+              id="provider-name"
+              name="name"
+              type="text"
+              maxLength={60}
+              required
+              autoComplete="off"
+              value={name}
+              aria-invalid={errors.name ? 'true' : undefined}
+              placeholder="Contoh: Gemini 2.5 Flash"
+              onChange={(event) => {
+                setName(event.target.value);
+                clearError('name');
+              }}
+            />
+          </div>
+
+          <div className="field">
+            <label className="field__label" htmlFor="provider-base-url">
+              Base URL
+            </label>
+            <input
+              className="input"
+              id="provider-base-url"
+              name="baseUrl"
+              type="url"
+              maxLength={240}
+              required
+              autoComplete="off"
+              spellCheck={false}
+              value={baseUrl}
+              aria-invalid={errors.baseUrl ? 'true' : undefined}
+              placeholder="https://api.example.com/v1"
+              onChange={(event) => {
+                const val = event.target.value;
+                setBaseUrl(val);
+                setSelectedPreset(detectPreset(val));
+                clearError('baseUrl');
+                if (importedModels.length || modelPanelOpen || modelImportError) {
+                  resetImportedList();
+                }
+              }}
+            />
+          </div>
+
+          <div className="form-row">
+            <div className="field">
+              <label className="field__label" htmlFor="provider-key">
+                API key
               </label>
               <input
-                className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl border bg-white text-sm text-[#171717] focus:outline-none focus:border-[#4338ca] ${
-                  errors.name ? 'border-[#dc2626]' : 'border-[#e5e5e5]'
-                }`}
-                id="provider-name"
-                name="name"
-                type="text"
-                maxLength={60}
-                required
-                autoComplete="off"
-                value={name}
-                aria-invalid={errors.name ? 'true' : undefined}
-                placeholder="Contoh: Gemini 2.5 Flash"
+                className="input"
+                id="provider-key"
+                name="apiKey"
+                type="password"
+                maxLength={300}
+                autoComplete="new-password"
+                spellCheck={false}
+                required={!isEdit}
+                value={apiKey}
+                aria-invalid={errors.apiKey ? 'true' : undefined}
+                placeholder={
+                  isEdit && provider
+                    ? `Kosongkan untuk tetap memakai ${provider.keyMask}`
+                    : 'Tempel API key provider'
+                }
                 onChange={(event) => {
-                  setName(event.target.value);
-                  clearError('name');
+                  setApiKey(event.target.value);
+                  clearError('apiKey');
+                  if (modelImportError) setModelImportError('');
                 }}
               />
+              <p className="field__hint" id="provider-key-hint">
+                {isEdit && provider ? `Kunci saat ini ${provider.keyMask}. ` : ''}
+                Disimpan terenkripsi di server.
+              </p>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="provider-base-url">
-                Base URL
+            <div className="field">
+              <label className="field__label" htmlFor="provider-limit">
+                Batas harian provider
               </label>
               <input
-                className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl border bg-white font-mono text-xs text-[#171717] focus:outline-none focus:border-[#4338ca] ${
-                  errors.baseUrl ? 'border-[#dc2626]' : 'border-[#e5e5e5]'
-                }`}
-                id="provider-base-url"
-                name="baseUrl"
-                type="url"
-                maxLength={240}
+                className="input"
+                id="provider-limit"
+                name="dailyLimit"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={100000}
+                step={1}
+                required
+                value={dailyLimit}
+                aria-invalid={errors.dailyLimit ? 'true' : undefined}
+                onChange={(event) => {
+                  setDailyLimit(event.target.value);
+                  clearError('dailyLimit');
+                }}
+              />
+              <p className="field__hint">
+                Maksimum request per hari sebelum dilewati fallback.
+              </p>
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="field__label" htmlFor="provider-model">
+              Model
+            </label>
+            <div className="model-input-row">
+              <input
+                className="input"
+                id="provider-model"
+                name="model"
+                type="text"
+                maxLength={120}
                 required
                 autoComplete="off"
                 spellCheck={false}
-                value={baseUrl}
-                aria-invalid={errors.baseUrl ? 'true' : undefined}
-                placeholder="https://api.example.com/v1"
+                value={model}
+                aria-invalid={errors.model ? 'true' : undefined}
+                placeholder="gemini-2.5-flash"
                 onChange={(event) => {
-                  const val = event.target.value;
-                  setBaseUrl(val);
-                  setSelectedPreset(detectPreset(val));
-                  clearError('baseUrl');
-                  if (importedModels.length || modelPanelOpen || modelImportError) {
-                    resetImportedList();
-                  }
+                  setModel(event.target.value);
+                  clearError('model');
                 }}
               />
+              <button
+                type="button"
+                id="import-models-btn"
+                className="btn btn--outline btn--sm model-import-btn"
+                disabled={importingModels || submitting}
+                aria-expanded={modelPanelOpen}
+                onClick={() => {
+                  void handleImportModels();
+                }}
+              >
+                <Download size={13} aria-hidden="true" />
+                {importingModels ? 'Mengambil...' : 'Impor Model'}
+              </button>
             </div>
+            <p className="field__hint">
+              Ketik manual atau klik <strong>Impor Model</strong> untuk mengambil daftar langsung
+              dari endpoint <code>/models</code>.
+            </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="provider-key">
-                  {isEdit ? 'Ganti API key (opsional)' : 'API key'}
-                </label>
-                <input
-                  className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl border bg-white font-mono text-xs text-[#171717] focus:outline-none focus:border-[#4338ca] ${
-                    errors.apiKey ? 'border-[#dc2626]' : 'border-[#e5e5e5]'
-                  }`}
-                  id="provider-key"
-                  name="apiKey"
-                  type="password"
-                  maxLength={300}
-                  autoComplete="new-password"
-                  spellCheck={false}
-                  required={!isEdit}
-                  value={apiKey}
-                  aria-invalid={errors.apiKey ? 'true' : undefined}
-                  placeholder={isEdit ? 'Kosongkan untuk tetap memakai key lama' : 'Tempel API key provider'}
-                  onChange={(event) => {
-                    setApiKey(event.target.value);
-                    clearError('apiKey');
-                    if (modelImportError) setModelImportError('');
-                  }}
-                />
-                <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[#666666]">
-                  <Lock size={11} className="shrink-0 text-[#4338ca]" aria-hidden="true" />
-                  <span>
-                    {isEdit && provider
-                      ? `Tersimpan · terenkripsi (${provider.keyMask})`
-                      : 'Disimpan terenkripsi AES-256-GCM di server.'}
-                  </span>
-                </p>
-              </div>
+            {modelImportError ? (
+              <p className="form-error model-import-error" id="model-import-error" role="alert">
+                {modelImportError}
+              </p>
+            ) : null}
 
-              <div>
-                <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="provider-limit">
-                  Batas harian provider
-                </label>
-                <input
-                  className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl border bg-white font-mono text-xs tabular-nums text-[#171717] focus:outline-none focus:border-[#4338ca] ${
-                    errors.dailyLimit ? 'border-[#dc2626]' : 'border-[#e5e5e5]'
-                  }`}
-                  id="provider-limit"
-                  name="dailyLimit"
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={100000}
-                  step={1}
-                  required
-                  value={dailyLimit}
-                  aria-invalid={errors.dailyLimit ? 'true' : undefined}
-                  onChange={(event) => {
-                    setDailyLimit(event.target.value);
-                    clearError('dailyLimit');
-                  }}
-                />
-                <p className="mt-1.5 text-[11px] text-[#666666]">
-                  Maks. request harian sebelum beralih fallback.
-                </p>
-              </div>
-            </div>
+            {modelPanelOpen ? (
+              <div className="model-picker" aria-label="Pilihan model dari endpoint">
+                <div className="model-picker__head">
+                  <label className="model-picker__search" htmlFor="model-picker-filter">
+                    <Search size={13} aria-hidden="true" />
+                    <input
+                      id="model-picker-filter"
+                      type="search"
+                      value={modelFilter}
+                      placeholder="Cari ID model..."
+                      autoComplete="off"
+                      spellCheck={false}
+                      onChange={(event) => setModelFilter(event.target.value)}
+                    />
+                  </label>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="provider-model">
-                Model utama
-              </label>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  className={`flex-1 min-w-0 min-h-[42px] px-3.5 py-2 rounded-xl border bg-white font-mono text-xs text-[#171717] focus:outline-none focus:border-[#4338ca] ${
-                    errors.model ? 'border-[#dc2626]' : 'border-[#e5e5e5]'
-                  }`}
-                  id="provider-model"
-                  name="model"
-                  type="text"
-                  maxLength={120}
-                  required
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={model}
-                  aria-invalid={errors.model ? 'true' : undefined}
-                  placeholder="gemini-2.5-flash"
-                  onChange={(event) => {
-                    setModel(event.target.value);
-                    clearError('model');
-                  }}
-                />
-                <button
-                  type="button"
-                  id="import-models-btn"
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-xl border border-[#e5e5e5] bg-[#fcfbf9] text-xs font-medium text-[#171717] hover:border-[#171717] transition shrink-0 whitespace-nowrap disabled:opacity-50"
-                  disabled={importingModels || submitting}
-                  aria-expanded={modelPanelOpen}
-                  onClick={() => {
-                    void handleImportModels();
-                  }}
-                >
-                  <Download size={13} aria-hidden="true" />
-                  <span>{importingModels ? 'Mengambil...' : 'Impor Model'}</span>
-                </button>
-              </div>
-
-              {importedModels.length > 0 && !modelPanelOpen ? (
-                <button
-                  type="button"
-                  onClick={() => setModelPanelOpen(true)}
-                  className="mt-1.5 text-xs font-medium text-[#4338ca] hover:underline"
-                >
-                  Pilih dari {importedModels.length} model tersimpan
-                </button>
-              ) : null}
-
-              {modelImportError ? (
-                <p className="mt-2 text-xs text-[#b91c1c] bg-[#fef2f2] border border-[#fecaca] rounded-xl px-3 py-2" role="alert">
-                  {modelImportError}
-                </p>
-              ) : null}
-
-              {modelPanelOpen ? (
-                <div className="mt-2.5 rounded-2xl border border-[#e5e5e5] bg-[#fcfbf9] p-3 space-y-2.5" aria-label="Pilihan model dari endpoint">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 flex-1 min-w-[160px] px-2.5 min-h-[38px] rounded-xl border border-[#e5e5e5] bg-white" htmlFor="model-picker-filter">
-                      <Search size={13} className="text-[#737373] shrink-0" aria-hidden="true" />
-                      <input
-                        id="model-picker-filter"
-                        type="search"
-                        className="w-full text-xs bg-transparent focus:outline-none font-mono"
-                        value={modelFilter}
-                        placeholder="Cari ID model..."
-                        autoComplete="off"
-                        spellCheck={false}
-                        onChange={(event) => setModelFilter(event.target.value)}
-                      />
-                    </label>
-
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-[11px] text-[#666666] tabular-nums">
-                        {filteredModels.length}/{importedModels.length}
-                      </span>
-                      {!isEdit && onCreateBatch && importedModels.length > 1 ? (
-                        <button
-                          type="button"
-                          className={`min-h-[34px] px-2.5 rounded-lg text-xs font-medium border transition ${
-                            multiSelectMode
-                              ? 'bg-[#eef2ff] text-[#4338ca] border-[#c7d2fe]'
-                              : 'bg-white text-[#171717] border-[#e5e5e5]'
-                          }`}
-                          onClick={() => {
-                            setMultiSelectMode((prev) => !prev);
-                            setSelectedModels([]);
-                          }}
-                        >
-                          {multiSelectMode ? 'Pilih satu' : 'Pilih banyak'}
-                        </button>
-                      ) : null}
+                  <div className="model-picker__tools">
+                    <span className="mono model-picker__count tabular-nums">
+                      {filteredModels.length}/{importedModels.length}
+                    </span>
+                    {!isEdit && onCreateBatch && importedModels.length > 1 ? (
                       <button
                         type="button"
-                        className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[#ede9de] text-[#525252]"
-                        aria-label="Tutup daftar model"
-                        onClick={() => setModelPanelOpen(false)}
-                      >
-                        <X size={14} aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {importedModels.length === 0 ? (
-                    <p className="text-xs text-[#666666] py-2">
-                      Endpoint merespons normal, tetapi tidak ada model yang terdaftar. Ketik ID model secara manual di atas.
-                    </p>
-                  ) : filteredModels.length === 0 ? (
-                    <p className="text-xs text-[#666666] py-2">
-                      Tidak ada model yang cocok dengan &ldquo;{modelFilter}&rdquo;.
-                    </p>
-                  ) : multiSelectMode && !isEdit ? (
-                    <div className="max-h-48 overflow-y-auto space-y-1 pr-1" role="group" aria-label="Pilih beberapa model">
-                      {filteredModels.map((modelId) => {
-                        const checked = selectedModels.includes(modelId);
-                        return (
-                          <label
-                            key={modelId}
-                            className={`flex items-center gap-2.5 min-h-[38px] px-2.5 py-1.5 rounded-xl cursor-pointer text-xs font-mono border transition ${
-                              checked
-                                ? 'bg-[#eef2ff] border-[#c7d2fe] text-[#3730a3]'
-                                : 'bg-white border-transparent hover:border-[#e5e5e5] text-[#171717]'
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => handleToggleMultiModel(modelId)}
-                              className="rounded border-[#d4d4d4] text-[#4338ca]"
-                            />
-                            <span className="truncate">{modelId}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="max-h-48 overflow-y-auto space-y-1 pr-1" role="listbox" aria-label="Daftar model tersedia">
-                      {filteredModels.map((modelId) => {
-                        const isCurrent = model.trim() === modelId;
-                        return (
-                          <button
-                            key={modelId}
-                            type="button"
-                            role="option"
-                            aria-selected={isCurrent}
-                            className={`w-full flex items-center justify-between gap-2 min-h-[38px] px-2.5 py-1.5 rounded-xl text-left text-xs font-mono transition ${
-                              isCurrent
-                                ? 'bg-[#eef2ff] text-[#3730a3] font-medium'
-                                : 'bg-white text-[#171717] hover:bg-[#f3f0e8]'
-                            }`}
-                            onClick={() => {
-                              setModel(modelId);
-                              clearError('model');
-                              setModelPanelOpen(false);
-                            }}
-                          >
-                            <span className="truncate">{modelId}</span>
-                            {isCurrent ? <Check size={14} className="shrink-0 text-[#4338ca]" aria-hidden="true" /> : null}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {multiSelectMode && !isEdit && onCreateBatch && importedModels.length > 0 ? (
-                    <div className="pt-2 border-t border-[#e5e5e5] flex items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] text-[#666666] tabular-nums">
-                        {selectedModels.length} dipilih
-                      </span>
-                      <button
-                        type="button"
-                        id="batch-add-models-btn"
-                        className="min-h-[36px] px-3.5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition disabled:opacity-50"
-                        disabled={selectedModels.length === 0 || submitting}
+                        className={`btn btn--ghost btn--xs model-picker__mode${
+                          multiSelectMode ? ' is-active' : ''
+                        }`}
                         onClick={() => {
-                          void handleBatchAddSelected();
+                          setMultiSelectMode((prev) => !prev);
+                          setSelectedModels([]);
                         }}
                       >
-                        {submitting ? 'Menambahkan...' : `Tambah ${selectedModels.length} Model`}
+                        {multiSelectMode ? 'Pilih satu' : 'Pilih banyak'}
                       </button>
-                    </div>
-                  ) : null}
+                    ) : null}
+                    <button
+                      type="button"
+                      className="model-picker__close"
+                      aria-label="Tutup daftar model"
+                      onClick={() => setModelPanelOpen(false)}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
-              ) : null}
-            </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#171717] mb-1.5" htmlFor="provider-status">
-                Status awal
-              </label>
-              <select
-                className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#e5e5e5] bg-white text-xs text-[#171717] focus:outline-none focus:border-[#4338ca]"
-                id="provider-status"
-                name="isActive"
-                value={isActive ? '1' : '0'}
-                onChange={(event) => setIsActive(event.target.value === '1')}
-              >
-                <option value="1">Aktif (dipakai saat fallback &amp; slot)</option>
-                <option value="0">Nonaktif (dilewati sementara)</option>
-              </select>
-            </div>
+                {importedModels.length === 0 ? (
+                  <p className="model-picker__empty">
+                    Endpoint merespons normal, tetapi tidak ada model yang terdaftar. Ketik ID model
+                    secara manual di kolom atas.
+                  </p>
+                ) : filteredModels.length === 0 ? (
+                  <p className="model-picker__empty">
+                    Tidak ada model yang cocok dengan kata kunci &ldquo;{modelFilter}&rdquo;.
+                  </p>
+                ) : multiSelectMode && !isEdit ? (
+                  <div
+                    className="model-picker__list"
+                    role="group"
+                    aria-label="Pilih beberapa model untuk ditambahkan berurutan"
+                  >
+                    {filteredModels.map((modelId) => {
+                      const checked = selectedModels.includes(modelId);
+                      return (
+                        <label
+                          key={modelId}
+                          className={`model-picker__option model-picker__option--check${
+                            checked ? ' is-selected' : ''
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => handleToggleMultiModel(modelId)}
+                          />
+                          <span className="model-picker__id">{modelId}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div
+                    className="model-picker__list"
+                    role="listbox"
+                    aria-label="Daftar model tersedia"
+                  >
+                    {filteredModels.map((modelId) => {
+                      const isCurrent = model.trim() === modelId;
+                      return (
+                        <button
+                          key={modelId}
+                          type="button"
+                          role="option"
+                          aria-selected={isCurrent}
+                          className={`model-picker__option${isCurrent ? ' is-selected' : ''}`}
+                          onClick={() => {
+                            setModel(modelId);
+                            clearError('model');
+                            setModelPanelOpen(false);
+                          }}
+                        >
+                          <span className="model-picker__id">{modelId}</span>
+                          {isCurrent ? (
+                            <Check size={14} className="model-picker__check" aria-hidden="true" />
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-            {errorMsg ? (
-              <p className="text-xs text-[#b91c1c] bg-[#fef2f2] border border-[#fecaca] rounded-xl px-3.5 py-2.5" id="provider-form-error" role="alert">
-                {errorMsg}
-              </p>
+                {multiSelectMode && !isEdit && onCreateBatch && importedModels.length > 0 ? (
+                  <div className="model-picker__foot">
+                    <span className="mono model-picker__selected-meta tabular-nums">
+                      {selectedModels.length} DIPILIH
+                    </span>
+                    <button
+                      type="button"
+                      id="batch-add-models-btn"
+                      className="btn btn--primary btn--xs"
+                      disabled={selectedModels.length === 0 || submitting}
+                      onClick={() => {
+                        void handleBatchAddSelected();
+                      }}
+                    >
+                      {submitting
+                        ? 'Menambahkan...'
+                        : `Tambahkan Model Terpilih (${selectedModels.length})`}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
-          <div className="flex items-center justify-end gap-2 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-[#e5e5e5] bg-[#fcfbf9]">
-            <button
-              className="min-h-[42px] px-4 rounded-full border border-[#e5e5e5] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition"
-              type="button"
-              onClick={onClose}
+          <div className="field">
+            <label className="field__label" htmlFor="provider-status">
+              Status
+            </label>
+            <select
+              className="select"
+              id="provider-status"
+              name="isActive"
+              value={isActive ? '1' : '0'}
+              onChange={(event) => setIsActive(event.target.value === '1')}
             >
-              Batal
-            </button>
-            <button
-              className="min-h-[42px] px-5 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4338ca] transition disabled:opacity-50"
-              type="submit"
-              id="provider-submit"
-              disabled={submitting}
-            >
-              {submitting ? 'Menyimpan...' : isEdit ? 'Simpan perubahan' : 'Tambah provider'}
-            </button>
+              <option value="1">Aktif</option>
+              <option value="0">Nonaktif</option>
+            </select>
           </div>
-        </form>
-      </div>
-    </div>,
-    document.body
+
+          {errorMsg ? (
+            <p className="form-error" id="provider-form-error" role="alert">
+              {errorMsg}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="dialog__foot">
+          <button className="btn btn--ghost btn--sm" type="button" onClick={onClose}>
+            Batal
+          </button>
+          <button
+            className="btn btn--primary btn--sm"
+            type="submit"
+            id="provider-submit"
+            disabled={submitting}
+          >
+            {submitting
+              ? 'Menyimpan...'
+              : isEdit
+                ? 'Simpan perubahan'
+                : 'Tambah provider'}
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }

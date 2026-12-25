@@ -2,14 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import type { User } from 'firebase/auth';
 import {
   ensureAnonymousSignedIn,
-  hasPendingAuthRedirect,
-  resolveAuthRedirectOnce,
   signInWithGoogle as libSignInGoogle,
   signInWithGitHub as libSignInGitHub,
   signInWithEmailPassword,
   signUpWithEmailPassword,
   sendPasswordReset,
-  resendVerificationEmail,
   signOutFirebase,
   subscribeAuthState,
   waitForAuthReady
@@ -19,15 +16,11 @@ import type { AuthUserState } from '../types';
 interface AuthContextValue {
   user: AuthUserState | null;
   authReady: boolean;
-  redirectPending: boolean;
-  redirectError: string | null;
-  clearRedirectError: () => void;
   ensureAnonymous: () => Promise<AuthUserState | null>;
-  signInGoogle: () => Promise<AuthUserState | null>;
-  signInGitHub: () => Promise<AuthUserState | null>;
+  signInGoogle: () => Promise<AuthUserState>;
+  signInGitHub: () => Promise<AuthUserState>;
   signInEmail: (email: string, pass: string, isSignUp: boolean) => Promise<AuthUserState>;
   resetPassword: (email: string) => Promise<void>;
-  resendVerification: () => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -51,44 +44,22 @@ function toAuthState(user: User | null): AuthUserState | null {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUserState | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [redirectPending, setRedirectPending] = useState<boolean>(() => hasPendingAuthRedirect());
-  const [redirectError, setRedirectError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    let unsubscribe = () => {};
-
-    const initAuth = async () => {
-      const redirectRes = await resolveAuthRedirectOnce();
+    void waitForAuthReady().then((initial) => {
       if (!active) return;
-
-      if (redirectRes.error) {
-        setRedirectError(redirectRes.error);
-      }
-
-      const initial = redirectRes.user ?? (await waitForAuthReady());
-      if (!active) return;
-
       setUser(toAuthState(initial));
-      setRedirectPending(false);
       setAuthReady(true);
-
-      unsubscribe = subscribeAuthState((nextUser) => {
-        if (!active) return;
-        setUser(toAuthState(nextUser));
-      });
-    };
-
-    void initAuth();
-
+    });
+    const unsubscribe = subscribeAuthState((nextUser) => {
+      if (!active) return;
+      setUser(toAuthState(nextUser));
+    });
     return () => {
       active = false;
       unsubscribe();
     };
-  }, []);
-
-  const clearRedirectError = useCallback(() => {
-    setRedirectError(null);
   }, []);
 
   const ensureAnonymous = useCallback(async () => {
@@ -99,12 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signInGoogle = useCallback(async () => {
-    setRedirectError(null);
     const signed = await libSignInGoogle();
-    if (!signed) {
-      setRedirectPending(true);
-      return null;
-    }
     const mapped = toAuthState(signed);
     if (!mapped) throw new Error('Gagal masuk dengan Google.');
     setUser(mapped);
@@ -112,12 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signInGitHub = useCallback(async () => {
-    setRedirectError(null);
     const signed = await libSignInGitHub();
-    if (!signed) {
-      setRedirectPending(true);
-      return null;
-    }
     const mapped = toAuthState(signed);
     if (!mapped) throw new Error('Gagal masuk dengan GitHub.');
     setUser(mapped);
@@ -125,7 +86,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signInEmail = useCallback(async (email: string, pass: string, isSignUp: boolean) => {
-    setRedirectError(null);
     const signed = isSignUp
       ? await signUpWithEmailPassword(email, pass)
       : await signInWithEmailPassword(email, pass);
@@ -139,17 +99,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await sendPasswordReset(email);
   }, []);
 
-  const resendVerification = useCallback(async () => {
-    await resendVerificationEmail();
-  }, []);
-
   const signOut = useCallback(async () => {
     await signOutFirebase();
-    setUser(null);
-    try {
-      window.localStorage.removeItem('promptin_user_cache');
-      window.sessionStorage.removeItem('promptin_auth_redirect_pending');
-    } catch {}
   }, []);
 
   return (
@@ -157,15 +108,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         authReady,
-        redirectPending,
-        redirectError,
-        clearRedirectError,
         ensureAnonymous,
         signInGoogle,
         signInGitHub,
         signInEmail,
         resetPassword,
-        resendVerification,
         signOut
       }}
     >

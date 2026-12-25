@@ -6,7 +6,6 @@ interface DialogProps {
   eyebrow: string;
   title: string;
   narrow?: boolean;
-  wide?: boolean;
   children: ReactNode;
   footer?: ReactNode;
 }
@@ -17,7 +16,6 @@ export function Dialog({
   eyebrow,
   title,
   narrow = false,
-  wide = false,
   children,
   footer
 }: DialogProps) {
@@ -51,7 +49,7 @@ export function Dialog({
   return (
     <dialog
       ref={dialogRef}
-      className={`dialog${narrow ? ' dialog--narrow' : ''}${wide ? ' dialog--wide' : ''}`}
+      className={`dialog${narrow ? ' dialog--narrow' : ''}`}
       aria-modal="true"
       aria-labelledby="dialog-title"
       onCancel={(event) => {

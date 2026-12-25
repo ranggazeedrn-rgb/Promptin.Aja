@@ -1,28 +1,22 @@
-import { Search, Trash2, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
-import { Dialog } from '../components/Dialog';
 import { ProcessingCard } from '../components/ProcessingCard';
 import { StatePanel } from '../components/StatePanel';
-import { SlideCommit } from '../components/ui/SlideCommit';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useReveal } from '../hooks/useReveal';
-import { useToast } from '../hooks/useToast';
 import { formatRelative } from '../lib/formatters';
 import { PROJECT_TYPE_ORDER, PROJECT_TYPES } from '../lib/project-data';
-import type { PrdDocument, ProjectTypeId } from '../types';
+import type { ProjectTypeId } from '../types';
 
 type TypeFilter = 'all' | ProjectTypeId;
 
 export function Riwayat() {
-  const { prds, prdsLoaded, prdsLoading, prdsError, syncPrds, removePrd } = usePrdStore();
-  const { showToast } = useToast();
+  const { prds, prdsLoaded, prdsLoading, prdsError, syncPrds } = usePrdStore();
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
-  const [deleteTarget, setDeleteTarget] = useState<PrdDocument | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const sortedPrds = prds
@@ -246,22 +240,11 @@ export function Riwayat() {
                       to="/chat"
                       state={{ initialPrdId: prd.id }}
                     >
-                      Chat Pomi{' '}
+                      Diskusi AI{' '}
                       <span className="text-link__arrow" aria-hidden="true">
                         →
                       </span>
                     </Link>
-                    <div className="history-card__quick-right">
-                      <button
-                        type="button"
-                        className="history-card__delete-btn"
-                        aria-label={`Hapus PRD ${prd.title}`}
-                        onClick={() => setDeleteTarget(prd)}
-                      >
-                        <Trash2 size={14} aria-hidden="true" />
-                        <span>Hapus</span>
-                      </button>
-                    </div>
                   </div>
                 </div>
               );
@@ -293,56 +276,6 @@ export function Riwayat() {
 
         <AppFooter />
       </div>
-
-      <Dialog
-        open={Boolean(deleteTarget)}
-        onClose={() => {
-          if (!deleting) setDeleteTarget(null);
-        }}
-        narrow
-        eyebrow="KONFIRMASI HAPUS"
-        title="Hapus PRD ini?"
-      >
-        <div className="dialog__body space-y-4">
-          <p className="text-sm leading-relaxed text-[#525252]">
-            PRD <strong className="text-[#171717]">{deleteTarget?.title}</strong> akan dihapus
-            permanen dari riwayat perangkat dan akun kamu. Tindakan ini tidak bisa dibatalkan.
-          </p>
-          <SlideCommit
-            key={deleteTarget?.id || 'delete-prd'}
-            variant="danger"
-            label="Geser untuk hapus"
-            committedLabel="PRD dihapus"
-            disabled={deleting}
-            onCommit={async () => {
-              if (!deleteTarget) return;
-              setDeleting(true);
-              try {
-                await removePrd(deleteTarget.id);
-                showToast(`PRD "${deleteTarget.title}" dihapus.`);
-                window.setTimeout(() => {
-                  setDeleteTarget(null);
-                  setDeleting(false);
-                }, 420);
-              } catch (err) {
-                setDeleting(false);
-                showToast(err instanceof Error ? err.message : 'Gagal menghapus PRD.');
-                throw err;
-              }
-            }}
-          />
-          <div className="flex justify-end">
-            <button
-              type="button"
-              className="btn btn--outline btn--sm"
-              disabled={deleting}
-              onClick={() => setDeleteTarget(null)}
-            >
-              Batal
-            </button>
-          </div>
-        </div>
-      </Dialog>
     </div>
   );
 }

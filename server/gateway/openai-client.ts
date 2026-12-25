@@ -14,9 +14,7 @@ export interface OpenAICompatibleRequest {
   jsonMode?: boolean;
   temperature?: number;
   maxTokens?: number;
-  minJsonMaxTokens?: number;
-  allowReasoningFallback?: boolean;
-  disableThinkingForJson?: boolean;
+  fastThinking?: boolean;
 }
 
 export type GatewayErrorReason =
@@ -33,9 +31,7 @@ export interface OpenAICompatibleResult {
   tokens: number;
   latencyMs: number;
   timedOut: boolean;
-  finishReason?: string | null;
   errorReason?: GatewayErrorReason;
-  errorMessage?: string;
 }
 
 export interface OpenAICompatibleModelsResult {
@@ -45,13 +41,10 @@ export interface OpenAICompatibleModelsResult {
   error?: string;
 }
 
-export interface OpenAICompatibleResponseJson {
+interface OpenAICompatibleResponseJson {
   choices?: Array<{
-    finish_reason?: string | null;
     message?: {
-      content?: string | Array<{ type?: string; text?: string; thought?: boolean }> | null;
-      reasoning_content?: string | Array<{ type?: string; text?: string; thought?: boolean }> | null;
-      reasoning?: string | null;
+      content?: string | Array<{ type?: string; text?: string }>;
     };
   }>;
   usage?: {
@@ -61,56 +54,24 @@ export interface OpenAICompatibleResponseJson {
   };
 }
 
-export function redactSecrets(raw: string, apiKey?: string): string {
-  let out = String(raw || '');
-  if (apiKey && apiKey.length >= 6) {
-    out = out.split(apiKey).join('[REDACTED]');
-  }
-  out = out
-    .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
-    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]')
-    .replace(/sk-[0-9A-Za-z_-]{16,}/g, '[REDACTED_KEY]')
-    .replace(/pa_live_[0-9A-Za-z_-]{12,}/g, '[REDACTED_TOKEN]')
-    .replace(/([?&](?:key|api_key|apiKey|token)=)[^&\s"'<>]+/gi, '$1[REDACTED]');
-  return out;
-}
-
-function isGeminiNativeUrl(baseUrl: string): boolean {
-  const clean = baseUrl.trim();
-  return /generativelanguage\.googleapis\.com/i.test(clean) && !/\/openai(?:\/|$)/i.test(clean);
-}
-
-function resolveGeminiGenerateContentUrl(baseUrl: string, model: string): string {
-  const clean = baseUrl.trim().replace(/\/+$/, '');
-  if (/:generateContent$/i.test(clean)) {
-    return clean;
-  }
-  const normalizedModel = model.trim().replace(/^models\//, '');
-  if (/\/models$/i.test(clean)) {
-    return `${clean}/${encodeURIComponent(normalizedModel)}:generateContent`;
-  }
-  if (/\/v1(?:beta)?$/i.test(clean)) {
-    return `${clean}/models/${encodeURIComponent(normalizedModel)}:generateContent`;
-  }
-  return `${clean}/v1beta/models/${encodeURIComponent(normalizedModel)}:generateContent`;
-}
-
-function resolveEffectiveMaxTokens(params: OpenAICompatibleRequest): number | undefined {
-  const rawMax = typeof params.maxTokens === 'number' && Number.isFinite(params.maxTokens)
-    ? Math.round(params.maxTokens)
-    : undefined;
-  if (params.jsonMode && typeof params.minJsonMaxTokens === 'number' && params.minJsonMaxTokens > 0) {
-    return Math.max(Math.round(params.minJsonMaxTokens), rawMax ?? 0);
-  }
-  return rawMax;
-}
-
 function resolveCompletionsUrl(baseUrl: string): string {
   const clean = baseUrl.trim().replace(/\/+$/, '');
   if (clean.endsWith('/chat/completions')) {
     return clean;
   }
   return `${clean}/chat/completions`;
+}
+
+export function isGeminiOpenAIEndpoint(baseUrl: string): boolean {
+  return /generativelanguage\.googleapis\.com/i.test(baseUrl);
+}
+
+export function resolveGeminiReasoningEffort(model: string): 'none' | 'low' {
+  const lower = model.trim().toLowerCase();
+  if (/pro|argon|carbon|neon|hydrogen|thinking/i.test(lower)) {
+    return 'low';
+  }
+  return 'none';
 }
 
 export function resolveModelsUrl(baseUrl: string): string {
@@ -180,23 +141,11 @@ function classifyUpstreamError(statusCode: number, rawText: string): GatewayErro
   return 'server_error';
 }
 
-function isThinkingPart(part: { type?: string; text?: string; thought?: boolean } | null | undefined): boolean {
-  if (!part || typeof part !== 'object') return true;
-  if (part.thought === true) return true;
-  const t = typeof part.type === 'string' ? part.type.toLowerCase() : '';
-  if (t === 'thought' || t === 'thinking' || t === 'reasoning') return true;
-  if (t && t !== 'text' && t !== 'output_text') return true;
-  return false;
-}
-
-function flattenTextParts(
-  raw: string | Array<{ type?: string; text?: string; thought?: boolean }> | null | undefined,
-  excludeThinking = false
-): string {
-  if (typeof raw === 'string') return raw;
-  if (Array.isArray(raw)) {
-    return raw
-      .filter((part) => (excludeThinking ? !isThinkingPart(part) : true))
+function extractMessageContent(data: OpenAICompatibleResponseJson): string {
+  const content = data.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
       .map((part) => (typeof part?.text === 'string' ? part.text : ''))
       .join('')
       .trim();
@@ -204,84 +153,15 @@ function flattenTextParts(
   return '';
 }
 
-function extractMessageContent(data: OpenAICompatibleResponseJson): string {
-  return flattenTextParts(data.choices?.[0]?.message?.content, true);
-}
-
-export function extractGeminiNativeText(data: unknown): {
-  text: string;
-  finishReason: string | null;
-  totalTokens: number;
-} {
-  if (!data || typeof data !== 'object') {
-    return { text: '', finishReason: null, totalTokens: 0 };
-  }
-  const obj = data as {
-    candidates?: Array<{
-      finishReason?: string | null;
-      content?: {
-        parts?: Array<{ text?: string; thought?: boolean; type?: string }>;
-      };
-    }>;
-    usageMetadata?: {
-      totalTokenCount?: number;
-      promptTokenCount?: number;
-      candidatesTokenCount?: number;
-    };
-  };
-  const candidate = obj.candidates?.[0];
-  const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
-  const text = parts
-    .filter((part) => !isThinkingPart(part) && typeof part?.text === 'string')
-    .map((part) => part.text || '')
-    .join('')
-    .trim();
-  const finishReason = typeof candidate?.finishReason === 'string' ? candidate.finishReason : null;
-  const usage = obj.usageMetadata;
-  const totalTokens =
-    typeof usage?.totalTokenCount === 'number'
-      ? usage.totalTokenCount
-      : (usage?.promptTokenCount ?? 0) + (usage?.candidatesTokenCount ?? 0);
-  return { text, finishReason, totalTokens };
-}
-
-export function extractPingConnectionContent(data: OpenAICompatibleResponseJson): string {
-  const content = extractMessageContent(data).trim();
-  if (content) return content;
-
-  const choice = data.choices?.[0];
-  const reasoningContent = flattenTextParts(choice?.message?.reasoning_content).trim();
-  if (reasoningContent) return reasoningContent;
-
-  const reasoning = typeof choice?.message?.reasoning === 'string' ? choice.message.reasoning.trim() : '';
-  if (reasoning) return reasoning;
-
-  if (typeof choice?.finish_reason === 'string' && choice.finish_reason.trim()) {
-    return 'OK';
-  }
-
-  const usage = data.usage;
-  if (
-    usage &&
-    ((typeof usage.total_tokens === 'number' && usage.total_tokens > 0) ||
-      (typeof usage.completion_tokens === 'number' && usage.completion_tokens > 0) ||
-      (typeof usage.prompt_tokens === 'number' && usage.prompt_tokens > 0))
-  ) {
-    return 'OK';
-  }
-
-  return '';
-}
-
 async function executeOnce(
   url: string,
   params: OpenAICompatibleRequest,
-  useResponseFormat: boolean
+  useResponseFormat: boolean,
+  useReasoningEffort: boolean
 ): Promise<OpenAICompatibleResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), params.timeoutMs);
   const startedAt = Date.now();
-  const effectiveMaxTokens = resolveEffectiveMaxTokens(params);
 
   try {
     const body: Record<string, unknown> = {
@@ -289,11 +169,14 @@ async function executeOnce(
       messages: params.messages,
       temperature: params.temperature ?? 0.4
     };
-    if (typeof effectiveMaxTokens === 'number') {
-      body.max_tokens = effectiveMaxTokens;
+    if (typeof params.maxTokens === 'number') {
+      body.max_tokens = params.maxTokens;
     }
     if (useResponseFormat) {
       body.response_format = { type: 'json_object' };
+    }
+    if (useReasoningEffort) {
+      body.reasoning_effort = resolveGeminiReasoningEffort(params.model);
     }
 
     const response = await fetch(url, {
@@ -310,23 +193,6 @@ async function executeOnce(
     const rawText = await response.text();
 
     if (!response.ok) {
-      let errSnippet = `HTTP ${response.status}`;
-      try {
-        const parsedErr = JSON.parse(rawText) as { error?: { message?: unknown }; message?: unknown };
-        const msg =
-          typeof parsedErr?.error?.message === 'string'
-            ? parsedErr.error.message
-            : typeof parsedErr?.message === 'string'
-              ? parsedErr.message
-              : rawText;
-        if (typeof msg === 'string' && msg.trim()) {
-          errSnippet = redactSecrets(msg, params.apiKey).trim().slice(0, 320);
-        }
-      } catch {
-        if (rawText.trim()) {
-          errSnippet = redactSecrets(rawText, params.apiKey).trim().slice(0, 320);
-        }
-      }
       return {
         ok: false,
         statusCode: response.status,
@@ -334,8 +200,7 @@ async function executeOnce(
         tokens: 0,
         latencyMs,
         timedOut: false,
-        errorReason: classifyUpstreamError(response.status, rawText),
-        errorMessage: errSnippet
+        errorReason: classifyUpstreamError(response.status, rawText)
       };
     }
 
@@ -349,18 +214,11 @@ async function executeOnce(
         content: '',
         tokens: 0,
         latencyMs,
-        timedOut: false,
-        errorMessage: 'Respons provider bukan JSON yang valid.'
+        timedOut: false
       };
     }
 
-    const finishReason =
-      typeof parsed.choices?.[0]?.finish_reason === 'string'
-        ? parsed.choices[0].finish_reason
-        : null;
-    const content = params.allowReasoningFallback
-      ? extractPingConnectionContent(parsed)
-      : extractMessageContent(parsed);
+    const content = extractMessageContent(parsed);
     const totalTokens =
       typeof parsed.usage?.total_tokens === 'number'
         ? parsed.usage.total_tokens
@@ -373,9 +231,7 @@ async function executeOnce(
         content: '',
         tokens: totalTokens,
         latencyMs,
-        timedOut: false,
-        finishReason,
-        errorMessage: 'Respons provider kosong (choices[0].message.content tidak ada).'
+        timedOut: false
       };
     }
 
@@ -385,8 +241,7 @@ async function executeOnce(
       content,
       tokens: totalTokens,
       latencyMs,
-      timedOut: false,
-      finishReason
+      timedOut: false
     };
   } catch (error) {
     const latencyMs = Date.now() - startedAt;
@@ -397,188 +252,7 @@ async function executeOnce(
       content: '',
       tokens: 0,
       latencyMs,
-      timedOut: isAbort,
-      errorMessage: isAbort
-        ? `Timeout setelah ${latencyMs} ms.`
-        : error instanceof Error
-          ? redactSecrets(error.message, params.apiKey).slice(0, 320)
-          : 'Gagal menghubungi endpoint provider.'
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export function shouldDisableGeminiThinking(model: string): boolean {
-  const lower = (model || '').toLowerCase();
-  return lower.includes('flash') || lower.includes('lite');
-}
-
-export function isThinkingConfigRejection(errorMessage: string | undefined): boolean {
-  if (!errorMessage) return false;
-  const lower = errorMessage.toLowerCase();
-  return (
-    lower.includes('thinkingconfig') ||
-    lower.includes('thinking_config') ||
-    lower.includes('thinkingbudget') ||
-    lower.includes('thinking_budget') ||
-    (lower.includes('thinking') &&
-      (lower.includes('unknown') ||
-        lower.includes('unsupported') ||
-        lower.includes('not supported') ||
-        lower.includes('invalid') ||
-        lower.includes('cannot find field')))
-  );
-}
-
-async function executeGeminiNativeOnce(
-  url: string,
-  params: OpenAICompatibleRequest,
-  options: {
-    useJsonMimeType: boolean;
-    useThinkingOff: boolean;
-    timeoutMs?: number;
-  }
-): Promise<OpenAICompatibleResult> {
-  const effectiveTimeoutMs = Math.max(2_000, options.timeoutMs ?? params.timeoutMs);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
-  const startedAt = Date.now();
-  const effectiveMaxTokens = resolveEffectiveMaxTokens(params);
-
-  try {
-    const systemTexts = params.messages
-      .filter((m) => m.role === 'system' && m.content.trim())
-      .map((m) => m.content.trim());
-    const contents = params.messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }]
-      }));
-
-    const generationConfig: Record<string, unknown> = {
-      temperature: params.temperature ?? 0.4
-    };
-    if (typeof effectiveMaxTokens === 'number') {
-      generationConfig.maxOutputTokens = effectiveMaxTokens;
-    }
-    if (options.useJsonMimeType) {
-      generationConfig.responseMimeType = 'application/json';
-    }
-    if (options.useThinkingOff) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    }
-
-    const body: Record<string, unknown> = {
-      contents,
-      generationConfig
-    };
-    if (systemTexts.length > 0) {
-      body.systemInstruction = {
-        parts: [{ text: systemTexts.join('\n\n') }]
-      };
-    }
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': params.apiKey
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal
-    });
-
-    const latencyMs = Date.now() - startedAt;
-    const rawText = await response.text();
-
-    if (!response.ok) {
-      let errSnippet = `HTTP ${response.status}`;
-      try {
-        const parsedErr = JSON.parse(rawText) as { error?: { message?: unknown }; message?: unknown };
-        const msg =
-          typeof parsedErr?.error?.message === 'string'
-            ? parsedErr.error.message
-            : typeof parsedErr?.message === 'string'
-              ? parsedErr.message
-              : rawText;
-        if (typeof msg === 'string' && msg.trim()) {
-          errSnippet = redactSecrets(msg, params.apiKey).trim().slice(0, 320);
-        }
-      } catch {
-        if (rawText.trim()) {
-          errSnippet = redactSecrets(rawText, params.apiKey).trim().slice(0, 320);
-        }
-      }
-      return {
-        ok: false,
-        statusCode: response.status,
-        content: '',
-        tokens: 0,
-        latencyMs,
-        timedOut: false,
-        errorReason: classifyUpstreamError(response.status, rawText),
-        errorMessage: errSnippet
-      };
-    }
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      return {
-        ok: false,
-        statusCode: 502,
-        content: '',
-        tokens: 0,
-        latencyMs,
-        timedOut: false,
-        errorMessage: 'Respons Gemini native bukan JSON yang valid.'
-      };
-    }
-
-    const extracted = extractGeminiNativeText(parsed);
-    if (!extracted.text) {
-      return {
-        ok: false,
-        statusCode: 502,
-        content: '',
-        tokens: extracted.totalTokens,
-        latencyMs,
-        timedOut: false,
-        finishReason: extracted.finishReason,
-        errorMessage:
-          extracted.finishReason === 'MAX_TOKENS'
-            ? 'Respons Gemini terpotong sebelum teks final keluar (MAX_TOKENS).'
-            : 'Respons Gemini kosong (tidak ada teks final non-thinking).'
-      };
-    }
-
-    return {
-      ok: true,
-      statusCode: response.status,
-      content: extracted.text,
-      tokens: extracted.totalTokens,
-      latencyMs,
-      timedOut: false,
-      finishReason: extracted.finishReason
-    };
-  } catch (error) {
-    const latencyMs = Date.now() - startedAt;
-    const isAbort = error instanceof Error && error.name === 'AbortError';
-    return {
-      ok: false,
-      statusCode: isAbort ? 504 : 503,
-      content: '',
-      tokens: 0,
-      latencyMs,
-      timedOut: isAbort,
-      errorMessage: isAbort
-        ? `Timeout setelah ${latencyMs} ms.`
-        : error instanceof Error
-          ? redactSecrets(error.message, params.apiKey).slice(0, 320)
-          : 'Gagal menghubungi endpoint Gemini.'
+      timedOut: isAbort
     };
   } finally {
     clearTimeout(timer);
@@ -588,75 +262,26 @@ async function executeGeminiNativeOnce(
 export async function callOpenAICompatible(
   params: OpenAICompatibleRequest
 ): Promise<OpenAICompatibleResult> {
-  if (isGeminiNativeUrl(params.baseUrl)) {
-    const url = resolveGeminiGenerateContentUrl(params.baseUrl, params.model);
-    const deadlineAt = Date.now() + params.timeoutMs;
-    const useJsonMimeType = Boolean(params.jsonMode);
-    const useThinkingOff = Boolean(
-      params.disableThinkingForJson && shouldDisableGeminiThinking(params.model)
-    );
+  const url = resolveCompletionsUrl(params.baseUrl);
+  const wantJson = Boolean(params.jsonMode);
+  const wantReasoning = Boolean(params.fastThinking && isGeminiOpenAIEndpoint(params.baseUrl));
 
-    const first = await executeGeminiNativeOnce(url, params, {
-      useJsonMimeType,
-      useThinkingOff,
-      timeoutMs: params.timeoutMs
-    });
-
-    if (!first.ok && first.statusCode === 400) {
-      const remainingAfterFirst = deadlineAt - Date.now();
-      if (remainingAfterFirst >= 3_000) {
-        if (useThinkingOff && isThinkingConfigRejection(first.errorMessage)) {
-          const retryWithoutThinking = await executeGeminiNativeOnce(url, params, {
-            useJsonMimeType,
-            useThinkingOff: false,
-            timeoutMs: remainingAfterFirst
-          });
-          if (
-            !retryWithoutThinking.ok &&
-            useJsonMimeType &&
-            retryWithoutThinking.statusCode === 400 &&
-            deadlineAt - Date.now() >= 3_000
-          ) {
-            return executeGeminiNativeOnce(url, params, {
-              useJsonMimeType: false,
-              useThinkingOff: false,
-              timeoutMs: deadlineAt - Date.now()
-            });
-          }
-          return retryWithoutThinking;
-        }
-
-        if (useJsonMimeType) {
-          const retryWithoutJsonMime = await executeGeminiNativeOnce(url, params, {
-            useJsonMimeType: false,
-            useThinkingOff,
-            timeoutMs: remainingAfterFirst
-          });
-          if (
-            !retryWithoutJsonMime.ok &&
-            useThinkingOff &&
-            retryWithoutJsonMime.statusCode === 400 &&
-            isThinkingConfigRejection(retryWithoutJsonMime.errorMessage) &&
-            deadlineAt - Date.now() >= 3_000
-          ) {
-            return executeGeminiNativeOnce(url, params, {
-              useJsonMimeType: false,
-              useThinkingOff: false,
-              timeoutMs: deadlineAt - Date.now()
-            });
-          }
-          return retryWithoutJsonMime;
-        }
-      }
-    }
-
+  const first = await executeOnce(url, params, wantJson, wantReasoning);
+  if (first.ok || first.statusCode !== 400) {
     return first;
   }
 
-  const url = resolveCompletionsUrl(params.baseUrl);
-  const first = await executeOnce(url, params, Boolean(params.jsonMode));
-  if (!first.ok && params.jsonMode && first.statusCode === 400) {
-    return executeOnce(url, params, false);
+  // Some Gemini models/endpoints reject reasoning_effort='none'; retry without it first
+  if (wantReasoning) {
+    const withoutReasoning = await executeOnce(url, params, wantJson, false);
+    if (withoutReasoning.ok || withoutReasoning.statusCode !== 400 || !wantJson) {
+      return withoutReasoning;
+    }
+    return executeOnce(url, params, false, false);
+  }
+
+  if (wantJson) {
+    return executeOnce(url, params, false, false);
   }
   return first;
 }

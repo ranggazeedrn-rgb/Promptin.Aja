@@ -1,30 +1,22 @@
 import { Router, type Response } from 'express';
-import { config } from '../config.js';
-import { GatewayUnavailableError, runGatewayWithFallback } from '../gateway/index.js';
 import {
-  buildGeneratePrdMessages,
+  GatewayUnavailableError,
+  runGatewayWithFallback,
+  runParallelPrdBatchesWithFallback
+} from '../gateway/index.js';
+import {
   buildRegenerateSectionMessages,
   buildTasksMessages,
-  parseGeneratePrdResponse,
-  parseGeneratePrdResponseDetailed,
   parseRegenerateResponse,
-  parseTasksResponse
+  parseTasksResponse,
+  PRD_BATCH_MAX_TOKENS
 } from '../gateway/prompts.js';
-import { resolvePublicSlotMeta } from '../lib/identityGuard.js';
-import { buildOutputControlContext, getSystemConfig } from '../lib/store.js';
-import {
-  assertSlotAccess,
-  isVerifiedAdmin,
-  requireAuth,
-  type AuthenticatedRequest
-} from '../middleware/auth.js';
+import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import {
   consumeQuotaForRequest,
   getQuotaStatusForRequest,
-  refundQuotaForRequest,
   requireDailyQuota
 } from '../middleware/quota.js';
-import { requireAiProtection } from '../middleware/rate-limit.js';
 import {
   cleanInputString,
   isProjectType,
@@ -44,32 +36,12 @@ prdRouter.get('/quota', requireAuth, async (req: AuthenticatedRequest, res: Resp
 prdRouter.post(
   '/prd/generate',
   requireAuth,
-  requireAiProtection,
   requireDailyQuota,
   async (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
     const idea = cleanInputString(body?.idea, 1200);
     const projectType = body?.projectType;
     const answers = sanitizeAnswers(body?.answers);
-    const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
-
-    if (!isVerifiedAdmin(req.authUser)) {
-      const sys = await getSystemConfig();
-      if (sys.maintenanceMode) {
-        res.status(503).json({ error: sys.maintenanceMessage });
-        return;
-      }
-      if (!sys.enableGeneratePrd) {
-        res.status(503).json({ error: 'Fitur Generate PRD sedang dinonaktifkan sementara untuk perbaikan.' });
-        return;
-      }
-    }
-
-    const access = await assertSlotAccess(slotId, req.authUser);
-    if (access.error) {
-      res.status(403).json({ error: access.error });
-      return;
-    }
 
     if (idea.length < 20) {
       res.status(400).json({
@@ -85,36 +57,17 @@ prdRouter.post(
       return;
     }
 
-    let quotaReserved = false;
     try {
-      const quota = await consumeQuotaForRequest(req);
-      if (!quota.allowed) {
-        res.status(429).json({
-          error: `Kuota generate harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
-          quota: quota.status
-        });
-        return;
-      }
-      quotaReserved = true;
-
-      const outputControl = await buildOutputControlContext('prd', ['architecture', 'copywriting', 'general']);
-      const result = await runGatewayWithFallback({
-        kind: 'generate',
-        slotId,
-        messages: buildGeneratePrdMessages(idea, projectType, answers, outputControl.promptSuffix),
-        jsonMode: true,
-        disableThinkingForJson: true,
-        temperature: outputControl.temperature,
-        maxTokens: Math.max(8192, outputControl.maxTokens),
-        minJsonMaxTokens: 8192,
-        totalBudgetMs: config.generateGatewayTimeoutMs,
-        primaryAttemptTimeoutMs: config.generatePrimaryTimeoutMs,
-        fallbackAttemptTimeoutMs: config.generateFallbackTimeoutMs,
-        parse: parseGeneratePrdResponse,
-        parseDetailed: parseGeneratePrdResponseDetailed
+      const result = await runParallelPrdBatchesWithFallback({
+        idea,
+        projectType,
+        answers,
+        maxTokens: PRD_BATCH_MAX_TOKENS,
+        timeoutMs: 24_000
       });
 
-      const slotMeta = resolvePublicSlotMeta(slotId);
+      const quota = await consumeQuotaForRequest(req);
+
       res.json({
         prd: {
           title: result.data.title,
@@ -124,18 +77,15 @@ prdRouter.post(
           sections: result.data.sections,
           currentVersion: 1
         },
-        quota: quota.status,
+        quota,
         meta: {
-          slotKey: slotMeta.slotKey,
-          slotLabel: slotMeta.slotLabel,
           latencyMs: result.latencyMs,
-          tokens: result.tokens
+          tokens: result.tokens,
+          batchALatencyMs: result.batchA.latencyMs,
+          batchBLatencyMs: result.batchB.latencyMs
         }
       });
     } catch (error) {
-      if (quotaReserved) {
-        await refundQuotaForRequest(req);
-      }
       if (error instanceof GatewayUnavailableError) {
         res.status(503).json({ error: error.message });
         return;
@@ -148,7 +98,6 @@ prdRouter.post(
 prdRouter.post(
   '/prd/regenerate-section',
   requireAuth,
-  requireAiProtection,
   async (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
     const title = cleanInputString(body?.title, 160);
@@ -158,13 +107,6 @@ prdRouter.post(
     const sectionId = body?.sectionId;
     const currentContent = cleanInputString(body?.currentContent, 12000);
     const instruction = cleanInputString(body?.instruction, 300);
-    const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
-
-    const access = await assertSlotAccess(slotId, req.authUser);
-    if (access.error) {
-      res.status(403).json({ error: access.error });
-      return;
-    }
 
     if (!title) {
       res.status(400).json({ error: 'Judul PRD wajib diisi.' });
@@ -188,33 +130,26 @@ prdRouter.post(
     }
 
     try {
-      const outputControl = await buildOutputControlContext('prd', ['architecture', 'copywriting', 'general']);
       const result = await runGatewayWithFallback({
         kind: 'regenerate',
-        slotId,
         messages: buildRegenerateSectionMessages({
           title,
           projectType,
           idea,
           answers,
           section: { id: def.id, title: def.title, content: currentContent },
-          instruction,
-          skillContext: outputControl.promptSuffix
+          instruction
         }),
         jsonMode: true,
-        temperature: outputControl.temperature,
-        maxTokens: outputControl.maxTokens,
+        temperature: 0.45,
         parse: parseRegenerateResponse
       });
 
-      const slotMeta = resolvePublicSlotMeta(slotId);
       res.json({
         sectionId: def.id,
         title: def.title,
         content: result.data,
         meta: {
-          slotKey: slotMeta.slotKey,
-          slotLabel: slotMeta.slotLabel,
           latencyMs: result.latencyMs,
           tokens: result.tokens
         }
@@ -232,19 +167,11 @@ prdRouter.post(
 prdRouter.post(
   '/prd/tasks',
   requireAuth,
-  requireAiProtection,
   async (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
     const title = cleanInputString(body?.title, 160);
     const projectType = body?.projectType;
     const sections = sanitizePrdSections(body?.sections);
-    const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
-
-    const access = await assertSlotAccess(slotId, req.authUser);
-    if (access.error) {
-      res.status(403).json({ error: access.error });
-      return;
-    }
 
     if (!title) {
       res.status(400).json({ error: 'Judul PRD wajib diisi.' });
@@ -262,23 +189,17 @@ prdRouter.post(
     }
 
     try {
-      const outputControl = await buildOutputControlContext('prd', ['architecture', 'general']);
       const result = await runGatewayWithFallback({
         kind: 'tasks',
-        slotId,
-        messages: buildTasksMessages(title, projectType, sections, outputControl.promptSuffix),
+        messages: buildTasksMessages(title, projectType, sections),
         jsonMode: true,
-        temperature: outputControl.temperature,
-        maxTokens: outputControl.maxTokens,
+        temperature: 0.35,
         parse: parseTasksResponse
       });
 
-      const slotMeta = resolvePublicSlotMeta(slotId);
       res.json({
         tasks: result.data,
         meta: {
-          slotKey: slotMeta.slotKey,
-          slotLabel: slotMeta.slotLabel,
           latencyMs: result.latencyMs,
           tokens: result.tokens
         }

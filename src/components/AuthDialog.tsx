@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react';
-import { createPortal } from 'react-dom';
 import { Sparkles } from 'lucide-react';
 import { Dialog } from './Dialog';
 import { useAuth } from '../hooks/useAuth';
@@ -11,27 +10,21 @@ interface AuthDialogProps {
 }
 
 export function AuthDialog({ open, onClose }: AuthDialogProps) {
-  const { user, signInGoogle, signInGitHub, signInEmail, resetPassword, resendVerification } = useAuth();
+  const { signInGoogle, signInGitHub, signInEmail, resetPassword } = useAuth();
   const { showToast } = useToast();
 
   const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [resending, setResending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
   const handleGoogle = async () => {
     setError(null);
-    setInfoMessage(null);
     setLoading(true);
     try {
-      const signed = await signInGoogle();
-      if (!signed) {
-        setInfoMessage('Mengalihkan ke halaman masuk Google…');
-        return;
-      }
+      await signInGoogle();
       showToast('Berhasil masuk dengan Google! +2 kuota aktif.');
       onClose();
     } catch (err) {
@@ -43,14 +36,9 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
 
   const handleGitHub = async () => {
     setError(null);
-    setInfoMessage(null);
     setLoading(true);
     try {
-      const signed = await signInGitHub();
-      if (!signed) {
-        setInfoMessage('Mengalihkan ke halaman masuk GitHub…');
-        return;
-      }
+      await signInGitHub();
       showToast('Berhasil masuk dengan GitHub! +2 kuota aktif.');
       onClose();
     } catch (err) {
@@ -74,7 +62,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
       setLoading(true);
       try {
         await resetPassword(cleanEmail);
-        setInfoMessage('Jika email terdaftar dengan metode Email/Password, link reset telah dikirim. Cek kotak masuk, Spam, atau Promosi.');
+        setInfoMessage('Email reset password telah dikirim. Periksa kotak masuk Anda.');
         showToast('Email reset password terkirim.');
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Gagal mengirim email reset.');
@@ -94,24 +82,18 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
       await signInEmail(cleanEmail, password, mode === 'signup');
       showToast(
         mode === 'signup'
-          ? 'Akun berhasil dibuat! Cek email untuk verifikasi. +2 kuota aktif.'
+          ? 'Akun berhasil dibuat! +2 kuota aktif.'
           : 'Berhasil masuk! +2 kuota aktif.'
       );
       onClose();
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Autentikasi email gagal.';
-      setError(errMsg);
-      if (errMsg.includes('already-in-use') || errMsg.includes('sudah terdaftar')) {
-        setMode('signin');
-      }
+      setError(err instanceof Error ? err.message : 'Autentikasi email gagal.');
     } finally {
       setLoading(false);
     }
   };
 
-  if (!open) return null;
-
-  return createPortal(
+  return (
     <Dialog
       open={open}
       onClose={onClose}
@@ -119,40 +101,10 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
       eyebrow="AKUN & BONUS KUOTA"
       title={mode === 'forgot' ? 'Reset password' : 'Dapatkan +2 PRD gratis.'}
     >
-      <div className="dialog__body dialog-form auth-modal-content" style={{ height: 'auto' }}>
+      <div className="dialog__body dialog-form">
         <p className="auth-dialog__intro" style={{ color: 'var(--muted-strong)', fontSize: '0.95rem', lineHeight: '1.6', marginBottom: '1.25rem' }}>
           Masuk atau buat akun permanen untuk membuka bonus <strong>+2 generate PRD ekstra</strong> setiap hari, serta menyimpan riwayat selamanya.
         </p>
-
-        {user && !user.isAnonymous && user.provider === 'password' && !user.emailVerified ? (
-          <div style={{ marginBottom: '1.25rem', padding: '0.85rem 1rem', borderRadius: '0.75rem', background: 'rgba(251, 191, 36, 0.12)', border: '1px solid rgba(251, 191, 36, 0.3)', color: 'var(--ink)' }}>
-            <p style={{ fontSize: '0.85rem', marginBottom: '0.5rem', lineHeight: '1.5' }}>
-              Email Anda belum diverifikasi. Cek kotak masuk atau klik tombol di bawah untuk kirim ulang link verifikasi.
-            </p>
-            <button
-              type="button"
-              className="btn btn--outline"
-              style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
-              disabled={resending || loading}
-              onClick={async () => {
-                setResending(true);
-                setError(null);
-                setInfoMessage(null);
-                try {
-                  await resendVerification();
-                  setInfoMessage('Link verifikasi berhasil dikirim ulang. Periksa inbox, Spam, atau Promosi.');
-                  showToast('Email verifikasi terkirim.');
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : 'Gagal mengirim ulang verifikasi.');
-                } finally {
-                  setResending(false);
-                }
-              }}
-            >
-              {resending ? 'Mengirim...' : 'Kirim Ulang Verifikasi'}
-            </button>
-          </div>
-        ) : null}
 
         {error ? (
           <div className="field__error" role="alert" style={{ marginBottom: '1.25rem' }}>
@@ -181,7 +133,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             <button
               type="button"
               className="btn btn--outline btn--block"
-              disabled={loading || resending}
+              disabled={loading}
               onClick={() => void handleGoogle()}
             >
               <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
@@ -208,7 +160,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             <button
               type="button"
               className="btn btn--dark btn--block"
-              disabled={loading || resending}
+              disabled={loading}
               onClick={() => void handleGitHub()}
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -237,7 +189,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
               type="email"
               className="input"
               required
-              disabled={loading || resending}
+              disabled={loading}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="nama@email.com"
@@ -270,7 +222,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                 type="password"
                 className="input"
                 required
-                disabled={loading || resending}
+                disabled={loading}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Minimal 6 karakter"
@@ -281,7 +233,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
           <button
             type="submit"
             className="btn btn--primary btn--block"
-            disabled={loading || resending || !email.trim() || (mode !== 'forgot' && password.length < 6)}
+            disabled={loading || !email.trim() || (mode !== 'forgot' && password.length < 6)}
           >
             <Sparkles size={16} aria-hidden="true" />
             <span>
@@ -342,7 +294,6 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
           )}
         </div>
       </div>
-    </Dialog>,
-    document.body
+    </Dialog>
   );
 }

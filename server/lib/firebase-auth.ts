@@ -5,11 +5,6 @@ import { config } from '../config.js';
 import type { AuthUser } from '../types.js';
 
 let cachedFirestore: Firestore | null = null;
-let testFirestoreOverride: Firestore | null = null;
-
-export function setAdminFirestoreForTest(db: Firestore | null): void {
-  testFirestoreOverride = db;
-}
 
 export function getAdminApp(): App {
   if (getApps().length > 0) {
@@ -30,13 +25,10 @@ export function getAdminApp(): App {
 }
 
 export function isFirestoreStorageConfigured(): boolean {
-  return Boolean(testFirestoreOverride || config.firebaseServiceAccount);
+  return Boolean(config.firebaseServiceAccount);
 }
 
 export function getAdminFirestore(): Firestore | null {
-  if (testFirestoreOverride) {
-    return testFirestoreOverride;
-  }
   if (!config.firebaseServiceAccount) {
     return null;
   }
@@ -53,8 +45,7 @@ export function getAdminFirestore(): Firestore | null {
 export async function verifyFirebaseBearerToken(token: string): Promise<AuthUser> {
   const app = getAdminApp();
   const decoded: DecodedIdToken = await getAuth(app).verifyIdToken(token);
-  const email =
-    typeof decoded.email === 'string' ? decoded.email.trim().toLowerCase() : null;
+  const email = typeof decoded.email === 'string' ? decoded.email.toLowerCase() : null;
   const emailVerified = decoded.email_verified === true;
   const signInProvider =
     typeof decoded.firebase?.sign_in_provider === 'string'
