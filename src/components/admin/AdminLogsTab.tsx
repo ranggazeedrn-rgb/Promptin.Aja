@@ -263,6 +263,7 @@ export function AdminLogsTab({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari provider, model ID, HTTP code, error…"
+              aria-label="Cari log provider, model ID, HTTP code, atau error"
               className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-black/10 bg-white text-sm text-[#171717] placeholder:text-[#737373] focus:outline-none focus:ring-2 focus:ring-[#4338ca]/25"
             />
           </div>

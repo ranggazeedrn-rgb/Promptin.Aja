@@ -322,7 +322,11 @@ export function Header() {
                   +2 Kuota Gratis
                 </button>
               ) : (
-                <div className="header-account-pill" aria-label={`Masuk sebagai ${user?.email || 'Akun Aktif'}`}>
+                <div
+                  className="header-account-pill"
+                  role="group"
+                  aria-label={`Masuk sebagai ${user?.email || 'Akun Aktif'}`}
+                >
                   <span className="header-account-pill__dot" aria-hidden="true" />
                   <span className="header-account-pill__name" title={user?.email || undefined}>
                     {accountLabel}

@@ -149,7 +149,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                 }
               }}
             >
-              {resending ? 'Mengirim...' : 'Kirim Ulang Verifikasi'}
+              {resending ? 'Mengirim…' : 'Kirim Ulang Verifikasi'}
             </button>
           </div>
         ) : null}
@@ -234,12 +234,17 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             </label>
             <input
               id="auth-email-input"
+              name="email"
               type="email"
               className="input"
               required
               disabled={loading || resending}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              autoComplete="email"
+              inputMode="email"
+              autoCapitalize="none"
+              spellCheck={false}
               placeholder="nama@email.com"
             />
           </div>
@@ -254,7 +259,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                   <button
                     type="button"
                     className="inline-link"
-                    style={{ fontSize: '0.75rem', background: 'none', border: 0, padding: 0 }}
+                    style={{ fontSize: '0.75rem', background: 'none', border: 0 }}
                     onClick={() => {
                       setMode('forgot');
                       setError(null);
@@ -267,12 +272,14 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
               </div>
               <input
                 id="auth-pass-input"
+                name="password"
                 type="password"
                 className="input"
                 required
                 disabled={loading || resending}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                 placeholder="Minimal 6 karakter"
               />
             </div>
@@ -286,7 +293,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             <Sparkles size={16} aria-hidden="true" />
             <span>
               {loading
-                ? 'Memproses...'
+                ? 'Memproses…'
                 : mode === 'forgot'
                 ? 'Kirim Link Reset'
                 : mode === 'signup'

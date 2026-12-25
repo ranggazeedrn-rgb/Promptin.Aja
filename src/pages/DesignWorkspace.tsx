@@ -3527,7 +3527,7 @@ export function DesignWorkspace() {
 
             <input
               type="text"
-              className="flex-1 min-w-0 min-h-[44px] md:min-h-[40px] px-2 text-xs sm:text-sm bg-transparent border-0 text-[#171717] focus:outline-none placeholder:text-[#8c8c8c]"
+              className="flex-1 min-w-0 min-h-[44px] px-2 text-xs sm:text-sm bg-transparent border-0 text-[#171717] focus:outline-none placeholder:text-[#8c8c8c]"
               maxLength={300}
               disabled={canvasLoading || submittingFeedback}
               value={canvasRevision}
@@ -3704,7 +3704,7 @@ export function DesignWorkspace() {
                         <button
                           type="button"
                           onClick={() => setFeedbackTargetFrame(null)}
-                          className="min-h-[32px] px-2 text-xs font-medium text-[#4338ca] hover:underline shrink-0"
+                          className="min-h-[44px] px-2 text-xs font-medium text-[#4338ca] hover:underline shrink-0"
                         >
                           Semua frame
                         </button>
@@ -3715,6 +3715,7 @@ export function DesignWorkspace() {
                       rows={3}
                       maxLength={1500}
                       value={feedbackDraft}
+                      aria-label="Catatan revisi desain"
                       onChange={(e) => setFeedbackDraft(e.target.value)}
                       disabled={submittingFeedback}
                       placeholder="Contoh: Perbesar kontras tombol CTA utama dan rapikan jarak kartu di layar mobile."

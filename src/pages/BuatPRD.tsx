@@ -157,6 +157,10 @@ export function BuatPRD() {
     if (paramType) {
       setProjectType(resolveProjectType(paramType));
     }
+    const paramIdea = searchParams.get('idea');
+    if (paramIdea) {
+      setIdea(paramIdea.trim().slice(0, MAX_IDEA_LENGTH));
+    }
   }, [searchParams]);
 
   useEffect(() => {

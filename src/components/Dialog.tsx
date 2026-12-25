@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 
 interface DialogProps {
   open: boolean;
@@ -22,6 +22,7 @@ export function Dialog({
   footer
 }: DialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const titleId = useId();
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -53,7 +54,7 @@ export function Dialog({
       ref={dialogRef}
       className={`dialog${narrow ? ' dialog--narrow' : ''}${wide ? ' dialog--wide' : ''}`}
       aria-modal="true"
-      aria-labelledby="dialog-title"
+      aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
@@ -68,7 +69,7 @@ export function Dialog({
         <div className="dialog__head">
           <div>
             <p className="mono dialog__eyebrow">{eyebrow}</p>
-            <h2 className="dialog__title" id="dialog-title">
+            <h2 className="dialog__title" id={titleId}>
               {title}
             </h2>
           </div>

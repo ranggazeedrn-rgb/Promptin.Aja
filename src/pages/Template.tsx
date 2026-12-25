@@ -217,7 +217,9 @@ export function Template() {
               <label className="field__label" htmlFor="comm-title">Judul Template</label>
               <input
                 id="comm-title"
-                type="input"
+                type="text"
+                name="title"
+                autoComplete="off"
                 className="input"
                 required
                 value={newTitle}
@@ -229,7 +231,9 @@ export function Template() {
               <label className="field__label" htmlFor="comm-author">Nama Pembuat</label>
               <input
                 id="comm-author"
-                type="input"
+                type="text"
+                name="author"
+                autoComplete="name"
                 className="input"
                 value={newAuthor}
                 onChange={(e) => setNewAuthor(e.target.value)}
@@ -240,7 +244,8 @@ export function Template() {
               <label className="field__label" htmlFor="comm-type">Jenis Proyek Dasar</label>
               <select
                 id="comm-type"
-                className="input"
+                name="projectType"
+                className="input select"
                 value={newType}
                 onChange={(e) => setNewType(e.target.value as ProjectTypeId)}
               >
@@ -266,7 +271,9 @@ export function Template() {
               <label className="field__label" htmlFor="comm-tags">Tag (pisahkan dengan koma)</label>
               <input
                 id="comm-tags"
-                type="input"
+                type="text"
+                name="tags"
+                autoComplete="off"
                 className="input"
                 value={newTags}
                 onChange={(e) => setNewTags(e.target.value)}

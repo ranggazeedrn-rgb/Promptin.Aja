@@ -401,7 +401,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.42rem 0.9rem;
   border: 1px solid rgba(67, 56, 202, 0.24);
   border-radius: var(--radius-pill);
@@ -456,7 +456,8 @@
 .header-account-pill__logout {
   display: inline-flex;
   align-items: center;
-  min-height: 34px;
+  min-height: 44px;
+  margin-block: -5px;
   padding: 0.25rem 0.65rem;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
@@ -807,6 +808,13 @@
 
 .inline-link:hover {
   color: var(--ink);
+}
+
+button.inline-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-block: 0.25rem;
 }
 
 /* Form primitives */
@@ -2758,7 +2766,7 @@ body:has(.spatial-canvas-overlay) .toast {
 .q-pick {
   display: inline-flex;
   align-items: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.4rem 0.85rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-pill);
@@ -4075,7 +4083,7 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .history-card__quick .text-link {
-  min-height: 36px;
+  min-height: 44px;
   font-size: 0.625rem;
 }
 
@@ -5146,7 +5154,7 @@ body:has(.spatial-canvas-overlay) .toast {
 
   .q-pick {
     font-size: 0.8rem;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0.4rem 0.75rem;
   }
 
@@ -5188,7 +5196,7 @@ body:has(.spatial-canvas-overlay) .toast {
   .btn,
   .btn--sm,
   .btn--xs {
-    min-height: 42px;
+    min-height: 44px;
   }
 
   .mobile-menu__auth .btn,
@@ -5287,9 +5295,14 @@ body:has(.spatial-canvas-overlay) .toast {
     flex: 1 1 auto;
   }
 
+  .dialog[open] {
+    padding: 0;
+  }
+
   .dialog__panel {
     height: 100dvh;
     max-height: 100dvh;
+    border: 0;
     border-radius: 0;
   }
 
@@ -5422,7 +5435,7 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .analytics-seg-btn {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.4rem 0.85rem;
   border-radius: calc(var(--radius-sm) - 2px);
   color: var(--muted-strong);
@@ -6025,7 +6038,7 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  min-height: 42px;
+  min-height: 44px;
   padding: 0.55rem 1rem 0.6rem;
   border: 1px solid transparent;
   border-bottom: 0;
@@ -6137,7 +6150,7 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .studio-preset-btn {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.38rem 0.78rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
@@ -6183,7 +6196,7 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   gap: 0.38rem;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.4rem 0.8rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-pill);
@@ -6215,7 +6228,7 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  min-height: 40px;
+  min-height: 44px;
   max-width: 15.5rem;
   padding: 0.4rem 0.82rem;
   border: 1px solid var(--line-strong);
@@ -6361,7 +6374,7 @@ body:has(.spatial-canvas-overlay) .toast {
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.45rem 0.95rem 0.45rem 0.8rem;
   border-radius: var(--radius-pill);
   background: var(--charcoal);
@@ -6491,7 +6504,7 @@ body:has(.spatial-canvas-overlay) .toast {
   align-items: center;
   justify-content: space-between;
   gap: 0.45rem;
-  min-height: 42px;
+  min-height: 44px;
   padding: 0.45rem 0.85rem;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -6645,7 +6658,7 @@ body:has(.spatial-canvas-overlay) .toast {
   }
 
   .studio-send-btn {
-    min-height: 42px;
+    min-height: 44px;
     padding: 0.45rem 1rem;
   }
 
@@ -6724,7 +6737,7 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .preset-chip {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0.35rem 0.85rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-pill);
@@ -6854,8 +6867,8 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -7686,8 +7699,8 @@ body:has(.spatial-canvas-overlay) .toast {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--bg);
@@ -7714,15 +7727,15 @@ body:has(.spatial-canvas-overlay) .toast {
 .prd-title-input {
   flex: 1 1 14rem;
   min-width: 0;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.45rem 0.75rem;
   font-family: var(--font-serif);
   font-size: 1.25rem;
 }
 
 .prd-title-icon-btn {
-  min-width: 40px;
-  min-height: 40px;
+  min-width: 44px;
+  min-height: 44px;
   padding-inline: 0.55rem;
 }
 
@@ -8343,7 +8356,7 @@ body:has(.spatial-canvas-overlay) .toast {
 .chat-new-session-btn {
   flex: 1 1 auto;
   justify-content: center;
-  min-height: 40px;
+  min-height: 44px;
 }
 
 .chat-sidebar__mobile-close {
@@ -8355,8 +8368,8 @@ body:has(.spatial-canvas-overlay) .toast {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--paper);
@@ -8494,9 +8507,9 @@ body:has(.spatial-canvas-overlay) .toast {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 28px;
-  height: 28px;
-  margin-right: 0.3rem;
+  width: 44px;
+  height: 44px;
+  margin: -8px 0.3rem -8px -8px;
   border-radius: 6px;
   color: var(--muted);
   opacity: 0;
@@ -8539,7 +8552,7 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0.3rem 0.6rem;
   border: 1px solid var(--line-strong);
   border-radius: 6px;
@@ -8698,7 +8711,7 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.35rem 0.82rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-pill);
@@ -9099,8 +9112,9 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 44px;
+  height: 44px;
+  margin: -0.5rem -0.1rem -0.5rem 0;
   border-radius: 50%;
   color: var(--indigo-deep);
   transition: background-color 0.2s var(--ease);
@@ -9114,7 +9128,7 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.3rem 0.75rem;
   border: 1px dashed var(--line-strong);
   border-radius: var(--radius-pill);
@@ -9160,8 +9174,8 @@ body:has(.spatial-canvas-overlay) .toast {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   background: var(--indigo);
   color: #ffffff;
@@ -9307,12 +9321,12 @@ body:has(.spatial-canvas-overlay) .toast {
 
   .chat-session-del {
     opacity: 1;
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
 
   .chat-mini-btn {
-    min-height: 40px;
+    min-height: 44px;
     padding: 0.35rem 0.7rem;
   }
 }
@@ -9665,7 +9679,7 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .pricing-calc-tab {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.45rem 1.15rem;
   border-radius: var(--radius-pill);
   font-family: var(--font-sans);
@@ -10804,7 +10818,7 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   gap: 0.28rem;
-  min-height: 30px;
+  min-height: 44px;
   padding: 0.2rem 0.55rem;
   border: 0;
   border-radius: 999px;
@@ -11748,7 +11762,7 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.45rem 0.9rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-pill);
@@ -11795,7 +11809,7 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .spatial-gen-trigger {
-  min-height: 40px;
+  min-height: 44px;
   box-shadow: 0 6px 20px rgba(23, 23, 23, 0.08);
 }
 
@@ -11915,8 +11929,8 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  min-height: 40px;
-  height: 40px;
+  min-height: 44px;
+  height: 44px;
   padding: 0 0.75rem;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
@@ -11936,8 +11950,8 @@ body:has(.spatial-canvas-overlay) .toast {
 .spatial-revision-input {
   width: 15.5rem;
   min-width: 0;
-  min-height: 40px;
-  height: 40px;
+  min-height: 44px;
+  height: 44px;
   padding: 0 0.65rem;
   border: 0;
   background: transparent;
@@ -11955,8 +11969,8 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border: 0;
   border-radius: 50%;
   background: var(--charcoal);
@@ -11995,7 +12009,7 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-height: 44px;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -12005,7 +12019,7 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .spatial-zoom-btn {
-  width: 40px;
+  width: 44px;
 }
 
 .spatial-zoom-readout {
@@ -12073,16 +12087,16 @@ body:has(.spatial-canvas-overlay) .toast {
   .spatial-zoom-mobile .spatial-zoom-btn,
   .spatial-zoom-mobile .spatial-zoom-readout,
   .spatial-zoom-mobile .spatial-fit-btn {
-    min-height: 36px;
-    height: 36px;
+    min-height: 44px;
+    height: 44px;
   }
 
   .spatial-zoom-mobile .spatial-zoom-btn {
-    width: 36px;
+    width: 44px;
   }
 
   .spatial-zoom-mobile .spatial-zoom-readout {
-    min-width: 2.75rem;
+    min-width: 3rem;
     font-size: 0.7rem;
   }
 
@@ -12306,7 +12320,7 @@ body:has(.spatial-canvas-overlay) .toast {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 13px;
   border: 0;
   border-radius: 999px;
@@ -12322,13 +12336,13 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .workspace-mode-switcher.is-compact .workspace-mode-switcher__btn {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 10px;
   font-size: 0.74rem;
 }
 
 .workspace-mode-switcher--topline .workspace-mode-switcher__btn {
-  min-height: 34px;
+  min-height: 44px;
   padding: 0 10px;
   font-size: 0.72rem;
   gap: 4px;
@@ -12336,7 +12350,7 @@ body:has(.spatial-canvas-overlay) .toast {
 
 @media (max-width: 639px) {
   .workspace-mode-switcher--topline .workspace-mode-switcher__btn {
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 8px;
     font-size: 0.7rem;
   }
@@ -12519,7 +12533,7 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .prd-techstack-bar__save {
-  min-height: 40px;
+  min-height: 44px;
 }
 
 .prd-dev-shortcuts {
@@ -12530,7 +12544,7 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .prd-dev-shortcuts .btn {
-  min-height: 40px;
+  min-height: 44px;
 }
 
 /* Developer Mode Tech Stack strip inside #/buat prompt box */
@@ -13496,7 +13510,7 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 10px;
   border-radius: 999px;
   border: 1px solid #e5e5e5;
@@ -13699,7 +13713,7 @@ body:has(.spatial-canvas-overlay) .toast {
   border: 0;
   background: transparent;
   padding: 4px 6px;
-  min-height: 30px;
+  min-height: 44px;
   border-radius: 8px;
   font-family: var(--font-mono, 'IBM Plex Mono', monospace);
   font-size: 0.65rem;
@@ -13841,8 +13855,8 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .prompt-bar__popover-close {
-  width: 30px;
-  height: 30px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   border: 0;
   background: transparent;
@@ -13963,8 +13977,8 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .prompt-bar__mic-btn {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   border: 1px solid #e5e5e5;
   background: #fcfbf9;
@@ -13979,8 +13993,8 @@ body:has(.spatial-canvas-overlay) .toast {
 .prompt-bar__submit {
   position: relative;
   z-index: 10;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   border: 1px solid transparent;
   color: #ffffff;
@@ -14114,8 +14128,8 @@ body:has(.spatial-canvas-overlay) .toast {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-width: 40px;
-  min-height: 40px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0 10px;
   border-radius: 999px;
   border: 1px solid transparent;
@@ -14587,13 +14601,13 @@ body:has(.spatial-canvas-overlay) .toast {
 }
 
 .rubber-segment--sm .rubber-segment__btn {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 11px;
   font-size: 0.74rem;
 }
 
 .rubber-segment--md .rubber-segment__btn {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 14px;
   font-size: 0.78rem;
 }
@@ -14791,7 +14805,7 @@ body:has(.spatial-canvas-overlay) .toast {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 42px;
+  min-height: 44px;
   padding: 0 18px;
   border-radius: 999px;
   font-family: var(--font-sans, 'Instrument Sans', sans-serif);
@@ -14850,7 +14864,7 @@ body:has(.spatial-canvas-overlay) .toast {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 12px;
   border-radius: 999px;
   border: 1px solid rgba(23, 23, 23, 0.16);
@@ -14977,7 +14991,7 @@ body:has(.spatial-canvas-overlay) .toast {
 
   .workspace-mode-switcher.is-compact .workspace-mode-switcher__btn,
   .workspace-mode-switcher--topline .workspace-mode-switcher__btn {
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 7px;
     font-size: 0.66rem;
     gap: 3px;
@@ -15027,7 +15041,7 @@ body:has(.spatial-canvas-overlay) .toast {
   }
 
   .dialog__close {
-    min-height: 40px;
+    min-height: 44px;
     padding: 0.4rem 0.7rem;
     font-size: 0.625rem;
   }
@@ -15274,7 +15288,7 @@ body:has(.spatial-canvas-overlay) .toast {
   .prompt-bar__chip,
   .prompt-bar__model-btn,
   .prompt-bar__thinking-pill {
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 8px;
     gap: 4px;
     font-size: 0.7rem;
@@ -15297,13 +15311,13 @@ body:has(.spatial-canvas-overlay) .toast {
   }
 
   .prompt-bar__mic-btn {
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
   }
 
   .prompt-bar__submit {
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
   }
 
   /* AgentGate & Admin */
