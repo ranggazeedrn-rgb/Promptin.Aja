@@ -42,19 +42,14 @@
 
 </div>
 
-<!--
-  Slot Banner Hero Light/Dark Mode (hapus tanda komentar setelah file gambar diunggah):
-  <p align="center">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/hero-dark.png" />
-      <source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/hero-light.png" />
-      <img src="./docs/screenshots/hero-light.png" alt="Promptin.Aja — Hybrid AI Workspace" width="100%" />
-    </picture>
-  </p>
+<p align="center">
+  <img alt="Promptin.Aja — Hybrid AI Workspace" src="./docs/screenshots/hero-3d.jpg" width="100%">
+</p>
 
-  Slot Demo Singkat 5–8 detik (GIF / WebP):
+<!--
+  Opsional — Slot Demo Singkat 5–8 detik (GIF / WebP):
   <p align="center">
-    <img src="./docs/screenshots/demo-flow.webp" alt="Demo alur Ide ke PRD dan Live Design Canvas" width="100%" />
+    <img src="./docs/screenshots/demo-flow.webp" alt="Demo alur Ide ke PRD dan Live Design Canvas" width="100%">
   </p>
 -->
 
@@ -79,12 +74,12 @@
 ## Alur Kerja End-to-End
 
 ```mermaid
-flowchart LR
-    A["Ide Mentah / Chat Pomi"] --> B["Klarifikasi Terarah"]
-    B --> C["PRD 10 Bagian & Blueprint<br/>(PRD.md, DESIGN.md, AGENTS.md, CLAUDE.md)"]
-    C --> D["Live Design Canvas<br/>(#/desain/:prdId)"]
-    D <--> E["Agen MCP Eksternal<br/>(OpenCode, Claude Code, Antigravity, dll.)"]
-    E --> F["Implementasi Terstruktur"]
+flowchart TD
+    A["1. Ide Mentah / Chat Pomi"] --> B["2. Klarifikasi (6 Pertanyaan)"]
+    B --> C["3. PRD 10 Bagian & Blueprint<br/>PRD · DESIGN · AGENTS · CLAUDE"]
+    C --> D["4. Live Design Canvas<br/>#/desain/:prdId"]
+    D <--> E["5. Agen MCP Eksternal<br/>OpenCode · Claude · Antigravity"]
+    E --> F["6. Implementasi Terstruktur"]
 
     style A fill:#fcfbf9,stroke:#e5e5e5,color:#171717
     style B fill:#e0e7ff,stroke:#4338ca,color:#171717
@@ -101,32 +96,32 @@ flowchart LR
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <!-- <img src="./docs/screenshots/landing-page.png" alt="Landing Page Promptin.Aja" width="100%" /> -->
+    <td width="50%" align="center" valign="top">
+      <img src="./docs/screenshots/landing.png" alt="Landing Page Promptin.Aja" width="100%" /><br />
       <strong>Landing Page</strong><br />
-      <sub>Pintu masuk editorial, alur kerja, dan akses cepat ke studio PRD.</sub>
+      <sub>Tangkapan layar asli — pintu masuk editorial menuju studio PRD.</sub>
     </td>
-    <td width="50%" align="center">
-      <!-- <img src="./docs/screenshots/live-canvas.png" alt="Live Design Canvas" width="100%" /> -->
-      <strong>Live Design Canvas</strong><br />
-      <sub>Pratinjau multi-frame real-time, zoom/pan, dan antrean revisi per-frame.</sub>
+    <td width="50%" align="center" valign="top">
+      <img src="./docs/screenshots/live-canvas.svg" alt="Ilustrasi preview Live Design Canvas" width="100%" /><br />
+      <strong>Live Design Canvas (<code>#/desain/:prdId</code>)</strong><br />
+      <sub>Ilustrasi preview multi-frame &amp; antrean revisi (dapat ditimpa PNG asli).</sub>
     </td>
   </tr>
   <tr>
-    <td width="50%" align="center">
-      <!-- <img src="./docs/screenshots/chat-pomi.png" alt="Asisten Pomi (#/chat)" width="100%" /> -->
+    <td width="50%" align="center" valign="top">
+      <img src="./docs/screenshots/chat-pomi.png" alt="Asisten Pomi (#/chat)" width="100%" /><br />
       <strong>Chat Pomi (<code>#/chat</code>)</strong><br />
-      <sub>Diskusi multi-turn dengan 5 peran asisten dan aksi <em>Jadikan PRD</em>.</sub>
+      <sub>Tangkapan layar asli — diskusi multi-turn &amp; 5 peran asisten.</sub>
     </td>
-    <td width="50%" align="center">
-      <!-- <img src="./docs/screenshots/admin-panel.png" alt="Panel Admin Gateway" width="100%" /> -->
+    <td width="50%" align="center" valign="top">
+      <img src="./docs/screenshots/admin-panel.png" alt="Gerbang Autentikasi Panel Admin (#/admin)" width="100%" /><br />
       <strong>Panel Admin (<code>#/admin</code>)</strong><br />
-      <sub>Manajemen multi-provider, fallback otomatis, kuota, dan analitik MCP.</sub>
+      <sub>Tangkapan layar asli — gerbang Google Admin tanpa data rahasia.</sub>
     </td>
   </tr>
 </table>
 
-<sub>Letakkan tangkapan layar pada folder <code>docs/screenshots/</code> lalu hapus tanda komentar HTML di setiap sel tabel di atas.</sub>
+<sub>Catatan: <code>landing.png</code>, <code>chat-pomi.png</code>, dan <code>admin-panel.png</code> diambil langsung dari build lokal via headless Chromium (<code>1280×720</code>). <code>live-canvas.svg</code> adalah ilustrasi preview statis karena rute <code>#/desain/:prdId</code> belum terhubung pada router aktif saat tangkapan layar dibuat, dan dapat ditimpa dengan <code>live-canvas.png</code> kapan saja.</sub>
 
 ---
 
@@ -440,7 +435,7 @@ npx tsx --test tests/bridge.test.ts tests/mcp-setup.test.ts tests/server-prd-bat
 - [x] Konsol Admin multi-provider, analitik MCP, *feature flags*, dan *audit trail*.
 
 **Rencana berikutnya:**
-- [ ] Mengunggah banner Light/Dark, demo WebP 5–8 detik, dan 4 screenshot pada `docs/screenshots/`.
+- [ ] Mengunggah banner `docs/screenshots/hero-3d.jpg`, demo WebP 5–8 detik opsional, dan mengganti `live-canvas.svg` dengan tangkapan layar PNG asli.
 - [ ] Aktivasi penuh alur *checkout* & *webhook* langganan (Midtrans / Stripe / Xendit / Mayar).
 - [ ] Perluasan cakupan E2E Playwright untuk alur *Live Design Canvas* dan MCP Bridge.
 
