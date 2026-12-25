@@ -486,3 +486,255 @@ export function formatFrameLiveStatus(updatedAt: string, nowMs = Date.now()): st
   const mm = String(d.getMinutes()).padStart(2, '0');
   return `Live · ${hh}:${mm}`;
 }
+
+export const DEFAULT_CULLING_MARGIN_PX = 360;
+export const MOBILE_VIEWPORT_BREAKPOINT_PX = 640;
+
+export interface AdaptiveCullingConfig {
+  enterMarginPx: number;
+  exitMarginPx: number;
+  maxLiveIframes: number;
+  minScreenWidthPx: number;
+}
+
+export interface IframeCullingCandidate {
+  key: string;
+  box: CanvasBoundingBox;
+  selected?: boolean;
+  interactive?: boolean;
+  wasMounted?: boolean;
+}
+
+/**
+ * Returns viewport- and mode-aware culling margins and live iframe budgets
+ * to keep mobile CPU and renderer RAM bounded during pan/zoom.
+ */
+export function getAdaptiveCullingConfig(
+  viewportWidth: number,
+  liteMode = false
+): AdaptiveCullingConfig {
+  const isMobile = viewportWidth > 0 && viewportWidth <= MOBILE_VIEWPORT_BREAKPOINT_PX;
+  if (isMobile) {
+    return liteMode
+      ? { enterMarginPx: 80, exitMarginPx: 180, maxLiveIframes: 2, minScreenWidthPx: 64 }
+      : { enterMarginPx: 140, exitMarginPx: 240, maxLiveIframes: 3, minScreenWidthPx: 56 };
+  }
+  return liteMode
+    ? { enterMarginPx: 200, exitMarginPx: 320, maxLiveIframes: 5, minScreenWidthPx: 48 }
+    : { enterMarginPx: 280, exitMarginPx: 420, maxLiveIframes: 8, minScreenWidthPx: 36 };
+}
+
+/**
+ * Checks whether a canvas frame bounding box intersects the visible viewport
+ * (expanded by marginPx in screen pixels) under the given camera transform.
+ */
+export function isFrameBoxInViewport(
+  box: CanvasBoundingBox,
+  camera: CameraState,
+  viewportWidth: number,
+  viewportHeight: number,
+  marginPx = DEFAULT_CULLING_MARGIN_PX
+): boolean {
+  if (viewportWidth <= 0 || viewportHeight <= 0) return true;
+  const zoom = Number.isFinite(camera.zoom) && camera.zoom > 0 ? camera.zoom : 1;
+  const minX = box.x * zoom + camera.x;
+  const minY = box.y * zoom + camera.y;
+  const maxX = minX + box.width * zoom;
+  const maxY = minY + box.height * zoom;
+  const pad = Math.max(0, marginPx);
+
+  return (
+    maxX >= -pad &&
+    maxY >= -pad &&
+    minX <= viewportWidth + pad &&
+    minY <= viewportHeight + pad
+  );
+}
+
+/**
+ * Computes which iframe frames should stay mounted right now using:
+ * 1) Protected frames (selected or actively interactive) always stay mounted
+ * 2) Hysteresis margins (wider exit margin than enter margin) to prevent edge thrashing
+ * 3) Minimum projected screen-width cull when zoomed way out
+ * 4) Hard cap on live mounted iframes ranked by visible overlap area, hysteresis, and center distance
+ */
+export function computeVisibleIframeKeys(
+  candidates: ReadonlyArray<IframeCullingCandidate>,
+  camera: CameraState,
+  viewportWidth: number,
+  viewportHeight: number,
+  options: { liteMode?: boolean; config?: AdaptiveCullingConfig } = {}
+): Set<string> {
+  const result = new Set<string>();
+  if (candidates.length === 0) return result;
+
+  const config = options.config ?? getAdaptiveCullingConfig(viewportWidth, Boolean(options.liteMode));
+  const zoom = Number.isFinite(camera.zoom) && camera.zoom > 0 ? camera.zoom : 1;
+  const vpW = viewportWidth > 0 ? viewportWidth : 1280;
+  const vpH = viewportHeight > 0 ? viewportHeight : 800;
+  const centerX = vpW / 2;
+  const centerY = vpH / 2;
+
+  const scored: Array<{
+    key: string;
+    overlapArea: number;
+    wasMounted: boolean;
+    centerDistSq: number;
+  }> = [];
+
+  for (const cand of candidates) {
+    if (cand.selected || cand.interactive) {
+      result.add(cand.key);
+      continue;
+    }
+
+    const screenW = cand.box.width * zoom;
+    if (screenW < config.minScreenWidthPx) {
+      continue;
+    }
+
+    const marginPx = cand.wasMounted ? config.exitMarginPx : config.enterMarginPx;
+    if (
+      viewportWidth > 0 &&
+      viewportHeight > 0 &&
+      !isFrameBoxInViewport(cand.box, camera, viewportWidth, viewportHeight, marginPx)
+    ) {
+      continue;
+    }
+
+    const minX = cand.box.x * zoom + camera.x;
+    const minY = cand.box.y * zoom + camera.y;
+    const maxX = minX + screenW;
+    const maxY = minY + cand.box.height * zoom;
+
+    const overlapW = Math.max(0, Math.min(maxX, vpW) - Math.max(minX, 0));
+    const overlapH = Math.max(0, Math.min(maxY, vpH) - Math.max(minY, 0));
+    const overlapArea = overlapW * overlapH;
+
+    const frameCx = (minX + maxX) / 2;
+    const frameCy = (minY + maxY) / 2;
+    const dx = frameCx - centerX;
+    const dy = frameCy - centerY;
+
+    scored.push({
+      key: cand.key,
+      overlapArea,
+      wasMounted: Boolean(cand.wasMounted),
+      centerDistSq: dx * dx + dy * dy
+    });
+  }
+
+  scored.sort((a, b) => {
+    if (b.overlapArea !== a.overlapArea) {
+      return b.overlapArea - a.overlapArea;
+    }
+    if (a.wasMounted !== b.wasMounted) {
+      return a.wasMounted ? -1 : 1;
+    }
+    return a.centerDistSq - b.centerDistSq;
+  });
+
+  const remainingBudget = Math.max(0, config.maxLiveIframes - result.size);
+  for (let i = 0; i < scored.length && i < remainingBudget; i += 1) {
+    result.add(scored[i].key);
+  }
+
+  return result;
+}
+
+const IFRAME_PERF_GUARD_MARKER = 'data-pa-perf-guard="1"';
+
+const IFRAME_PERF_GUARD_SNIPPET =
+  `<style ${IFRAME_PERF_GUARD_MARKER}>` +
+  `html[data-pa-pause="1"] *,html[data-pa-pause="1"] *::before,html[data-pa-pause="1"] *::after{` +
+  `animation-play-state:paused!important;transition-duration:0s!important;}` +
+  `html[data-pa-lite="1"] *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}` +
+  `</style>` +
+  `<script ${IFRAME_PERF_GUARD_MARKER}>` +
+  `(function(){window.addEventListener('message',function(e){` +
+  `var d=e&&e.data;if(!d||d.type!=='pa-perf-mode')return;` +
+  `var r=document.documentElement;` +
+  `if(d.paused){r.setAttribute('data-pa-pause','1');}else{r.removeAttribute('data-pa-pause');}` +
+  `if(d.lite){r.setAttribute('data-pa-lite','1');}else{r.removeAttribute('data-pa-lite');}` +
+  `});})();` +
+  `</script>`;
+
+/**
+ * Injects a tiny inert style + postMessage listener ONCE into frame srcDoc so
+ * the parent canvas can pause CSS animations or soften backdrop-filter blurs
+ * without changing srcDoc or reloading the iframe.
+ */
+export function prepareFrameSrcDoc(rawHtml: string): string {
+  if (!rawHtml) return '';
+  if (rawHtml.includes(IFRAME_PERF_GUARD_MARKER)) return rawHtml;
+  const headCloseIdx = rawHtml.search(/<\/head>/i);
+  if (headCloseIdx >= 0) {
+    return `${rawHtml.slice(0, headCloseIdx)}${IFRAME_PERF_GUARD_SNIPPET}${rawHtml.slice(headCloseIdx)}`;
+  }
+  const bodyCloseIdx = rawHtml.search(/<\/body>/i);
+  if (bodyCloseIdx >= 0) {
+    return `${rawHtml.slice(0, bodyCloseIdx)}${IFRAME_PERF_GUARD_SNIPPET}${rawHtml.slice(bodyCloseIdx)}`;
+  }
+  return `${rawHtml}${IFRAME_PERF_GUARD_SNIPPET}`;
+}
+
+export const DEFAULT_SRCDOC_CACHE_MAX_ENTRIES = 8;
+export const DEFAULT_SRCDOC_CACHE_MAX_CHARS = 2_000_000;
+
+const preparedSrcDocCache = new Map<string, string>();
+let preparedSrcDocCacheChars = 0;
+
+function evictSrcDocCache(maxEntries: number, maxChars: number): void {
+  const safeMaxEntries = Math.max(1, maxEntries);
+  const safeMaxChars = Math.max(1, maxChars);
+  while (
+    preparedSrcDocCache.size > 0 &&
+    (preparedSrcDocCache.size > safeMaxEntries || preparedSrcDocCacheChars > safeMaxChars)
+  ) {
+    const oldestKey = preparedSrcDocCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestVal = preparedSrcDocCache.get(oldestKey);
+    preparedSrcDocCache.delete(oldestKey);
+    if (oldestVal) {
+      preparedSrcDocCacheChars = Math.max(0, preparedSrcDocCacheChars - oldestVal.length);
+    }
+  }
+}
+
+/**
+ * Returns a prepared srcDoc string from a bounded LRU cache so frames sharing
+ * identical HTML (e.g. Desktop, Mobile, duplicates) share one string allocation
+ * and old HTML revisions are evicted to protect mobile RAM.
+ */
+export function getCachedPreparedSrcDoc(
+  rawHtml: string,
+  maxEntries = DEFAULT_SRCDOC_CACHE_MAX_ENTRIES,
+  maxChars = DEFAULT_SRCDOC_CACHE_MAX_CHARS
+): string {
+  if (!rawHtml) return '';
+  const hit = preparedSrcDocCache.get(rawHtml);
+  if (hit !== undefined) {
+    // Refresh recency in Map insertion order
+    preparedSrcDocCache.delete(rawHtml);
+    preparedSrcDocCache.set(rawHtml, hit);
+    return hit;
+  }
+  const prepared = prepareFrameSrcDoc(rawHtml);
+  // Skip caching single documents larger than the entire character budget
+  if (prepared.length > maxChars) {
+    return prepared;
+  }
+  preparedSrcDocCache.set(rawHtml, prepared);
+  preparedSrcDocCacheChars += prepared.length;
+  evictSrcDocCache(maxEntries, maxChars);
+  return prepared;
+}
+
+export function clearPreparedSrcDocCache(): void {
+  preparedSrcDocCache.clear();
+  preparedSrcDocCacheChars = 0;
+}
+
+export function getPreparedSrcDocCacheSize(): number {
+  return preparedSrcDocCache.size;
+}

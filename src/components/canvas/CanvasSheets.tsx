@@ -11,7 +11,8 @@ import {
   Smartphone,
   Sparkles,
   Workflow,
-  X
+  X,
+  Zap
 } from 'lucide-react';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
@@ -264,6 +265,8 @@ interface CanvasActionMenuSheetProps {
   onDownloadHtml: () => void;
   onOpenFrameSwitcher: () => void;
   totalFramesCount: number;
+  liteMode?: boolean;
+  onToggleLiteMode?: () => void;
   onOpenProUpgrade?: () => void;
 }
 
@@ -288,6 +291,8 @@ export function CanvasActionMenuSheet({
   onDownloadHtml,
   onOpenFrameSwitcher,
   totalFramesCount,
+  liteMode = false,
+  onToggleLiteMode,
   onOpenProUpgrade
 }: CanvasActionMenuSheetProps) {
   useEscapeClose(open, onClose);
@@ -382,6 +387,34 @@ export function CanvasActionMenuSheet({
                 {totalFramesCount}
               </span>
             </button>
+
+            {onToggleLiteMode ? (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={liteMode}
+                onClick={onToggleLiteMode}
+                className="flex w-full items-center justify-between gap-2 min-h-[44px] px-3 rounded-xl text-sm font-medium text-[#171717] hover:bg-[#F5F6F8] transition"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <Zap
+                    size={15}
+                    className={liteMode ? 'text-[#4F46E5]' : 'text-[#64748B]'}
+                    aria-hidden="true"
+                  />
+                  <span>Mode Ringan (Pause Efek)</span>
+                </span>
+                <span
+                  className={`font-mono text-[10px] px-2 py-0.5 rounded-full border ${
+                    liteMode
+                      ? 'bg-[#EEF2FF] border-[#C7D2FE] text-[#4338CA]'
+                      : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#64748B]'
+                  }`}
+                >
+                  {liteMode ? 'Aktif' : 'Mati'}
+                </span>
+              </button>
+            ) : null}
 
             {canRefresh ? (
               <button

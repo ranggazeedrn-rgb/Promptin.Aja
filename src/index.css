@@ -10718,6 +10718,8 @@ body:has(.spatial-canvas-overlay) .toast {
   cursor: grab;
   background-color: #f5f6f8;
   background-image: radial-gradient(circle, rgba(15, 23, 42, 0.08) 1px, transparent 1px);
+  contain: layout paint style;
+  backface-visibility: hidden;
 }
 
 .spatial-viewport.is-panning {
@@ -10730,6 +10732,7 @@ body:has(.spatial-canvas-overlay) .toast {
   left: 0;
   transform-origin: 0 0;
   will-change: transform;
+  backface-visibility: hidden;
 }
 
 .spatial-stage.is-animating {
@@ -10741,6 +10744,8 @@ body:has(.spatial-canvas-overlay) .toast {
   top: 0;
   left: 0;
   z-index: 1;
+  contain: layout style;
+  isolation: isolate;
 }
 
 .spatial-frame.is-top {
@@ -10893,6 +10898,9 @@ body:has(.spatial-canvas-overlay) .toast {
   border: 1px solid rgba(15, 23, 42, 0.08);
   border-radius: 14px;
   background: #ffffff;
+  contain: layout paint style;
+  isolation: isolate;
+  backface-visibility: hidden;
   box-shadow:
     0 1px 2px rgba(15, 23, 42, 0.04),
     0 8px 24px rgba(15, 23, 42, 0.06),
@@ -10982,6 +10990,8 @@ body:has(.spatial-canvas-overlay) .toast {
 .spatial-frame__device {
   position: relative;
   background: #ffffff;
+  contain: strict;
+  isolation: isolate;
 }
 
 .spatial-frame__device--mobile {
@@ -11000,10 +11010,95 @@ body:has(.spatial-canvas-overlay) .toast {
   border: 0;
   background: #ffffff;
   pointer-events: none;
+  backface-visibility: hidden;
 }
 
 .spatial-iframe.is-interactive {
   pointer-events: auto;
+}
+
+/* Lightweight rendering during active pan / zoom / drag gestures */
+.spatial-viewport.is-interacting .spatial-stage {
+  transition: none !important;
+}
+
+.spatial-viewport.is-interacting .spatial-iframe {
+  pointer-events: none !important;
+}
+
+.spatial-viewport.is-interacting .spatial-frame__body {
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.09) !important;
+  transition: none !important;
+}
+
+.spatial-viewport.is-interacting .spatial-frame.is-selected .spatial-frame__body {
+  box-shadow: 0 0 0 var(--sel-ring, 2px) #4f46e5 !important;
+}
+
+.spatial-viewport.is-interacting .spatial-frame__device--mobile {
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.09) !important;
+}
+
+.spatial-viewport.is-interacting .spatial-frame__actions {
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08) !important;
+}
+
+/* Lightweight resting style when user enables Mode Ringan */
+.spatial-viewport.is-lite-mode .spatial-frame__body {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+.spatial-viewport.is-lite-mode .spatial-frame.is-selected .spatial-frame__body {
+  box-shadow: 0 0 0 var(--sel-ring, 2px) #4f46e5;
+}
+
+.spatial-viewport.is-lite-mode .spatial-frame__device--mobile {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+/* Off-screen culled frame skeleton placeholder */
+.spatial-iframe-placeholder {
+  width: 100%;
+  height: 100%;
+  padding: 28px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.spatial-iframe-placeholder__bar {
+  height: 16px;
+  border-radius: 999px;
+  background: #e2e8f0;
+}
+
+.spatial-iframe-placeholder__bar.is-short {
+  width: 34%;
+}
+
+.spatial-iframe-placeholder__bar.is-wide {
+  width: 68%;
+  height: 24px;
+}
+
+.spatial-iframe-placeholder__block {
+  flex: 1;
+  min-height: 120px;
+  border-radius: 14px;
+  background: #eef2f6;
+  border: 1px dashed #cbd5e1;
+}
+
+.spatial-iframe-placeholder__label {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #64748b;
+  align-self: flex-start;
 }
 
 /* Frame 01: Design Tokens & Components */

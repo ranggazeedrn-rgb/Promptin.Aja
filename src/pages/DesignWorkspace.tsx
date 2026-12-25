@@ -23,7 +23,8 @@ import {
   Send,
   Sparkles,
   Trash2,
-  X
+  X,
+  Zap
 } from 'lucide-react';
 import {
   useCallback,
@@ -44,6 +45,11 @@ import {
   CanvasFrameSwitcherSheet,
   type SwitcherFrameItem
 } from '../components/canvas/CanvasSheets';
+import {
+  CanvasPreviewIframe,
+  FrameTokensBoard,
+  FrameUxFlowBoard
+} from '../components/canvas/MemoizedCanvasFrame';
 import { Dialog } from '../components/Dialog';
 import { HarnessBridgeDialog } from '../components/HarnessBridgeDialog';
 import { MarkdownView } from '../components/MarkdownView';
@@ -77,6 +83,8 @@ import {
   computeHarnessFramePositions,
   extractTokensFromCanvas,
   extractUxSummaryFromPrd,
+  clearPreparedSrcDocCache,
+  computeVisibleIframeKeys,
   formatFrameLiveStatus,
   getDefaultArtboardPositions,
   MAX_CANVAS_ZOOM,
@@ -86,7 +94,8 @@ import {
   type ArtboardPositions,
   type CameraState,
   type CanvasBoundingBox,
-  type DesignTokenOverrides
+  type DesignTokenOverrides,
+  type IframeCullingCandidate
 } from '../lib/spatial-canvas';
 import {
   createUserCanvasFeedback,
@@ -308,6 +317,44 @@ export function DesignWorkspace() {
 
   // Canvas interaction states
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const frameNodeRefs = useRef<Map<CanvasArtboardKey, HTMLElement>>(new Map());
+  const setFrameNodeRef = useCallback((key: CanvasArtboardKey, el: HTMLElement | null) => {
+    if (el) {
+      frameNodeRefs.current.set(key, el);
+    } else {
+      frameNodeRefs.current.delete(key);
+    }
+  }, []);
+  const [liteMode, setLiteMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const saved = window.localStorage.getItem('canvas-lite-mode');
+      if (saved === '1' || saved === 'true') return true;
+      if (saved === '0' || saved === 'false') return false;
+    } catch {
+      // Ignore storage access errors
+    }
+    return window.innerWidth <= 640;
+  });
+  const handleToggleLiteMode = useCallback(() => {
+    setLiteMode((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('canvas-lite-mode', next ? '1' : '0');
+      } catch {
+        // Ignore storage access errors
+      }
+      return next;
+    });
+  }, []);
+  const viewportSizeRef = useRef<{ width: number; height: number }>({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 800
+  });
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(
+    () => viewportSizeRef.current
+  );
   const [positions, setPositions] = useState<ArtboardPositions>(getDefaultArtboardPositions);
   const [camera, setCamera] = useState<CameraState>({ x: 40, y: 40, zoom: 0.5 });
   const [topArtboardId, setTopArtboardId] = useState<CanvasArtboardKey>('desktop');
@@ -341,7 +388,156 @@ export function DesignWorkspace() {
   } | null>(null);
   const activeTouchIdsRef = useRef<Set<number>>(new Set());
   const cameraRef = useRef(camera);
-  cameraRef.current = camera;
+  const camRafRef = useRef<number | null>(null);
+  const pendingCamRef = useRef<CameraState | null>(null);
+  const wheelCommitTimerRef = useRef<number | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const liveDragPosRef = useRef<{ id: CanvasArtboardKey; x: number; y: number } | null>(null);
+  const isInteractingDomRef = useRef(false);
+
+  useEffect(() => {
+    if (!isInteractingDomRef.current && wheelCommitTimerRef.current === null) {
+      cameraRef.current = camera;
+    }
+  }, [camera]);
+
+  const applyCameraToDom = useCallback((cam: CameraState) => {
+    const stageEl = stageRef.current;
+    if (stageEl) {
+      stageEl.style.transform = `translate3d(${cam.x}px, ${cam.y}px, 0) scale(${cam.zoom})`;
+      const selRing = Math.max(1.5, Math.min(3, 2 / Math.max(cam.zoom, 0.25)));
+      stageEl.style.setProperty('--sel-ring', `${selRing}px`);
+    }
+    const vpEl = viewportRef.current;
+    if (vpEl) {
+      const g = Math.max(12, 22 * cam.zoom);
+      vpEl.style.backgroundPosition = `${cam.x}px ${cam.y}px`;
+      vpEl.style.backgroundSize = `${g}px ${g}px`;
+    }
+  }, []);
+
+  const setInteractingDom = useCallback((active: boolean) => {
+    isInteractingDomRef.current = active;
+    const vpEl = viewportRef.current;
+    if (!vpEl) return;
+    if (active) {
+      vpEl.classList.add('is-interacting');
+    } else {
+      vpEl.classList.remove('is-interacting');
+    }
+  }, []);
+
+  const scheduleCameraFrame = useCallback(
+    (nextCam: CameraState) => {
+      cameraRef.current = nextCam;
+      pendingCamRef.current = nextCam;
+      if (camRafRef.current !== null) return;
+      camRafRef.current = window.requestAnimationFrame(() => {
+        camRafRef.current = null;
+        const cam = pendingCamRef.current;
+        if (cam) {
+          applyCameraToDom(cam);
+        }
+      });
+    },
+    [applyCameraToDom]
+  );
+
+  const commitCamera = useCallback(
+    (nextCam?: CameraState) => {
+      if (camRafRef.current !== null) {
+        window.cancelAnimationFrame(camRafRef.current);
+        camRafRef.current = null;
+      }
+      const cam = nextCam ?? pendingCamRef.current ?? cameraRef.current;
+      pendingCamRef.current = null;
+      cameraRef.current = cam;
+      applyCameraToDom(cam);
+      setCamera(cam);
+    },
+    [applyCameraToDom]
+  );
+
+  const commitDraggedPosition = useCallback(() => {
+    if (dragRafRef.current !== null) {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    const pending = liveDragPosRef.current;
+    if (!pending) return;
+    liveDragPosRef.current = null;
+    const node = frameNodeRefs.current.get(pending.id);
+    if (node) {
+      node.style.transform = `translate3d(${pending.x}px, ${pending.y}px, 0)`;
+    }
+    if (pending.id.startsWith('harness:')) {
+      const frameId = pending.id.slice('harness:'.length);
+      manualHarnessPositionsRef.current.add(frameId);
+      setHarnessPositions((prev) => ({
+        ...prev,
+        [frameId]: { x: pending.x, y: pending.y }
+      }));
+    } else if (pending.id.startsWith('dup:')) {
+      const dupId = pending.id.slice('dup:'.length);
+      setDuplicatedFrames((prev) =>
+        prev.map((item) =>
+          item.id === dupId ? { ...item, x: pending.x, y: pending.y } : item
+        )
+      );
+    } else {
+      const baseId = pending.id as ArtboardId;
+      setPositions((prev) => ({
+        ...prev,
+        [baseId]: { x: pending.x, y: pending.y }
+      }));
+    }
+  }, []);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    const updateSize = () => {
+      const w = el?.clientWidth || window.innerWidth;
+      const h = el?.clientHeight || window.innerHeight;
+      if (
+        w > 0 &&
+        h > 0 &&
+        (w !== viewportSizeRef.current.width || h !== viewportSizeRef.current.height)
+      ) {
+        viewportSizeRef.current = { width: w, height: h };
+        setViewportSize({ width: w, height: h });
+      }
+    };
+    updateSize();
+    let ro: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(updateSize);
+      ro.observe(el);
+    }
+    window.addEventListener('resize', updateSize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
+  }, [viewMode]);
+
+  const mountedIframeKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    clearPreparedSrcDocCache();
+    mountedIframeKeysRef.current = new Set();
+    return () => {
+      clearPreparedSrcDocCache();
+    };
+  }, [activePrdId]);
+
+  useEffect(() => {
+    return () => {
+      if (camRafRef.current !== null) window.cancelAnimationFrame(camRafRef.current);
+      if (dragRafRef.current !== null) window.cancelAnimationFrame(dragRafRef.current);
+      if (wheelCommitTimerRef.current !== null) window.clearTimeout(wheelCommitTimerRef.current);
+    };
+  }, []);
+
   const positionsRef = useRef(positions);
   positionsRef.current = positions;
   const harnessFramesRef = useRef(harnessFrames);
@@ -931,17 +1127,28 @@ export function DesignWorkspace() {
       const anchorX = event.clientX - rect.left;
       const anchorY = event.clientY - rect.top;
 
-      setCamera((prev) => {
-        const delta = -event.deltaY;
-        const factor = Math.exp(delta * 0.0016);
-        const nextZoom = clampCanvasZoom(prev.zoom * factor);
-        const scale = nextZoom / prev.zoom;
-        return {
-          x: anchorX - (anchorX - prev.x) * scale,
-          y: anchorY - (anchorY - prev.y) * scale,
-          zoom: nextZoom
-        };
+      setInteractingDom(true);
+      const prev = cameraRef.current;
+      const delta = -event.deltaY;
+      const factor = Math.exp(delta * 0.0016);
+      const nextZoom = clampCanvasZoom(prev.zoom * factor);
+      const scale = nextZoom / prev.zoom;
+      scheduleCameraFrame({
+        x: anchorX - (anchorX - prev.x) * scale,
+        y: anchorY - (anchorY - prev.y) * scale,
+        zoom: nextZoom
       });
+
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+      }
+      wheelCommitTimerRef.current = window.setTimeout(() => {
+        wheelCommitTimerRef.current = null;
+        commitCamera(cameraRef.current);
+        if (!panStartRef.current && !dragStartRef.current && !pinchRef.current) {
+          setInteractingDom(false);
+        }
+      }, 120);
     };
 
     const startPinch = (t0: Touch, t1: Touch) => {
@@ -952,8 +1159,10 @@ export function DesignWorkspace() {
 
       panStartRef.current = null;
       dragStartRef.current = null;
+      liveDragPosRef.current = null;
       setIsPanning(false);
       setDraggingId(null);
+      setInteractingDom(true);
 
       pinchRef.current = {
         dist,
@@ -998,7 +1207,7 @@ export function DesignWorkspace() {
         const nextZoom = clampCanvasZoom(base.zoom * (dist / base.dist));
         const scale = nextZoom / base.zoom;
 
-        setCamera({
+        scheduleCameraFrame({
           x: midX - (base.midX - base.camX) * scale,
           y: midY - (base.midY - base.camY) * scale,
           zoom: nextZoom
@@ -1015,7 +1224,11 @@ export function DesignWorkspace() {
       if (event.touches.length < 2 && pinchRef.current) {
         pinchRef.current = null;
         panStartRef.current = null;
+        commitCamera(cameraRef.current);
         setIsPanning(false);
+        if (!dragStartRef.current && wheelCommitTimerRef.current === null) {
+          setInteractingDom(false);
+        }
       }
     };
 
@@ -1031,7 +1244,7 @@ export function DesignWorkspace() {
       el.removeEventListener('touchend', handleTouchEnd);
       el.removeEventListener('touchcancel', handleTouchEnd);
     };
-  }, [viewMode]);
+  }, [commitCamera, scheduleCameraFrame, setInteractingDom, viewMode]);
 
   const zoomAtCenter = (targetZoom: number) => {
     const el = viewportRef.current;
@@ -1039,14 +1252,13 @@ export function DesignWorkspace() {
     const cx = rect ? rect.width / 2 : 640;
     const cy = rect ? rect.height / 2 : 400;
 
-    setCamera((prev) => {
-      const nextZoom = clampCanvasZoom(targetZoom);
-      const scale = nextZoom / prev.zoom;
-      return {
-        x: cx - (cx - prev.x) * scale,
-        y: cy - (cy - prev.y) * scale,
-        zoom: nextZoom
-      };
+    const prev = cameraRef.current;
+    const nextZoom = clampCanvasZoom(targetZoom);
+    const scale = nextZoom / prev.zoom;
+    commitCamera({
+      x: cx - (cx - prev.x) * scale,
+      y: cy - (cy - prev.y) * scale,
+      zoom: nextZoom
     });
   };
 
@@ -1086,6 +1298,7 @@ export function DesignWorkspace() {
       camX: cameraRef.current.x,
       camY: cameraRef.current.y
     };
+    setInteractingDom(true);
     setIsPanning(true);
   };
 
@@ -1098,28 +1311,19 @@ export function DesignWorkspace() {
       const drag = dragStartRef.current;
       const dx = (event.clientX - drag.clientX) / cameraRef.current.zoom;
       const dy = (event.clientY - drag.clientY) / cameraRef.current.zoom;
-      const nextPos = {
-        x: Math.round(drag.origX + dx),
-        y: Math.round(drag.origY + dy)
-      };
-      if (drag.id.startsWith('harness:')) {
-        const frameId = drag.id.slice('harness:'.length);
-        manualHarnessPositionsRef.current.add(frameId);
-        setHarnessPositions((prev) => ({
-          ...prev,
-          [frameId]: nextPos
-        }));
-      } else if (drag.id.startsWith('dup:')) {
-        const dupId = drag.id.slice('dup:'.length);
-        setDuplicatedFrames((prev) =>
-          prev.map((item) => (item.id === dupId ? { ...item, x: nextPos.x, y: nextPos.y } : item))
-        );
-      } else {
-        const baseId = drag.id as ArtboardId;
-        setPositions((prev) => ({
-          ...prev,
-          [baseId]: nextPos
-        }));
+      const nextX = Math.round(drag.origX + dx);
+      const nextY = Math.round(drag.origY + dy);
+      liveDragPosRef.current = { id: drag.id, x: nextX, y: nextY };
+      if (dragRafRef.current === null) {
+        dragRafRef.current = window.requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          const pending = liveDragPosRef.current;
+          if (!pending) return;
+          const node = frameNodeRefs.current.get(pending.id);
+          if (node) {
+            node.style.transform = `translate3d(${pending.x}px, ${pending.y}px, 0)`;
+          }
+        });
       }
       return;
     }
@@ -1128,11 +1332,11 @@ export function DesignWorkspace() {
       const pan = panStartRef.current;
       const dx = event.clientX - pan.clientX;
       const dy = event.clientY - pan.clientY;
-      setCamera((prev) => ({
-        ...prev,
+      scheduleCameraFrame({
         x: pan.camX + dx,
-        y: pan.camY + dy
-      }));
+        y: pan.camY + dy,
+        zoom: cameraRef.current.zoom
+      });
     }
   };
 
@@ -1142,11 +1346,21 @@ export function DesignWorkspace() {
     }
     if (dragStartRef.current && dragStartRef.current.pointerId === event.pointerId) {
       dragStartRef.current = null;
+      commitDraggedPosition();
       setDraggingId(null);
     }
     if (panStartRef.current && panStartRef.current.pointerId === event.pointerId) {
       panStartRef.current = null;
+      commitCamera(cameraRef.current);
       setIsPanning(false);
+    }
+    if (
+      !dragStartRef.current &&
+      !panStartRef.current &&
+      !pinchRef.current &&
+      wheelCommitTimerRef.current === null
+    ) {
+      setInteractingDom(false);
     }
     try {
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -1194,6 +1408,7 @@ export function DesignWorkspace() {
       origX: pos.x,
       origY: pos.y
     };
+    setInteractingDom(true);
     setDraggingId(id);
     viewportRef.current?.setPointerCapture(event.pointerId);
   };
@@ -1696,6 +1911,101 @@ export function DesignWorkspace() {
   const isInteracting = isPanning || draggingId !== null;
   const frameVisibility = (idx: number) => idx < revealedCount;
 
+  const iframeCulling = useMemo(() => {
+    const prevMounted = mountedIframeKeysRef.current;
+    const candidates: IframeCullingCandidate[] = [];
+
+    if (canvasHtml) {
+      candidates.push({
+        key: 'desktop',
+        box: {
+          x: positions.desktop.x,
+          y: positions.desktop.y,
+          width: ARTBOARD_SPECS[1].width,
+          height: ARTBOARD_SPECS[1].height
+        },
+        selected: selectedFrameKey === 'desktop',
+        interactive: interactiveFrames.desktop,
+        wasMounted: prevMounted.has('desktop')
+      });
+      candidates.push({
+        key: 'mobile',
+        box: {
+          x: positions.mobile.x,
+          y: positions.mobile.y,
+          width: ARTBOARD_SPECS[2].width,
+          height: ARTBOARD_SPECS[2].height
+        },
+        selected: selectedFrameKey === 'mobile',
+        interactive: interactiveFrames.mobile,
+        wasMounted: prevMounted.has('mobile')
+      });
+    }
+
+    for (let i = 0; i < harnessFrames.length; i += 1) {
+      const frame = harnessFrames[i];
+      const key: CanvasArtboardKey = `harness:${frame.frameId}`;
+      const pos = harnessPositions[frame.frameId] ?? {
+        x: i * (frame.width + 70),
+        y: 920
+      };
+      candidates.push({
+        key,
+        box: { x: pos.x, y: pos.y, width: frame.width, height: frame.height },
+        selected: selectedFrameKey === key,
+        interactive: Boolean(harnessInteractive[frame.frameId]),
+        wasMounted: prevMounted.has(key)
+      });
+    }
+
+    for (const dup of duplicatedFrames) {
+      if (!dup.html) continue;
+      const key: CanvasArtboardKey = `dup:${dup.id}`;
+      candidates.push({
+        key,
+        box: { x: dup.x, y: dup.y, width: dup.width, height: dup.height },
+        selected: selectedFrameKey === key,
+        interactive: false,
+        wasMounted: prevMounted.has(key)
+      });
+    }
+
+    const visibleKeys = computeVisibleIframeKeys(
+      candidates,
+      camera,
+      viewportSize.width,
+      viewportSize.height,
+      { liteMode }
+    );
+
+    return {
+      visibleKeys,
+      totalCount: candidates.length,
+      culledCount: Math.max(0, candidates.length - visibleKeys.size)
+    };
+  }, [
+    camera,
+    canvasHtml,
+    duplicatedFrames,
+    harnessFrames,
+    harnessInteractive,
+    harnessPositions,
+    interactiveFrames.desktop,
+    interactiveFrames.mobile,
+    liteMode,
+    positions.desktop.x,
+    positions.desktop.y,
+    positions.mobile.x,
+    positions.mobile.y,
+    selectedFrameKey,
+    viewportSize.height,
+    viewportSize.width
+  ]);
+
+  useEffect(() => {
+    mountedIframeKeysRef.current = iframeCulling.visibleKeys;
+  }, [iframeCulling.visibleKeys]);
+
   const connectionStatus = harnessSyncMode === 'rest'
     ? { dot: 'bg-[#d97706]', label: 'REST Fallback', text: 'text-[#92400e]' }
     : hasRealPrd && isAuthenticatedUser && harnessFrames.length > 0
@@ -2176,12 +2486,30 @@ export function DesignWorkspace() {
             </button>
           </div>
 
-          <div
-            className="inline-flex items-center gap-1.5 text-[11px] font-medium min-w-0"
-            aria-live="polite"
-          >
-            <span className={`w-2 h-2 rounded-full shrink-0 ${connectionStatus.dot}`} aria-hidden="true" />
-            <span className={`truncate ${connectionStatus.text}`}>{connectionStatus.label}</span>
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={liteMode}
+              onClick={handleToggleLiteMode}
+              title="Mode Ringan: jeda animasi & sederhanakan efek blur pada frame"
+              className={`hidden md:inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full border text-[11px] font-medium transition whitespace-nowrap shrink-0 ${
+                liteMode
+                  ? 'bg-[#eef2ff] border-[#c7d2fe] text-[#4338ca]'
+                  : 'bg-white border-[#e5e7eb] text-[#64748b] hover:border-[#4f46e5] hover:text-[#171717]'
+              }`}
+            >
+              <Zap size={12} className="shrink-0" aria-hidden="true" />
+              <span>Mode Ringan</span>
+            </button>
+
+            <div
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium min-w-0"
+              aria-live="polite"
+            >
+              <span className={`w-2 h-2 rounded-full shrink-0 ${connectionStatus.dot}`} aria-hidden="true" />
+              <span className={`truncate ${connectionStatus.text}`}>{connectionStatus.label}</span>
+            </div>
           </div>
         </div>
       </header>
@@ -2271,7 +2599,9 @@ export function DesignWorkspace() {
         /* Infinite Spatial Canvas View */
         <div
           ref={viewportRef}
-          className={`flex-1 relative overflow-hidden touch-none select-none overscroll-none spatial-viewport${isPanning ? ' is-panning' : ''}${isInteracting ? ' is-interacting' : ''}`}
+          data-live-iframes={iframeCulling.visibleKeys.size}
+          data-culled-iframes={iframeCulling.culledCount}
+          className={`flex-1 relative overflow-hidden touch-none select-none overscroll-none spatial-viewport${isPanning ? ' is-panning' : ''}${isInteracting ? ' is-interacting' : ''}${liteMode ? ' is-lite-mode' : ''}`}
           style={{
             backgroundPosition: `${camera.x}px ${camera.y}px`,
             backgroundSize: `${gridSpacing}px ${gridSpacing}px`
@@ -2334,6 +2664,7 @@ export function DesignWorkspace() {
           ) : null}
 
           <div
+            ref={stageRef}
             className={`spatial-stage absolute top-0 left-0${isCameraAnimating ? ' is-animating' : ''}`}
             style={{
               transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`,
@@ -2343,6 +2674,7 @@ export function DesignWorkspace() {
           >
             {/* FRAME 01: Design Tokens & Components */}
             <article
+              ref={(el) => setFrameNodeRef('tokens', el)}
               className={`spatial-frame${topArtboardId === 'tokens' ? ' is-top' : ''}${selectedFrameKey === 'tokens' ? ' is-selected' : ''}${frameVisibility(0) ? ' is-revealed' : ' is-pending'}`}
               style={{
                 width: ARTBOARD_SPECS[0].width,
@@ -2362,131 +2694,26 @@ export function DesignWorkspace() {
                 canDuplicate: false
               })}
 
-              <div className="spatial-frame__body spatial-tokens-board">
-                <header className="spatial-board-head">
-                  <span className="mono spatial-board-eyebrow">{tokens.sourceLabel}</span>
-                  <h3 className="spatial-board-h">{dummyPrd.title}</h3>
-                </header>
-
-                <section className="spatial-token-group">
-                  <span className="mono spatial-token-label">PALET WARNA</span>
-                  <div className="spatial-swatch-grid">
-                    {[
-                      { name: 'Latar', hex: tokens.bg },
-                      { name: 'Permukaan', hex: tokens.surface },
-                      { name: 'Teks Utama', hex: tokens.ink },
-                      { name: 'Sekunder', hex: tokens.muted },
-                      { name: 'Garis', hex: tokens.border },
-                      { name: 'Aksen', hex: tokens.accent }
-                    ].map((sw) => (
-                      <div key={sw.name} className="spatial-swatch">
-                        <span
-                          className="spatial-swatch__color"
-                          style={{ backgroundColor: sw.hex }}
-                          aria-hidden="true"
-                        />
-                        <div className="spatial-swatch__meta">
-                          <strong>{sw.name}</strong>
-                          <code className="mono">{sw.hex.toUpperCase()}</code>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-
-                <section className="spatial-token-group">
-                  <span className="mono spatial-token-label">TIPOGRAFI &amp; RADIUS</span>
-                  <div className="spatial-type-card">
-                    <p className="spatial-type-specimen">
-                      Headline produk berkarakter <em>editorial</em> yang jernih.
-                    </p>
-                    <div className="spatial-type-meta">
-                      <div>
-                        <span>Heading</span>
-                        <strong>{tokens.headingFont}</strong>
-                      </div>
-                      <div>
-                        <span>Body</span>
-                        <strong>{tokens.bodyFont}</strong>
-                      </div>
-                      <div>
-                        <span>Mono</span>
-                        <strong>{tokens.monoFont}</strong>
-                      </div>
-                      <div>
-                        <span>Radius</span>
-                        <strong>{tokens.radius}</strong>
-                      </div>
-                    </div>
-                  </div>
-                </section>
-
-                <section className="spatial-token-group">
-                  <span className="mono spatial-token-label">KOMPONEN UI INTI</span>
-                  <div
-                    className="spatial-comp-stage"
-                    style={{
-                      backgroundColor: tokens.bg,
-                      borderColor: tokens.border,
-                      color: tokens.ink
-                    }}
-                  >
-                    <div className="spatial-comp-row">
-                      <span
-                        className="spatial-comp-btn is-primary"
-                        style={{ backgroundColor: tokens.accent, color: '#ffffff' }}
-                      >
-                        Aksi Utama
-                      </span>
-                      <span
-                        className="spatial-comp-btn is-outline"
-                        style={{ borderColor: tokens.border, color: tokens.ink }}
-                      >
-                        Sekunder
-                      </span>
-                      <span
-                        className="spatial-comp-badge"
-                        style={{
-                          backgroundColor: `${tokens.accent}18`,
-                          color: tokens.accent
-                        }}
-                      >
-                        Aktif
-                      </span>
-                    </div>
-
-                    <div
-                      className="spatial-comp-input"
-                      style={{
-                        backgroundColor: tokens.surface,
-                        borderColor: tokens.border,
-                        color: tokens.muted
-                      }}
-                    >
-                      <span>Cari atau masukkan data…</span>
-                    </div>
-
-                    <div
-                      className="spatial-comp-card"
-                      style={{
-                        backgroundColor: tokens.surface,
-                        borderColor: tokens.border
-                      }}
-                    >
-                      <strong style={{ color: tokens.ink }}>
-                        {uxSummary.mustFeatures[0] || 'Alur utama produk'}
-                      </strong>
-                      <span style={{ color: tokens.muted }}>
-                        Kartu ringkasan komponen siap pakai
-                      </span>
-                    </div>
-                  </div>
-                </section>
-              </div>
+              <FrameTokensBoard
+                sourceLabel={tokens.sourceLabel}
+                prdTitle={dummyPrd.title}
+                bg={tokens.bg}
+                surface={tokens.surface}
+                ink={tokens.ink}
+                muted={tokens.muted}
+                border={tokens.border}
+                accent={tokens.accent}
+                headingFont={tokens.headingFont}
+                bodyFont={tokens.bodyFont}
+                monoFont={tokens.monoFont}
+                radius={tokens.radius}
+                primaryFeature={uxSummary.mustFeatures[0] || 'Alur utama produk'}
+              />
             </article>
 
             {/* FRAME 02: Desktop Screen (1280x800) */}
             <article
+              ref={(el) => setFrameNodeRef('desktop', el)}
               className={`spatial-frame${topArtboardId === 'desktop' ? ' is-top' : ''}${selectedFrameKey === 'desktop' ? ' is-selected' : ''}${frameVisibility(1) ? ' is-revealed' : ' is-pending'}${canvasPulse ? ` is-${canvasPulse}` : ''}`}
               style={{
                 width: ARTBOARD_SPECS[1].width,
@@ -2517,11 +2744,26 @@ export function DesignWorkspace() {
                 style={{ width: ARTBOARD_SPECS[1].width, height: ARTBOARD_SPECS[1].height }}
               >
                 {canvasHtml ? (
-                  <iframe
-                    className={`spatial-iframe${interactiveFrames.desktop && !isInteracting ? ' is-interactive' : ''}`}
-                    srcDoc={canvasHtml}
-                    sandbox="allow-scripts"
+                  <CanvasPreviewIframe
+                    frameId="desktop"
+                    version={1}
+                    html={canvasHtml}
                     title="Desktop Preview"
+                    interactive={
+                      selectedFrameKey === 'desktop' &&
+                      interactiveFrames.desktop &&
+                      !isInteracting
+                    }
+                    culled={!iframeCulling.visibleKeys.has('desktop')}
+                    pauseAnimations={
+                      isInteracting ||
+                      liteMode ||
+                      selectedFrameKey !== 'desktop' ||
+                      !interactiveFrames.desktop
+                    }
+                    simplifyEffects={isInteracting || liteMode}
+                    width={ARTBOARD_SPECS[1].width}
+                    height={ARTBOARD_SPECS[1].height}
                   />
                 ) : (
                   <div
@@ -2606,6 +2848,7 @@ export function DesignWorkspace() {
 
             {/* FRAME 03: Mobile Screen (390x844) */}
             <article
+              ref={(el) => setFrameNodeRef('mobile', el)}
               className={`spatial-frame${topArtboardId === 'mobile' ? ' is-top' : ''}${selectedFrameKey === 'mobile' ? ' is-selected' : ''}${frameVisibility(2) ? ' is-revealed' : ' is-pending'}${canvasPulse ? ` is-${canvasPulse}` : ''}`}
               style={{
                 width: ARTBOARD_SPECS[2].width,
@@ -2636,11 +2879,26 @@ export function DesignWorkspace() {
                 style={{ width: ARTBOARD_SPECS[2].width, height: ARTBOARD_SPECS[2].height }}
               >
                 {canvasHtml ? (
-                  <iframe
-                    className={`spatial-iframe${interactiveFrames.mobile && !isInteracting ? ' is-interactive' : ''}`}
-                    srcDoc={canvasHtml}
-                    sandbox="allow-scripts"
+                  <CanvasPreviewIframe
+                    frameId="mobile"
+                    version={1}
+                    html={canvasHtml}
                     title="Mobile Preview"
+                    interactive={
+                      selectedFrameKey === 'mobile' &&
+                      interactiveFrames.mobile &&
+                      !isInteracting
+                    }
+                    culled={!iframeCulling.visibleKeys.has('mobile')}
+                    pauseAnimations={
+                      isInteracting ||
+                      liteMode ||
+                      selectedFrameKey !== 'mobile' ||
+                      !interactiveFrames.mobile
+                    }
+                    simplifyEffects={isInteracting || liteMode}
+                    width={ARTBOARD_SPECS[2].width}
+                    height={ARTBOARD_SPECS[2].height}
                   />
                 ) : (
                   <div
@@ -2708,6 +2966,7 @@ export function DesignWorkspace() {
 
             {/* FRAME 04: UX Flow & Notes */}
             <article
+              ref={(el) => setFrameNodeRef('flow', el)}
               className={`spatial-frame${topArtboardId === 'flow' ? ' is-top' : ''}${selectedFrameKey === 'flow' ? ' is-selected' : ''}${frameVisibility(3) ? ' is-revealed' : ' is-pending'}`}
               style={{
                 width: ARTBOARD_SPECS[3].width,
@@ -2727,39 +2986,12 @@ export function DesignWorkspace() {
                 canDuplicate: false
               })}
 
-              <div className="spatial-frame__body spatial-flow-board">
-                <header className="spatial-board-head">
-                  <span className="mono spatial-board-eyebrow">RINGKASAN ALUR PENGGUNA</span>
-                  <h3 className="spatial-board-h">{uxSummary.personaTitle}</h3>
-                  {uxSummary.personaDetail ? (
-                    <p className="spatial-flow-sub">{truncate(uxSummary.personaDetail, 120)}</p>
-                  ) : null}
-                </header>
-
-                <ol className="spatial-flow-steps">
-                  {uxSummary.flowSteps.map((step, idx) => (
-                    <li key={step} className="spatial-flow-step">
-                      <span className="mono spatial-flow-step__num">0{idx + 1}</span>
-                      <p className="spatial-flow-step__text">{step}</p>
-                    </li>
-                  ))}
-                </ol>
-
-                <div className="spatial-sticky-notes">
-                  <span className="mono spatial-token-label">CATATAN UX &amp; PRINSIP</span>
-                  <div className="spatial-sticky-grid">
-                    {uxSummary.uxNotes.map((note, idx) => (
-                      <div
-                        key={note}
-                        className={`spatial-sticky${idx % 2 === 0 ? ' is-indigo' : ' is-cream'}`}
-                      >
-                        <span className="mono spatial-sticky__tag">CATATAN 0{idx + 1}</span>
-                        <p>{note}</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
+              <FrameUxFlowBoard
+                personaTitle={uxSummary.personaTitle}
+                personaDetail={uxSummary.personaDetail}
+                flowSteps={uxSummary.flowSteps}
+                uxNotes={uxSummary.uxNotes}
+              />
             </article>
 
             {/* DYNAMIC HARNESS LIVE FRAMES */}
@@ -2769,12 +3001,15 @@ export function DesignWorkspace() {
                 x: index * (frame.width + 70),
                 y: 920
               };
+              const isSelected = selectedFrameKey === artboardKey;
               const isInteractive = Boolean(harnessInteractive[frame.frameId]);
+              const isVisible = iframeCulling.visibleKeys.has(artboardKey);
               const animState = harnessAnimMap[frame.frameId];
               return (
                 <article
                   key={frame.frameId}
-                  className={`spatial-frame is-revealed${animState ? ` is-${animState}` : ''}${topArtboardId === artboardKey ? ' is-top' : ''}${selectedFrameKey === artboardKey ? ' is-selected' : ''}`}
+                  ref={(el) => setFrameNodeRef(artboardKey, el)}
+                  className={`spatial-frame is-revealed${animState ? ` is-${animState}` : ''}${topArtboardId === artboardKey ? ' is-top' : ''}${isSelected ? ' is-selected' : ''}`}
                   style={{
                     width: frame.width,
                     transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`
@@ -2817,11 +3052,17 @@ export function DesignWorkspace() {
                     className={`spatial-frame__body spatial-frame__device${frame.kind === 'mobile' ? ' spatial-frame__device--mobile' : ''}`}
                     style={{ width: frame.width, height: frame.height }}
                   >
-                    <iframe
-                      className={`spatial-iframe${isInteractive && !isInteracting ? ' is-interactive' : ''}`}
-                      srcDoc={frame.html}
-                      sandbox="allow-scripts"
+                    <CanvasPreviewIframe
+                      frameId={frame.frameId}
+                      version={frame.version ?? 1}
+                      html={frame.html}
                       title={`${frame.label} · ${frame.width} × ${frame.height} · live`}
+                      interactive={isSelected && isInteractive && !isInteracting}
+                      culled={!isVisible}
+                      pauseAnimations={isInteracting || liteMode || !isSelected || !isInteractive}
+                      simplifyEffects={isInteracting || liteMode}
+                      width={frame.width}
+                      height={frame.height}
                     />
                   </div>
                 </article>
@@ -2831,10 +3072,13 @@ export function DesignWorkspace() {
             {/* LOCAL DUPLICATED FRAMES */}
             {duplicatedFrames.map((dup, index) => {
               const artboardKey: CanvasArtboardKey = `dup:${dup.id}`;
+              const isSelected = selectedFrameKey === artboardKey;
+              const isVisible = iframeCulling.visibleKeys.has(artboardKey);
               return (
                 <article
                   key={dup.id}
-                  className={`spatial-frame is-revealed${topArtboardId === artboardKey ? ' is-top' : ''}${selectedFrameKey === artboardKey ? ' is-selected' : ''}`}
+                  ref={(el) => setFrameNodeRef(artboardKey, el)}
+                  className={`spatial-frame is-revealed${topArtboardId === artboardKey ? ' is-top' : ''}${isSelected ? ' is-selected' : ''}`}
                   style={{
                     width: dup.width,
                     transform: `translate3d(${dup.x}px, ${dup.y}px, 0)`
@@ -2865,11 +3109,17 @@ export function DesignWorkspace() {
                     style={{ width: dup.width, height: dup.height }}
                   >
                     {dup.html ? (
-                      <iframe
-                        className="spatial-iframe"
-                        srcDoc={dup.html}
-                        sandbox="allow-scripts"
+                      <CanvasPreviewIframe
+                        frameId={`dup:${dup.id}`}
+                        version={1}
+                        html={dup.html}
                         title={dup.label}
+                        interactive={false}
+                        culled={!isVisible}
+                        pauseAnimations
+                        simplifyEffects={isInteracting || liteMode}
+                        width={dup.width}
+                        height={dup.height}
                       />
                     ) : (
                       <div
@@ -3471,6 +3721,8 @@ export function DesignWorkspace() {
         onOpenFrameSwitcher={() => setSwitcherOpen(true)}
         totalFramesCount={allSwitcherFrames.length}
         onOpenProUpgrade={() => setProUpgradeOpen(true)}
+        liteMode={liteMode}
+        onToggleLiteMode={handleToggleLiteMode}
       />
 
       <CanvasFrameSwitcherSheet
