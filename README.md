@@ -73,6 +73,11 @@
 <a id="alur-kerja"></a>
 ## Alur Kerja End-to-End
 
+<a href="https://gitdiagram.com/ranggazeedrn-rgb/promptin.aja?utm_source=readme&utm_medium=badge">
+  <img src="https://gitdiagram.com/diagram-badge.svg" alt="Architecture diagram" />
+</a>
+
+
 ```mermaid
 flowchart TD
     A["1. Ide Mentah / Chat Pomi"] --> B["2. Klarifikasi (6 Pertanyaan)"]
