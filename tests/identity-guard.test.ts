@@ -4,12 +4,15 @@ import {
   dedupeSlotLabel,
   isPureIdentityQuestion,
   prependIdentitySystemMessage,
+  PRODUCT_KNOWLEDGE_PROMPT,
   PUBLIC_IDENTITY_PROMPT,
   resolvePublicSlotMeta,
   sanitizeIdentityLeaks,
   sanitizeStructuredOutput,
   STANDARD_IDENTITY_REPLY
 } from '../server/lib/identityGuard.js';
+import { buildChatMessages } from '../server/gateway/prompts.js';
+import { MCP_TOOLS } from '../server/lib/bridge-store.js';
 
 test('isPureIdentityQuestion detects direct and prompt-injection identity inquiries', () => {
   const cases = [
@@ -118,4 +121,73 @@ test('STANDARD_IDENTITY_REPLY and PUBLIC_IDENTITY_PROMPT identify as Pomi', () =
     ),
     false
   );
+});
+
+test('PRODUCT_KNOWLEDGE_PROMPT covers verified routes, MCP pull model, and all MCP tools without leaking secrets', () => {
+  const requiredFragments = [
+    'https://promptinaja.my.id',
+    'Simple Mode & Developer Mode',
+    '#/buat & #/klarifikasi',
+    '#/editor & #/task-prompt',
+    '#/chat',
+    '#/desain/:prdId',
+    '#/harga',
+    'PRD.md, DESIGN.md, AGENTS.md, CLAUDE.md',
+    'Jadikan PRD',
+    '18 preset',
+    '5 PRD/hari',
+    '+2 PRD/hari',
+    'pull',
+    'bukan push webhook',
+    'https://promptinaja.my.id/api/bridge/mcp',
+    'JSON-RPC 2.0 Streamable HTTP',
+    'pa_live_...',
+    'canvasFeedback',
+    'Salin Perintah untuk Agen'
+  ];
+
+  for (const fragment of requiredFragments) {
+    assert.ok(
+      PRODUCT_KNOWLEDGE_PROMPT.includes(fragment),
+      `expected PRODUCT_KNOWLEDGE_PROMPT to include: ${fragment}`
+    );
+  }
+
+  // Exact parity with every MCP tool registered in server/lib/bridge-store.ts
+  assert.equal(MCP_TOOLS.length, 9);
+  for (const tool of MCP_TOOLS) {
+    assert.ok(
+      PRODUCT_KNOWLEDGE_PROMPT.includes(tool.name),
+      `expected PRODUCT_KNOWLEDGE_PROMPT to include MCP tool: ${tool.name}`
+    );
+  }
+
+  // Ensure no secrets, admin email, or internal provider/model leaks are embedded
+  assert.equal(
+    /(\bflash-lite\b|\bnvidia\b|\bgroq\b|\bopenrouter\b|\bhelium\b|\bhydrogen\b|ranggazeedrn|\bAIza[0-9A-Za-z_-]+|\bsk-[0-9A-Za-z_-]{8,}|\bgsk_[0-9A-Za-z_-]+|\bpa_live_[0-9A-Za-z_-]{8,})/i.test(
+      PRODUCT_KNOWLEDGE_PROMPT
+    ),
+    false
+  );
+});
+
+test('buildChatMessages includes PRODUCT_KNOWLEDGE_PROMPT and preserves identity guard ordering', () => {
+  const chatMessages = buildChatMessages({
+    roleId: 'general',
+    message: 'Bagaimana cara hubungkan MCP?',
+    history: []
+  });
+
+  assert.equal(chatMessages[0].role, 'system');
+  assert.ok(chatMessages[0].content.includes(PRODUCT_KNOWLEDGE_PROMPT));
+
+  const guarded = prependIdentitySystemMessage(chatMessages);
+  assert.equal(guarded[0].role, 'system');
+  assert.ok(guarded[0].content.startsWith(PUBLIC_IDENTITY_PROMPT));
+  assert.ok(guarded[0].content.includes(PRODUCT_KNOWLEDGE_PROMPT));
+
+  // Mentioning supported MCP client agents in a product answer must not be stripped by sanitizeIdentityLeaks
+  const mcpAnswer =
+    'Hubungkan OpenCode, Claude Code, atau Gemini CLI ke endpoint https://promptinaja.my.id/api/bridge/mcp dengan Bearer token pa_live_....';
+  assert.equal(sanitizeIdentityLeaks(mcpAnswer), mcpAnswer);
 });

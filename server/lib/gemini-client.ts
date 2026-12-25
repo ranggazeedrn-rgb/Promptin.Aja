@@ -3,7 +3,7 @@ import { GoogleGenAI } from '@google/genai';
 import { config } from '../config.js';
 import { UNTRUSTED_DATA_RULE, wrapUntrustedData } from '../gateway/prompts.js';
 import { decryptSecret } from './crypto.js';
-import { PUBLIC_IDENTITY_PROMPT, sanitizeIdentityLeaks } from './identityGuard.js';
+import { PRODUCT_KNOWLEDGE_PROMPT, PUBLIC_IDENTITY_PROMPT, sanitizeIdentityLeaks } from './identityGuard.js';
 import { buildOutputControlContext, readStore } from './store.js';
 import type { ChatRoleId, ChatTurnMessage } from '../types.js';
 
@@ -274,7 +274,7 @@ export async function sendGeminiChatTurn(params: {
       )}`
     : '';
 
-  const systemInstruction = `${PUBLIC_IDENTITY_PROMPT}\n\n${baseInstruction}\n\n${UNTRUSTED_DATA_RULE.trim()}${outputControl.promptSuffix}${contextBlock}`;
+  const systemInstruction = `${PUBLIC_IDENTITY_PROMPT}\n\n${PRODUCT_KNOWLEDGE_PROMPT}\n\n${baseInstruction}\n\n${UNTRUSTED_DATA_RULE.trim()}${outputControl.promptSuffix}${contextBlock}`;
   const cacheKey = `${params.uid}:${params.sessionId}`;
   const initialInput = buildInputSteps(
     cacheKey,

@@ -10,6 +10,7 @@ import type {
   ProjectTypeId,
   TaskPromptItem
 } from '../types.js';
+import { PRODUCT_KNOWLEDGE_PROMPT } from '../lib/identityGuard.js';
 import { redactSecrets, type ChatMessage } from './openai-client.js';
 
 export const UNTRUSTED_DATA_START = '<<<DATA_PENGGUNA_MULAI>>>';
@@ -838,7 +839,12 @@ export function buildChatMessages(params: {
         ? 'Mode Maks aktif: lakukan analisis lebih mendalam, timbang risiko/edge case dan trade-off utama, lalu berikan rekomendasi paling matang dan siap dieksekusi.'
         : '';
 
-  const systemParts: string[] = [baseRole, modeHint, ...(thinkingHint ? [thinkingHint] : [])];
+  const systemParts: string[] = [
+    baseRole,
+    PRODUCT_KNOWLEDGE_PROMPT,
+    modeHint,
+    ...(thinkingHint ? [thinkingHint] : [])
+  ];
   if (params.roleId === 'custom' && params.customSystemInstruction?.trim()) {
     systemParts.push(
       wrapUntrustedData('Preferensi peran tambahan pengguna', params.customSystemInstruction)
