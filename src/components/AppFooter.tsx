@@ -4,16 +4,13 @@ export function AppFooter() {
   return (
     <footer className="app-foot">
       <span>PROMPTIN.AJA</span>
-      <div className="app-foot__links">
+      <nav className="app-foot__links" aria-label="Tautan sekunder">
         <Link to="/cara-kerja">Cara Kerja</Link>
         <Link to="/harga">Harga</Link>
-        <Link to="/template">Template</Link>
         <Link to="/faq">Tanya Jawab</Link>
-        <Link to="/chat">Asisten AI</Link>
-        <Link to="/buat">Buat PRD</Link>
-        <Link to="/riwayat">Riwayat</Link>
-        <Link to="/admin">Admin</Link>
-      </div>
+        <Link to="/privasi">Privasi</Link>
+        <Link to="/syarat">Syarat</Link>
+      </nav>
     </footer>
   );
 }

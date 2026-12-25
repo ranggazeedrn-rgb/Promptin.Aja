@@ -114,19 +114,26 @@ export function Klarifikasi() {
 
     try {
       await ensureAnonymous();
+      const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
       const res = await requestGeneratePrd({
         idea: finalDraft.idea,
         projectType: finalDraft.projectType,
-        answers: finalDraft.answers || {}
+        answers: finalDraft.answers || {},
+        slotId: activeSlotId
       });
 
       const now = new Date().toISOString();
       const generated = res.prd;
+      const cleanTechStack =
+        typeof finalDraft.techStack === 'string'
+          ? finalDraft.techStack.replace(/\s+/g, ' ').trim().slice(0, 240)
+          : '';
       const prd: PrdDocument = {
         id: uid('prd'),
         title: generated.title,
         projectType: generated.projectType,
         idea: generated.idea,
+        ...(cleanTechStack ? { techStack: cleanTechStack } : {}),
         answers: generated.answers || {},
         skipped: finalDraft.skipped || {},
         sections: generated.sections,
@@ -175,6 +182,9 @@ export function Klarifikasi() {
           <ProcessingCard
             statusLabel="MENYUSUN PRD"
             rightMeta="TAHAP 3 DARI 3"
+            grid={4}
+            autoCycle
+            cyclePatterns={['sweep', 'pulse', 'rain']}
             title={
               <>
                 Menyusun <em>PRD</em> pertamamu.

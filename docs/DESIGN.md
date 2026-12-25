@@ -8,7 +8,7 @@ Sistem desain: **Organic Intelligence**. Gaya editorial-tech dengan tipografi ko
 
 ## 1. Ringkasan Gaya
 
-**Premium Fluidity.** Elegansi serif Playfair Display dipadukan dengan presisi teknis JetBrains Mono dan keterbacaan Inter. Palet dasar krem hangat dan hitam netral pekat, dengan aksen indigo. Semua gerakan memakai satu easing khas.
+**Premium Fluidity.** Elegansi serif Newsreader dipadukan dengan keterbacaan Instrument Sans untuk seluruh UI serta presisi teknis IBM Plex Mono khusus kode, isi prompt, nama file, dan kuota. Palet dasar krem hangat dan hitam netral pekat, dengan aksen indigo. Semua gerakan memakai satu easing khas.
 
 ## 2. Palet Warna
 
@@ -25,9 +25,9 @@ Sistem desain: **Organic Intelligence**. Gaya editorial-tech dengan tipografi ko
 
 | Peran | Font | Aturan |
 |---|---|---|
-| Heading / Display | **Playfair Display** (serif) | Bobot 400 dan 700. Italic untuk kata penekanan dan subjudul. Ukuran hero 11vw-14vw. |
-| Teks isi | **Inter** | Bobot 400 dan 500. Line-height 1.2 sampai 1.5. |
-| Label / fungsional | **JetBrains Mono** | Huruf kapital, letter-spacing 0.3em sampai 0.5em, ukuran 10px-14px. |
+| Heading / Display & Logo | **Newsreader** (serif) | Bobot 400 dan 500, normal & italic. Untuk `h1`, judul display, dan logo teks `Promptin.Aja`. |
+| Body & Seluruh UI | **Instrument Sans** | Bobot 400, 500, 600, 700. Untuk teks isi, navigasi, menu mobile, tombol, tab, card, form, modal, dan chat. |
+| Monospace Khusus | **IBM Plex Mono** | Bobot 400 dan 500. Khusus blok kode, isi prompt, nama file, dan angka kuota. Tracking `0.04em–0.08em`. |
 
 ## 4. Motion dan Animasi
 
@@ -104,8 +104,8 @@ Tombol aksi diletakkan di tengah-atas kurva.
 ## 8. Aturan Wajib (MUST)
 
 - Header memakai `mix-blend-difference`.
-- Kata penekanan di heading memakai **Playfair Display italic**.
-- Semua teks monospace memiliki letter-spacing **0.3em atau lebih**.
+- Kata penekanan di heading dan logo memakai **Newsreader italic** (400/500).
+- Label UI, navigasi, tombol, tab, card, form, dan modal memakai **Instrument Sans** dengan letter-spacing nyaman di HP (`0.04em` hingga `0.08em`), dan hindari `letter-spacing: 0.3em`.
 - Semua transisi memakai `cubic-bezier(0.22, 1, 0.36, 1)`.
 
 ## 9. Larangan (MUST-NOT)
@@ -135,7 +135,7 @@ Spesifikasi asli berorientasi landing page. Untuk halaman aplikasi, terapkan pri
 ### Editor PRD
 - Setiap bagian PRD adalah blok dengan judul serif dan garis 1px yang tergambar saat scroll.
 - Aksi per bagian ("Regenerate", "Edit") berupa pill monospace kecil.
-- Isi dokumen memakai Inter, mudah dibaca. Sidebar versi memakai label monospace.
+- Isi dokumen memakai Instrument Sans, mudah dibaca. Sidebar versi memakai label ringkas Instrument Sans.
 - Tombol export (`PRD.md`, `AGENTS.md`, `CLAUDE.md`) berupa pill indigo dengan efek pulse halus.
 
 ### Task Prompt

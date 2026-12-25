@@ -1,20 +1,34 @@
+import { Check, Copy } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
+import { Dialog } from '../components/Dialog';
 import { ExportDialog } from '../components/ExportDialog';
 import { ProcessingCard } from '../components/ProcessingCard';
 import { StatePanel } from '../components/StatePanel';
+import { LatticeLoader } from '../components/ui/LatticeLoader';
+import {
+  loadSubChecklist,
+  saveSubChecklist,
+  subtaskStorageKey,
+  TaskSubtasksList
+} from '../components/TaskSubtasksList';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
 import { copyText } from '../lib/clipboard';
 import { buildSampleTaskPrompts, getSamplePrd } from '../lib/export-builders';
 import { PROJECT_TYPES } from '../lib/project-data';
+import {
+  filterTasksByStatusAndSubtasks,
+  formatSubtasksMarkdownChecklist,
+  getOverallSubtaskTotals,
+  type SubtaskStatusFilter,
+  type TaskStatusFilter
+} from '../lib/task-checklist';
 import { requestTaskPrompts } from '../services/api';
 import { loadPrdByIdFromFirestore } from '../services/firestore';
 import type { TaskPromptItem } from '../types';
-
-type TaskFilter = 'all' | 'todo' | 'done';
 
 function loadChecklist(prdId: string): Record<number, boolean> {
   try {
@@ -51,15 +65,32 @@ export function TaskPrompt() {
   const [loadingPrd, setLoadingPrd] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [checklist, setChecklist] = useState<Record<number, boolean>>({});
-  const [filter, setFilter] = useState<TaskFilter>('all');
+  const [subChecklist, setSubChecklist] = useState<Record<string, boolean>>({});
+  const [filter, setFilter] = useState<TaskStatusFilter>('all');
+  const [subtaskFilter, setSubtaskFilter] = useState<SubtaskStatusFilter>('all');
   const [exportOpen, setExportOpen] = useState(false);
+  const [codeModalTask, setCodeModalTask] = useState<TaskPromptItem | null>(null);
+  const [codeContent, setCodeContent] = useState('');
+  const [loadingCode, setLoadingCode] = useState(false);
+
+  const handlePreviewCode = (task: TaskPromptItem) => {
+    setCodeModalTask(task);
+    setLoadingCode(true);
+    setCodeContent('');
+    window.setTimeout(() => {
+      setCodeContent(`// Pratinjau Kode AI untuk Task ${task.num}: ${task.title}\n// Dihasilkan dari PRD: ${prd?.title || 'Proyek'}\n\nimport React, { useState } from 'react';\n\nexport function TaskComponent_${task.n}() {\n  const [isCompleted, setIsCompleted] = useState(false);\n\n  return (\n    <div className="p-6 bg-white rounded-2xl shadow-sm border border-gray-200">\n      <h3 className="text-xl font-bold text-gray-900">${task.title}</h3>\n      <p className="text-sm text-gray-600 mt-2">${task.text.slice(0, 140)}...</p>\n      <div className="mt-4 flex gap-3">\n        <button\n          onClick={() => setIsCompleted(!isCompleted)}\n          className="px-4 py-2 bg-indigo-600 text-white rounded-xl text-sm font-medium hover:bg-indigo-700 transition"\n        >\n          {isCompleted ? 'Selesai' : 'Kerjakan Task'}\n        </button>\n      </div>\n    </div>\n  );\n}\n`);
+      setLoadingCode(false);
+    }, 500);
+  };
 
   const prd = isSample ? getSamplePrd() : queryId ? findPrd(queryId) : null;
   const prdStorageKey = isSample ? 'sample' : prd?.id || 'sample';
 
   useEffect(() => {
     setChecklist(loadChecklist(prdStorageKey));
+    setSubChecklist(loadSubChecklist(prdStorageKey));
     setFilter('all');
+    setSubtaskFilter('all');
   }, [prdStorageKey]);
 
   useEffect(() => {
@@ -267,13 +298,15 @@ export function TaskPrompt() {
 
   const doneCount = tasks.filter((t) => Boolean(checklist[t.n])).length;
   const todoCount = tasks.length - doneCount;
+  const subTotals = getOverallSubtaskTotals(tasks, subChecklist);
   const nextTask = tasks.find((t) => !checklist[t.n]) ?? null;
-  const visibleTasks = tasks.filter((t) => {
-    const isDone = Boolean(checklist[t.n]);
-    if (filter === 'todo') return !isDone;
-    if (filter === 'done') return isDone;
-    return true;
-  });
+  const visibleTasks = filterTasksByStatusAndSubtasks(
+    tasks,
+    checklist,
+    subChecklist,
+    filter,
+    subtaskFilter
+  );
 
   const markCopied = (key: string) => {
     setCopiedKey(key);
@@ -309,6 +342,18 @@ export function TaskPrompt() {
       });
   };
 
+  const handleCopyMarkdownChecklist = () => {
+    const markdown = formatSubtasksMarkdownChecklist(prd.title, tasks, checklist, subChecklist);
+    copyText(markdown)
+      .then(() => {
+        markCopied('checklist');
+        showToast('Checklist sub-task Markdown disalin ke papan klip.');
+      })
+      .catch(() => {
+        showToast('Gagal menyalin checklist otomatis.');
+      });
+  };
+
   const handleToggleDone = (taskNum: number, checked: boolean) => {
     const next = { ...checklist, [taskNum]: checked };
     setChecklist(next);
@@ -318,10 +363,22 @@ export function TaskPrompt() {
     }
   };
 
+  const handleToggleSubtask = (taskNum: number, subId: string, checked: boolean) => {
+    const key = subtaskStorageKey(taskNum, subId);
+    const next = { ...subChecklist, [key]: checked };
+    setSubChecklist(next);
+    saveSubChecklist(prdStorageKey, next);
+  };
+
+  const hasSubProgress = Object.values(subChecklist).some(Boolean);
+
   const handleResetChecklist = () => {
     setChecklist({});
+    setSubChecklist({});
     saveChecklist(prdStorageKey, {});
+    saveSubChecklist(prdStorageKey, {});
     setFilter('all');
+    setSubtaskFilter('all');
     showToast('Progres checklist direset.');
   };
 
@@ -359,6 +416,22 @@ export function TaskPrompt() {
               {copiedKey === 'all' ? 'Semua tersalin' : 'Salin semua'}
             </button>
             <button
+              className={`btn btn--outline btn--sm${copiedKey === 'checklist' ? ' is-copied' : ''}`}
+              type="button"
+              id="copy-subtasks-md"
+              onClick={handleCopyMarkdownChecklist}
+              title="Salin seluruh sub-task sebagai daftar checklist Markdown"
+            >
+              {copiedKey === 'checklist' ? (
+                <Check size={14} aria-hidden="true" />
+              ) : (
+                <Copy size={14} aria-hidden="true" />
+              )}
+              <span>
+                {copiedKey === 'checklist' ? 'Checklist tersalin' : 'Checklist .md'}
+              </span>
+            </button>
+            <button
               className="btn btn--outline btn--sm"
               type="button"
               id="open-task-design-export"
@@ -384,49 +457,99 @@ export function TaskPrompt() {
             <span className="task-progress__label">
               <span className="mono">KEMAJUAN</span>{' '}
               <strong className="tabular-nums">
-                {doneCount} dari {tasks.length}
-              </strong>{' '}
-              task selesai
+                {doneCount} dari {tasks.length} task selesai
+                {subTotals.totalSubtasks > 0
+                  ? ` · ${subTotals.doneSubtasks}/${subTotals.totalSubtasks} sub-task`
+                  : ''}
+              </strong>
             </span>
             <div className="task-progress__bar">
               <span
                 className="task-progress__fill"
-                style={{ width: `${Math.round((doneCount / tasks.length) * 100)}%` }}
+                style={{
+                  transform: `scaleX(${tasks.length > 0 ? doneCount / tasks.length : 0})`
+                }}
               />
             </div>
           </div>
 
           <div className="task-filter-bar">
-            <div className="analytics-segmented" role="tablist" aria-label="Filter status task">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={filter === 'all'}
-                className={`analytics-seg-btn${filter === 'all' ? ' is-active' : ''}`}
-                onClick={() => setFilter('all')}
-              >
-                Semua ({tasks.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={filter === 'todo'}
-                className={`analytics-seg-btn${filter === 'todo' ? ' is-active' : ''}`}
-                onClick={() => setFilter('todo')}
-              >
-                Belum ({todoCount})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={filter === 'done'}
-                className={`analytics-seg-btn${filter === 'done' ? ' is-active' : ''}`}
-                onClick={() => setFilter('done')}
-              >
-                Selesai ({doneCount})
-              </button>
+            <div className="task-filter-groups">
+              <div className="analytics-segmented" role="tablist" aria-label="Filter status task">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === 'all'}
+                  className={`analytics-seg-btn${filter === 'all' ? ' is-active' : ''}`}
+                  onClick={() => setFilter('all')}
+                >
+                  Semua ({tasks.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === 'todo'}
+                  className={`analytics-seg-btn${filter === 'todo' ? ' is-active' : ''}`}
+                  onClick={() => setFilter('todo')}
+                >
+                  Belum ({todoCount})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === 'done'}
+                  className={`analytics-seg-btn${filter === 'done' ? ' is-active' : ''}`}
+                  onClick={() => setFilter('done')}
+                >
+                  Selesai ({doneCount})
+                </button>
+              </div>
+
+              {subTotals.totalSubtasks > 0 ? (
+                <div className="task-subfilter-wrap">
+                  <span className="task-filter-label mono">SUB-TASK</span>
+                  <div
+                    className="analytics-segmented"
+                    role="tablist"
+                    aria-label="Filter task berdasarkan status sub-task"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={subtaskFilter === 'all'}
+                      className={`analytics-seg-btn${subtaskFilter === 'all' ? ' is-active' : ''}`}
+                      onClick={() => setSubtaskFilter('all')}
+                    >
+                      Semua
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={subtaskFilter === 'pending'}
+                      className={`analytics-seg-btn${
+                        subtaskFilter === 'pending' ? ' is-active' : ''
+                      }`}
+                      onClick={() => setSubtaskFilter('pending')}
+                    >
+                      Tertunda ({subTotals.tasksWithPendingSubtasks})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={subtaskFilter === 'completed'}
+                      className={`analytics-seg-btn${
+                        subtaskFilter === 'completed' ? ' is-active' : ''
+                      }`}
+                      onClick={() => setSubtaskFilter('completed')}
+                    >
+                      Tuntas ({subTotals.tasksWithCompletedSubtasks})
+                    </button>
+                  </div>
+                </div>
+              ) : null}
             </div>
-            {doneCount > 0 ? (
+
+            {doneCount > 0 || hasSubProgress ? (
               <button
                 type="button"
                 className="btn btn--ghost btn--xs"
@@ -439,22 +562,32 @@ export function TaskPrompt() {
         </div>
 
         {visibleTasks.length === 0 ? (
-          <div key={`empty-${filter}`} className="task-empty-filter tab-panel-enter">
+          <div
+            key={`empty-${filter}-${subtaskFilter}`}
+            className="task-empty-filter tab-panel-enter"
+          >
             <p>
-              {filter === 'todo'
-                ? 'Semua task sudah ditandai selesai.'
-                : 'Belum ada task yang ditandai selesai.'}
+              {subtaskFilter === 'pending'
+                ? 'Tidak ada task dengan sub-task tertunda pada filter ini.'
+                : subtaskFilter === 'completed'
+                  ? 'Belum ada task dengan seluruh sub-task tuntas pada filter ini.'
+                  : filter === 'todo'
+                    ? 'Semua task sudah ditandai selesai.'
+                    : 'Belum ada task yang ditandai selesai.'}
             </p>
             <button
               type="button"
               className="btn btn--outline btn--xs"
-              onClick={() => setFilter('all')}
+              onClick={() => {
+                setFilter('all');
+                setSubtaskFilter('all');
+              }}
             >
               Tampilkan semua task
             </button>
           </div>
         ) : (
-          <ol key={`list-${filter}`} className="task-list tab-panel-enter">
+          <ol key={`list-${filter}-${subtaskFilter}`} className="task-list tab-panel-enter">
             {visibleTasks.map((task) => {
               const done = Boolean(checklist[task.n]);
               const isNext = Boolean(nextTask && nextTask.n === task.n);
@@ -486,6 +619,11 @@ export function TaskPrompt() {
                     </div>
                     <h2 className="task-card__title">{task.title}</h2>
                     <p className="task-card__text">{task.text}</p>
+                    <TaskSubtasksList
+                      task={task}
+                      subChecklist={subChecklist}
+                      onToggle={handleToggleSubtask}
+                    />
                   </div>
                   <div className="task-card__actions">
                     <button
@@ -502,6 +640,13 @@ export function TaskPrompt() {
                     >
                       {isCopied ? 'Tersalin' : 'Salin'}
                     </button>
+                    <button
+                      className="btn btn--outline btn--xs"
+                      type="button"
+                      onClick={() => handlePreviewCode(task)}
+                    >
+                      Pratinjau Kode
+                    </button>
                     <Link
                       className="btn btn--ghost btn--xs"
                       to="/chat"
@@ -511,7 +656,7 @@ export function TaskPrompt() {
                         initialMessage: `Bantu jelaskan rincian file, validasi, dan kasus tepi untuk mengerjakan Task ${task.num} (${task.title}):\n\n${task.text}`
                       }}
                     >
-                      Tanya AI
+                      Tanya Pomi
                     </Link>
                     <label className="task-checkbox" title="Tandai selesai">
                       <input
@@ -539,6 +684,50 @@ export function TaskPrompt() {
           versionNumber={prd.currentVersion || 1}
           initialTab="design"
         />
+
+        <Dialog
+          open={Boolean(codeModalTask)}
+          onClose={() => setCodeModalTask(null)}
+          eyebrow="PRATINJAU KODE AI"
+          title={codeModalTask ? `Kode: ${codeModalTask.title}` : 'Pratinjau Kode'}
+          footer={
+            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', width: '100%' }}>
+              <button className="btn btn--ghost btn--sm" type="button" onClick={() => setCodeModalTask(null)}>
+                Tutup
+              </button>
+              <button
+                className="btn btn--primary btn--sm"
+                type="button"
+                onClick={() => {
+                  copyText(codeContent).then(() => showToast('Kode disalin ke papan klip.'));
+                }}
+              >
+                Salin Kode
+              </button>
+            </div>
+          }
+        >
+          <div className="dialog__body">
+            {loadingCode ? (
+              <div style={{ padding: '2rem', display: 'flex', justifyContent: 'center' }}>
+                <LatticeLoader
+                  grid={3}
+                  pattern="arrow"
+                  shape="round"
+                  color="#4338ca"
+                  cellSize={5}
+                  gap={2}
+                  fontSize={13}
+                  label="Menyusun pratinjau kode implementasi..."
+                />
+              </div>
+            ) : (
+              <pre className="export-preview" tabIndex={0}>
+                {codeContent}
+              </pre>
+            )}
+          </div>
+        </Dialog>
 
         <AppFooter />
       </div>

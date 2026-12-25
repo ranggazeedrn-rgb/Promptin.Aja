@@ -2,11 +2,13 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
+  Copy,
   Download,
   FileText,
   ListChecks,
   MessageSquare,
   Pencil,
+  Plug,
   RotateCcw,
   X
 } from 'lucide-react';
@@ -27,9 +29,18 @@ import { MarkdownView } from '../components/MarkdownView';
 import { PrdCompletionChart } from '../components/PrdCompletionChart';
 import { ProcessingCard } from '../components/ProcessingCard';
 import { StatePanel } from '../components/StatePanel';
+import { LatticeLoader } from '../components/ui/LatticeLoader';
+import {
+  loadSubChecklist,
+  saveSubChecklist,
+  subtaskStorageKey,
+  TaskSubtasksList
+} from '../components/TaskSubtasksList';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useReveal } from '../hooks/useReveal';
 import { useToast } from '../hooks/useToast';
+import { useWorkspaceMode } from '../hooks/useWorkspaceMode';
+import { WorkspaceModeSwitcher } from '../components/WorkspaceModeSwitcher';
 import { copyText } from '../lib/clipboard';
 import {
   buildSampleTaskPrompts,
@@ -39,10 +50,18 @@ import {
 } from '../lib/export-builders';
 import { formatRelative } from '../lib/formatters';
 import { PROJECT_TYPES, QUESTIONS } from '../lib/project-data';
+import {
+  filterTasksByStatusAndSubtasks,
+  formatSubtasksMarkdownChecklist,
+  getOverallSubtaskTotals,
+  type SubtaskStatusFilter,
+  type TaskStatusFilter
+} from '../lib/task-checklist';
 import { requestRegenerateSection, requestTaskPrompts } from '../services/api';
 import {
   addPrdVersionToFirestore,
   loadPrdByIdFromFirestore,
+  updatePrdTechStackInFirestore,
   updatePrdTitleInFirestore
 } from '../services/firestore';
 import type {
@@ -54,7 +73,6 @@ import type {
 } from '../types';
 
 type WorkspaceTab = 'summary' | 'prd' | 'tasks';
-type TaskFilter = 'all' | 'todo' | 'done';
 
 function loadChecklist(prdId: string): Record<number, boolean> {
   try {
@@ -86,6 +104,7 @@ export function EditorPRD() {
 
   const { findPrd, upsertPrd } = usePrdStore();
   const { showToast } = useToast();
+  const { isDeveloperMode } = useWorkspaceMode();
 
   const [samplePrd, setSamplePrd] = useState<PrdDocument>(() => getSamplePrd());
   const [loadingById, setLoadingById] = useState(false);
@@ -95,10 +114,12 @@ export function EditorPRD() {
     initialTabParam === 'prd' || initialTabParam === 'tasks' ? initialTabParam : 'summary'
   );
 
-  // Inline title edit state
+  // Inline title & tech stack edit state
   const [titleEditing, setTitleEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [savingTitle, setSavingTitle] = useState(false);
+  const [techStackDraft, setTechStackDraft] = useState('');
+  const [savingTechStack, setSavingTechStack] = useState(false);
 
   // Document editing & versioning state
   const [viewVersion, setViewVersion] = useState<number | null>(null);
@@ -123,7 +144,9 @@ export function EditorPRD() {
   const [taskLoadingKey, setTaskLoadingKey] = useState<string | null>(null);
   const [taskCopiedKey, setTaskCopiedKey] = useState<string | null>(null);
   const [checklist, setChecklist] = useState<Record<number, boolean>>({});
-  const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
+  const [subChecklist, setSubChecklist] = useState<Record<string, boolean>>({});
+  const [taskFilter, setTaskFilter] = useState<TaskStatusFilter>('all');
+  const [subtaskFilter, setSubtaskFilter] = useState<SubtaskStatusFilter>('all');
 
   // Bottom sticky chat composer state
   const [chatFollowUp, setChatFollowUp] = useState('');
@@ -162,8 +185,14 @@ export function EditorPRD() {
 
   useEffect(() => {
     setChecklist(loadChecklist(prdStorageKey));
+    setSubChecklist(loadSubChecklist(prdStorageKey));
     setTaskFilter('all');
+    setSubtaskFilter('all');
   }, [prdStorageKey]);
+
+  useEffect(() => {
+    setTechStackDraft(prd?.techStack || '');
+  }, [prd?.id, prd?.techStack]);
 
   useEffect(() => {
     if (isSample || !queryId) return;
@@ -251,10 +280,12 @@ export function EditorPRD() {
     });
 
     try {
+      const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
       const res = await requestTaskPrompts({
         title: prd.title,
         projectType: prd.projectType,
-        sections: sectionsForTasks
+        sections: sectionsForTasks,
+        slotId: activeSlotId
       });
       if (Array.isArray(res.tasks) && res.tasks.length) {
         setTasksByKey((prev) => ({ ...prev, [taskCacheKey]: res.tasks }));
@@ -304,12 +335,19 @@ export function EditorPRD() {
     const measure = () => {
       const activeEl = navEl.querySelector<HTMLElement>('.prd-tab.is-active');
       if (!activeEl) return;
-      setTabIndicator({
-        left: activeEl.offsetLeft,
-        top: activeEl.offsetTop + activeEl.offsetHeight - 2,
-        width: activeEl.offsetWidth,
-        ready: true
-      });
+      const nextLeft = activeEl.offsetLeft;
+      const nextTop = activeEl.offsetTop + activeEl.offsetHeight - 2;
+      const nextWidth = activeEl.offsetWidth;
+      setTabIndicator((prev) =>
+        prev.ready && prev.left === nextLeft && prev.top === nextTop && prev.width === nextWidth
+          ? prev
+          : {
+              left: nextLeft,
+              top: nextTop,
+              width: nextWidth,
+              ready: true
+            }
+      );
       if (!hasPlacedIndicatorRef.current) {
         hasPlacedIndicatorRef.current = true;
         window.requestAnimationFrame(() => {
@@ -448,6 +486,9 @@ export function EditorPRD() {
 
   const displayVersion = viewedVersionObj ? Number(viewedVersionObj.n) : currentVersionNum;
   const displaySections = viewedVersionObj ? viewedVersionObj.sections : prd.sections;
+  const visibleSections = isDeveloperMode
+    ? displaySections
+    : displaySections.filter((s) => s.id === 'ringkasan' || s.id === 'fitur');
   const archived = displayVersion !== currentVersionNum;
   const busyAny = busySectionId !== null || savingEdit;
   const nextVersionNumber =
@@ -521,6 +562,41 @@ export function EditorPRD() {
     if (event.key === 'Escape') {
       event.preventDefault();
       handleCancelTitleEdit();
+    }
+  };
+
+  const handleSaveTechStack = async (event?: FormEvent) => {
+    if (event) event.preventDefault();
+    const cleaned = techStackDraft.replace(/\s+/g, ' ').trim().slice(0, 240);
+    if (cleaned === (prd.techStack || '')) {
+      return;
+    }
+
+    if (prd.sample) {
+      setSamplePrd((prev) => ({
+        ...prev,
+        techStack: cleaned,
+        updatedAt: new Date().toISOString()
+      }));
+      setTechStackDraft(cleaned);
+      showToast('Tech stack contoh diperbarui.');
+      return;
+    }
+
+    setSavingTechStack(true);
+    try {
+      const saved = await updatePrdTechStackInFirestore(prd.id, cleaned);
+      upsertPrd({
+        ...prd,
+        techStack: saved,
+        updatedAt: new Date().toISOString()
+      });
+      setTechStackDraft(saved);
+      showToast('Tech stack proyek disimpan.');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Gagal menyimpan tech stack.');
+    } finally {
+      setSavingTechStack(false);
     }
   };
 
@@ -641,6 +717,7 @@ export function EditorPRD() {
       if (prd.sample) {
         newContent = regenerateSampleSectionContent(prd, section.id, instruction);
       } else {
+        const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
         const res = await requestRegenerateSection({
           title: prd.title,
           projectType: prd.projectType,
@@ -648,7 +725,8 @@ export function EditorPRD() {
           answers: prd.answers || {},
           sectionId: section.id,
           currentContent: section.content,
-          instruction
+          instruction,
+          slotId: activeSlotId
         });
         newContent = res?.content || '';
       }
@@ -712,14 +790,17 @@ export function EditorPRD() {
   const taskErrMsg = !prd.sample ? taskErrorByKey[taskCacheKey] : undefined;
   const doneCount = tasks ? tasks.filter((t) => Boolean(checklist[t.n])).length : 0;
   const todoCount = tasks ? tasks.length - doneCount : 0;
+  const subTotals = tasks
+    ? getOverallSubtaskTotals(tasks, subChecklist)
+    : {
+        totalSubtasks: 0,
+        doneSubtasks: 0,
+        tasksWithPendingSubtasks: 0,
+        tasksWithCompletedSubtasks: 0
+      };
   const nextTask = tasks ? tasks.find((t) => !checklist[t.n]) ?? null : null;
   const visibleTasks = tasks
-    ? tasks.filter((t) => {
-        const isDone = Boolean(checklist[t.n]);
-        if (taskFilter === 'todo') return !isDone;
-        if (taskFilter === 'done') return isDone;
-        return true;
-      })
+    ? filterTasksByStatusAndSubtasks(tasks, checklist, subChecklist, taskFilter, subtaskFilter)
     : [];
 
   const markTaskCopied = (key: string) => {
@@ -755,6 +836,19 @@ export function EditorPRD() {
       });
   };
 
+  const handleCopyMarkdownChecklist = () => {
+    if (!tasks?.length) return;
+    const markdown = formatSubtasksMarkdownChecklist(prd.title, tasks, checklist, subChecklist);
+    copyText(markdown)
+      .then(() => {
+        markTaskCopied('checklist');
+        showToast('Checklist sub-task Markdown disalin ke papan klip.');
+      })
+      .catch(() => {
+        showToast('Gagal menyalin checklist otomatis.');
+      });
+  };
+
   const handleToggleTaskDone = (taskNum: number, checked: boolean) => {
     const next = { ...checklist, [taskNum]: checked };
     setChecklist(next);
@@ -764,10 +858,22 @@ export function EditorPRD() {
     }
   };
 
+  const handleToggleSubtask = (taskNum: number, subId: string, checked: boolean) => {
+    const key = subtaskStorageKey(taskNum, subId);
+    const next = { ...subChecklist, [key]: checked };
+    setSubChecklist(next);
+    saveSubChecklist(prdStorageKey, next);
+  };
+
+  const hasSubProgress = Object.values(subChecklist).some(Boolean);
+
   const handleResetChecklist = () => {
     setChecklist({});
+    setSubChecklist({});
     saveChecklist(prdStorageKey, {});
+    saveSubChecklist(prdStorageKey, {});
     setTaskFilter('all');
+    setSubtaskFilter('all');
     showToast('Progres checklist direset.');
   };
 
@@ -858,6 +964,7 @@ export function EditorPRD() {
             </div>
 
             <div className="prd-topbar__actions">
+              <WorkspaceModeSwitcher compact />
               <button
                 className="btn btn--outline btn--xs"
                 type="button"
@@ -876,8 +983,87 @@ export function EditorPRD() {
             </div>
           </div>
 
+          <div
+            className={`mode-collapse${isDeveloperMode ? ' is-open' : ''}`}
+            aria-hidden={!isDeveloperMode}
+            inert={!isDeveloperMode ? true : undefined}
+          >
+            <div className="mode-collapse__inner">
+              <div className="prd-dev-strip" aria-label="Kontrol Developer Mode">
+                <form className="prd-techstack-bar" onSubmit={handleSaveTechStack} noValidate>
+                <label className="mono prd-techstack-bar__label" htmlFor="prd-tech-stack-input">
+                  TECH STACK
+                </label>
+                <input
+                  id="prd-tech-stack-input"
+                  className="input prd-techstack-bar__input"
+                  type="text"
+                  maxLength={240}
+                  disabled={savingTechStack}
+                  value={techStackDraft}
+                  onChange={(event) => setTechStackDraft(event.target.value)}
+                  placeholder="Contoh: Next.js, TypeScript, Tailwind, Firestore"
+                />
+                <button
+                  type="submit"
+                  className="btn btn--outline btn--xs prd-techstack-bar__save"
+                  disabled={savingTechStack || techStackDraft.trim() === (prd.techStack || '').trim()}
+                >
+                  {savingTechStack ? 'Menyimpan...' : 'Simpan'}
+                </button>
+              </form>
+
+              <div className="prd-dev-shortcuts">
+                <Link
+                  className="btn btn--outline btn--xs"
+                  to={`/desain/${prd.sample ? 'sample' : prd.id}`}
+                >
+                  Live Canvas
+                </Link>
+                <Link
+                  className="btn btn--outline btn--xs"
+                  to={`/desain/${prd.sample ? 'sample' : prd.id}?harness=1`}
+                >
+                  <Plug size={13} aria-hidden="true" />
+                  Harness Bridge
+                </Link>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--xs"
+                  onClick={() => {
+                    setExportTab('architecture');
+                    setExportOpen(true);
+                  }}
+                >
+                  ARCHITECTURE.md
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--xs"
+                  onClick={() => {
+                    setExportTab('database');
+                    setExportOpen(true);
+                  }}
+                >
+                  DATABASE.md
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--xs"
+                  onClick={() => {
+                    setExportTab('api-spec');
+                    setExportOpen(true);
+                  }}
+                >
+                  API_SPEC.md
+                </button>
+              </div>
+              </div>
+            </div>
+          </div>
+
           <PrdCompletionChart
-            sections={displaySections}
+            sections={visibleSections}
             baselineSections={prd.versions[0]?.sections}
             onSelectSection={handleSelectSectionFromChart}
           />
@@ -906,8 +1092,8 @@ export function EditorPRD() {
               onClick={() => setActiveTab('prd')}
             >
               <FileText size={14} aria-hidden="true" />
-              <span>Dokumen PRD</span>
-              <span className="mono prd-tab__count tabular-nums">{displaySections.length}</span>
+              <span>{isDeveloperMode ? 'Dokumen PRD' : 'Ringkasan & Fitur'}</span>
+              <span className="mono prd-tab__count tabular-nums">{visibleSections.length}</span>
             </button>
 
             <button
@@ -920,7 +1106,7 @@ export function EditorPRD() {
               onClick={() => setActiveTab('tasks')}
             >
               <ListChecks size={14} aria-hidden="true" />
-              <span>Task Prompt</span>
+              <span>{isDeveloperMode ? 'Task Prompt' : 'Prompt Siap Pakai'}</span>
               {tasks ? (
                 <span className="mono prd-tab__count tabular-nums">{tasks.length}</span>
               ) : null}
@@ -996,7 +1182,9 @@ export function EditorPRD() {
                     className="btn btn--primary btn--sm"
                     onClick={() => setActiveTab('prd')}
                   >
-                    Buka Dokumen PRD ({displaySections.length} bagian)
+                    {isDeveloperMode
+                      ? `Buka Dokumen PRD (${displaySections.length} bagian)`
+                      : 'Buka Ringkasan & Fitur Utama'}
                     <ArrowRight size={14} aria-hidden="true" />
                   </button>
                   <button
@@ -1004,7 +1192,7 @@ export function EditorPRD() {
                     className="btn btn--outline btn--sm"
                     onClick={() => setActiveTab('tasks')}
                   >
-                    Lihat Task Prompt
+                    {isDeveloperMode ? 'Lihat Task Prompt' : 'Lihat Prompt Siap Pakai'}
                   </button>
                 </div>
               </article>
@@ -1087,7 +1275,7 @@ export function EditorPRD() {
                   <nav className="section-jump" aria-label="Lompat ke bagian PRD">
                     <span className="mono editor-side__eyebrow">LOMPAT KE BAGIAN</span>
                     <ul className="section-jump__list">
-                      {displaySections.map((section, index) => {
+                      {visibleSections.map((section, index) => {
                         const edited = isSectionEdited(section.id, section.content);
                         const isActive = activeJumpId === section.id;
                         const num = String(index + 1).padStart(2, '0');
@@ -1141,7 +1329,15 @@ export function EditorPRD() {
                 <div className="doc-bar">
                   <div className="doc-bar__info">
                     <h2 className="doc-title">
-                      Sepuluh bagian <em>siap eksekusi.</em>
+                      {isDeveloperMode ? (
+                        <>
+                          Sepuluh bagian <em>siap eksekusi.</em>
+                        </>
+                      ) : (
+                        <>
+                          Ringkasan &amp; <em>fitur utama.</em>
+                        </>
+                      )}
                     </h2>
                   </div>
 
@@ -1165,14 +1361,23 @@ export function EditorPRD() {
                         setExportOpen(true);
                       }}
                     >
-                      DESIGN.md
+                      {isDeveloperMode ? 'DESIGN.md' : 'Desain'}
                     </button>
+                    {isDeveloperMode ? (
+                      <Link
+                        className="btn btn--outline btn--sm mode-inline-reveal"
+                        to={`/desain/${prd.sample ? 'sample' : prd.id}`}
+                      >
+                        Live Canvas <span aria-hidden="true">→</span>
+                      </Link>
+                    ) : null}
                     <button
                       className="btn btn--ghost btn--sm"
                       type="button"
                       onClick={() => setActiveTab('tasks')}
                     >
-                      Task Prompt <span aria-hidden="true">→</span>
+                      {isDeveloperMode ? 'Task Prompt' : 'Prompt Siap Pakai'}{' '}
+                      <span aria-hidden="true">→</span>
                     </button>
                   </div>
                 </div>
@@ -1214,7 +1419,7 @@ export function EditorPRD() {
                 </div>
 
                 <div className="prd-sections">
-                  {displaySections.map((section, index) => {
+                  {visibleSections.map((section, index) => {
                     const num = String(index + 1).padStart(2, '0');
                     const isBusy = busySectionId === section.id;
                     const isEditing = editingId === section.id && !archived && !isBusy;
@@ -1250,12 +1455,16 @@ export function EditorPRD() {
                           {!archived ? (
                             isBusy ? (
                               <span className="inline-loading" role="status">
-                                <span className="loading-dots" aria-hidden="true">
-                                  <span />
-                                  <span />
-                                  <span />
-                                </span>
-                                <span className="mono">Menyusun ulang</span>
+                                <LatticeLoader
+                                  grid={3}
+                                  pattern="arrow"
+                                  shape="round"
+                                  color="#4338ca"
+                                  cellSize={4}
+                                  gap={2}
+                                  fontSize={12}
+                                  label="Memperbarui bagian..."
+                                />
                               </span>
                             ) : (
                               <div className="prd-section__actions">
@@ -1456,6 +1665,9 @@ export function EditorPRD() {
                 <ProcessingCard
                   statusLabel="MEMECAH PRD"
                   rightMeta={type.label}
+                  grid={4}
+                  autoCycle
+                  cyclePatterns={['sweep', 'pulse', 'rain']}
                   title={
                     <>
                       Menyusun urutan <em>task prompt.</em>
@@ -1483,6 +1695,24 @@ export function EditorPRD() {
                       {taskCopiedKey === 'all' ? 'Semua tersalin' : 'Salin semua'}
                     </button>
                     <button
+                      className={`btn btn--outline btn--sm${
+                        taskCopiedKey === 'checklist' ? ' is-copied' : ''
+                      }`}
+                      type="button"
+                      id="copy-subtasks-md"
+                      onClick={handleCopyMarkdownChecklist}
+                      title="Salin seluruh sub-task sebagai daftar checklist Markdown"
+                    >
+                      {taskCopiedKey === 'checklist' ? (
+                        <Check size={14} aria-hidden="true" />
+                      ) : (
+                        <Copy size={14} aria-hidden="true" />
+                      )}
+                      <span>
+                        {taskCopiedKey === 'checklist' ? 'Checklist tersalin' : 'Checklist .md'}
+                      </span>
+                    </button>
+                    <button
                       className="btn btn--outline btn--sm"
                       type="button"
                       onClick={() => {
@@ -1507,53 +1737,111 @@ export function EditorPRD() {
                     <span className="task-progress__label">
                       <span className="mono">KEMAJUAN</span>{' '}
                       <strong className="tabular-nums">
-                        {doneCount} dari {tasks.length}
-                      </strong>{' '}
-                      task selesai
+                        {doneCount} dari {tasks.length} task selesai
+                        {subTotals.totalSubtasks > 0
+                          ? ` · ${subTotals.doneSubtasks}/${subTotals.totalSubtasks} sub-task`
+                          : ''}
+                      </strong>
                     </span>
                     <div className="task-progress__bar">
                       <span
                         className="task-progress__fill"
-                        style={{ width: `${Math.round((doneCount / tasks.length) * 100)}%` }}
+                        style={{
+                          transform: `scaleX(${tasks.length > 0 ? doneCount / tasks.length : 0})`
+                        }}
                       />
                     </div>
                   </div>
 
                   <div className="task-filter-bar">
-                    <div
-                      className="analytics-segmented"
-                      role="tablist"
-                      aria-label="Filter status task"
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={taskFilter === 'all'}
-                        className={`analytics-seg-btn${taskFilter === 'all' ? ' is-active' : ''}`}
-                        onClick={() => setTaskFilter('all')}
+                    <div className="task-filter-groups">
+                      <div
+                        className="analytics-segmented"
+                        role="tablist"
+                        aria-label="Filter status task"
                       >
-                        Semua ({tasks.length})
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={taskFilter === 'todo'}
-                        className={`analytics-seg-btn${taskFilter === 'todo' ? ' is-active' : ''}`}
-                        onClick={() => setTaskFilter('todo')}
-                      >
-                        Belum ({todoCount})
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={taskFilter === 'done'}
-                        className={`analytics-seg-btn${taskFilter === 'done' ? ' is-active' : ''}`}
-                        onClick={() => setTaskFilter('done')}
-                      >
-                        Selesai ({doneCount})
-                      </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={taskFilter === 'all'}
+                          className={`analytics-seg-btn${
+                            taskFilter === 'all' ? ' is-active' : ''
+                          }`}
+                          onClick={() => setTaskFilter('all')}
+                        >
+                          Semua ({tasks.length})
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={taskFilter === 'todo'}
+                          className={`analytics-seg-btn${
+                            taskFilter === 'todo' ? ' is-active' : ''
+                          }`}
+                          onClick={() => setTaskFilter('todo')}
+                        >
+                          Belum ({todoCount})
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={taskFilter === 'done'}
+                          className={`analytics-seg-btn${
+                            taskFilter === 'done' ? ' is-active' : ''
+                          }`}
+                          onClick={() => setTaskFilter('done')}
+                        >
+                          Selesai ({doneCount})
+                        </button>
+                      </div>
+
+                      {subTotals.totalSubtasks > 0 ? (
+                        <div className="task-subfilter-wrap">
+                          <span className="task-filter-label mono">SUB-TASK</span>
+                          <div
+                            className="analytics-segmented"
+                            role="tablist"
+                            aria-label="Filter task berdasarkan status sub-task"
+                          >
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={subtaskFilter === 'all'}
+                              className={`analytics-seg-btn${
+                                subtaskFilter === 'all' ? ' is-active' : ''
+                              }`}
+                              onClick={() => setSubtaskFilter('all')}
+                            >
+                              Semua
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={subtaskFilter === 'pending'}
+                              className={`analytics-seg-btn${
+                                subtaskFilter === 'pending' ? ' is-active' : ''
+                              }`}
+                              onClick={() => setSubtaskFilter('pending')}
+                            >
+                              Tertunda ({subTotals.tasksWithPendingSubtasks})
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={subtaskFilter === 'completed'}
+                              className={`analytics-seg-btn${
+                                subtaskFilter === 'completed' ? ' is-active' : ''
+                              }`}
+                              onClick={() => setSubtaskFilter('completed')}
+                            >
+                              Tuntas ({subTotals.tasksWithCompletedSubtasks})
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
-                    {doneCount > 0 ? (
+
+                    {doneCount > 0 || hasSubProgress ? (
                       <button
                         type="button"
                         className="btn btn--ghost btn--xs"
@@ -1566,22 +1854,35 @@ export function EditorPRD() {
                 </div>
 
                 {visibleTasks.length === 0 ? (
-                  <div key={`empty-${taskFilter}`} className="task-empty-filter tab-panel-enter">
+                  <div
+                    key={`empty-${taskFilter}-${subtaskFilter}`}
+                    className="task-empty-filter tab-panel-enter"
+                  >
                     <p>
-                      {taskFilter === 'todo'
-                        ? 'Semua task sudah ditandai selesai.'
-                        : 'Belum ada task yang ditandai selesai.'}
+                      {subtaskFilter === 'pending'
+                        ? 'Tidak ada task dengan sub-task tertunda pada filter ini.'
+                        : subtaskFilter === 'completed'
+                          ? 'Belum ada task dengan seluruh sub-task tuntas pada filter ini.'
+                          : taskFilter === 'todo'
+                            ? 'Semua task sudah ditandai selesai.'
+                            : 'Belum ada task yang ditandai selesai.'}
                     </p>
                     <button
                       type="button"
                       className="btn btn--outline btn--xs"
-                      onClick={() => setTaskFilter('all')}
+                      onClick={() => {
+                        setTaskFilter('all');
+                        setSubtaskFilter('all');
+                      }}
                     >
                       Tampilkan semua task
                     </button>
                   </div>
                 ) : (
-                  <ol key={`list-${taskFilter}`} className="task-list tab-panel-enter">
+                  <ol
+                    key={`list-${taskFilter}-${subtaskFilter}`}
+                    className="task-list tab-panel-enter"
+                  >
                     {visibleTasks.map((task) => {
                       const done = Boolean(checklist[task.n]);
                       const isNext = Boolean(nextTask && nextTask.n === task.n);
@@ -1615,6 +1916,11 @@ export function EditorPRD() {
                             </div>
                             <h2 className="task-card__title">{task.title}</h2>
                             <p className="task-card__text">{task.text}</p>
+                            <TaskSubtasksList
+                              task={task}
+                              subChecklist={subChecklist}
+                              onToggle={handleToggleSubtask}
+                            />
                           </div>
                           <div className="task-card__actions">
                             <button
@@ -1635,7 +1941,7 @@ export function EditorPRD() {
                                 initialMessage: `Bantu jelaskan rincian file, validasi, dan kasus tepi untuk mengerjakan Task ${task.num} (${task.title}):\n\n${task.text}`
                               }}
                             >
-                              Tanya AI
+                              Tanya Pomi
                             </Link>
                             <label className="task-checkbox" title="Tandai selesai">
                               <input

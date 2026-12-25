@@ -7,9 +7,14 @@ import {
   type ReactNode
 } from 'react';
 import { clampInt, todayKey } from '../lib/formatters';
+import {
+  loadPrdsFromStorage,
+  mergePrdDocuments,
+  savePrdsToStorage
+} from '../lib/chat-storage';
 import { DRAFT_STORAGE_KEY, PROJECT_TYPES } from '../lib/project-data';
 import { fetchHealth, fetchQuota } from '../services/api';
-import { loadPrdsFromFirestore } from '../services/firestore';
+import { deletePrdFromFirestore, loadPrdsFromFirestore } from '../services/firestore';
 import type {
   ClarifyQuestion,
   DraftState,
@@ -31,10 +36,12 @@ interface PrdStoreContextValue {
   healthStatusText: string;
   findPrd: (id: string) => PrdDocument | null;
   upsertPrd: (prd: PrdDocument) => void;
+  removePrd: (id: string) => Promise<void>;
   createDraft: (
     idea: string,
     projectType: ProjectTypeId,
-    questions?: ClarifyQuestion[] | null
+    questions?: ClarifyQuestion[] | null,
+    techStack?: string
   ) => DraftState;
   setDraft: (draft: DraftState) => void;
   clearDraft: () => void;
@@ -103,9 +110,9 @@ function writeDraftToStorage(draft: DraftState | null): void {
 }
 
 export function PrdStoreProvider({ children }: { children: ReactNode }) {
-  const { user, authReady } = useAuth();
-  const [prds, setPrds] = useState<PrdDocument[]>([]);
-  const [prdsLoaded, setPrdsLoaded] = useState(false);
+  const { user, authReady, ensureAnonymous } = useAuth();
+  const [prds, setPrds] = useState<PrdDocument[]>(() => loadPrdsFromStorage());
+  const [prdsLoaded, setPrdsLoaded] = useState(() => loadPrdsFromStorage().length > 0);
   const [prdsLoading, setPrdsLoading] = useState(false);
   const [prdsError, setPrdsError] = useState<string | null>(null);
   const [draft, setDraftState] = useState<DraftState | null>(() => readDraftFromStorage());
@@ -157,14 +164,22 @@ export function PrdStoreProvider({ children }: { children: ReactNode }) {
   }, [setQuotaFromServer]);
 
   const syncPrds = useCallback(async (): Promise<PrdDocument[]> => {
+    const localSnapshot = loadPrdsFromStorage();
     setPrdsLoading(true);
     setPrdsError(null);
     try {
-      const list = await loadPrdsFromFirestore();
-      setPrds(list);
+      const cloudList = await loadPrdsFromFirestore();
+      const merged = mergePrdDocuments(cloudList, localSnapshot);
+      setPrds(merged);
+      savePrdsToStorage(merged);
       setPrdsLoaded(true);
-      return list;
+      return merged;
     } catch (error) {
+      if (localSnapshot.length > 0) {
+        setPrds(localSnapshot);
+        setPrdsLoaded(true);
+        return localSnapshot;
+      }
       setPrdsError(error instanceof Error ? error.message : 'Gagal memuat riwayat PRD.');
       return [];
     } finally {
@@ -181,11 +196,20 @@ export function PrdStoreProvider({ children }: { children: ReactNode }) {
     if (user) {
       void syncQuota();
       void syncPrds();
-    } else {
-      setPrds([]);
-      setPrdsLoaded(false);
+      return;
     }
-  }, [authReady, user, syncQuota, syncPrds]);
+
+    // Ensure guest/anonymous session initializes automatically when available,
+    // while keeping any locally cached PRDs immediately accessible.
+    const localCached = loadPrdsFromStorage();
+    if (localCached.length > 0) {
+      setPrds(localCached);
+      setPrdsLoaded(true);
+    }
+    void ensureAnonymous().catch(() => {
+      setPrdsLoaded(true);
+    });
+  }, [authReady, user, ensureAnonymous, syncQuota, syncPrds]);
 
   const findPrd = useCallback(
     (id: string): PrdDocument | null => {
@@ -197,9 +221,18 @@ export function PrdStoreProvider({ children }: { children: ReactNode }) {
   const upsertPrd = useCallback((prd: PrdDocument) => {
     setPrds((prev) => {
       const idx = prev.findIndex((item) => item.id === prd.id);
-      if (idx === -1) return [prd, ...prev];
-      const next = prev.slice();
-      next[idx] = prd;
+      const next = idx === -1 ? [prd, ...prev] : prev.map((item, i) => (i === idx ? prd : item));
+      savePrdsToStorage(next);
+      return next;
+    });
+  }, []);
+
+  const removePrd = useCallback(async (id: string) => {
+    if (!id || id === 'sample') return;
+    await deletePrdFromFirestore(id);
+    setPrds((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      savePrdsToStorage(next);
       return next;
     });
   }, []);
@@ -208,11 +241,17 @@ export function PrdStoreProvider({ children }: { children: ReactNode }) {
     (
       idea: string,
       projectType: ProjectTypeId,
-      questions?: ClarifyQuestion[] | null
+      questions?: ClarifyQuestion[] | null,
+      techStack?: string
     ): DraftState => {
+      const cleanedStack =
+        typeof techStack === 'string'
+          ? techStack.replace(/\s+/g, ' ').trim().slice(0, 240)
+          : '';
       return {
         idea: idea.trim(),
         projectType: sanitizeProjectType(projectType),
+        ...(cleanedStack ? { techStack: cleanedStack } : {}),
         questions: Array.isArray(questions) && questions.length ? questions : null,
         answers: {},
         skipped: {},
@@ -246,6 +285,7 @@ export function PrdStoreProvider({ children }: { children: ReactNode }) {
         healthStatusText,
         findPrd,
         upsertPrd,
+        removePrd,
         createDraft,
         setDraft,
         clearDraft,

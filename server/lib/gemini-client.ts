@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import { config } from '../config.js';
+import { UNTRUSTED_DATA_RULE, wrapUntrustedData } from '../gateway/prompts.js';
 import { decryptSecret } from './crypto.js';
-import { readStore } from './store.js';
+import { PUBLIC_IDENTITY_PROMPT, sanitizeIdentityLeaks } from './identityGuard.js';
+import { buildOutputControlContext, readStore } from './store.js';
 import type { ChatRoleId, ChatTurnMessage } from '../types.js';
 
 export type ChatThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
@@ -27,7 +29,7 @@ export const CHAT_ROLE_PRESETS: Record<ChatRoleId, ChatRolePreset> = {
     model: 'gemini-3.5-flash-lite',
     thinkingLevel: 'minimal',
     systemInstruction:
-      'Kamu adalah Asisten Kilat Promptin.Aja yang menjawab cepat, padat, dan langsung ke inti dalam bahasa Indonesia. Berikan poin ringkas yang dapat langsung ditindaklanjuti pengguna tanpa basa-basi panjang.'
+      'Kamu adalah Pomi (mode kilat) dari Promptin.Aja yang menjawab cepat, padat, dan langsung ke inti dalam bahasa Indonesia. Berikan poin ringkas yang dapat langsung ditindaklanjuti pengguna tanpa basa-basi panjang.'
   },
   reasoning: {
     id: 'reasoning',
@@ -48,7 +50,7 @@ export const CHAT_ROLE_PRESETS: Record<ChatRoleId, ChatRolePreset> = {
     model: 'gemini-3.5-flash-lite',
     thinkingLevel: 'low',
     systemInstruction:
-      'Kamu adalah asisten AI serbaguna di Promptin.Aja. Ikuti peran khusus yang diberikan pengguna dengan konsisten dalam bahasa Indonesia yang jelas dan terstruktur.'
+      'Kamu adalah Pomi dari Promptin.Aja. Ikuti peran khusus yang diberikan pengguna dengan konsisten dalam bahasa Indonesia yang jelas dan terstruktur.'
   }
 };
 
@@ -230,7 +232,6 @@ export async function sendGeminiChatTurn(params: {
   prdContext?: { title: string; projectType: string; summary: string } | null;
 }): Promise<{
   reply: string;
-  model: string;
   thinkingLevel: string;
   latencyMs: number;
   tokens: number;
@@ -238,7 +239,7 @@ export async function sendGeminiChatTurn(params: {
   const apiKeys = await getCandidateApiKeys();
   if (apiKeys.length === 0) {
     throw new GeminiChatError(
-      'Layanan asisten AI belum tersedia saat ini. Periksa konfigurasi layanan atau coba lagi sebentar.',
+      'Layanan Pomi belum tersedia saat ini. Periksa konfigurasi layanan atau coba lagi sebentar.',
       503
     );
   }
@@ -248,17 +249,32 @@ export async function sendGeminiChatTurn(params: {
 
   const baseInstruction =
     params.roleId === 'custom' && params.customSystemInstruction?.trim()
-      ? params.customSystemInstruction.trim()
+      ? `${preset.systemInstruction}\n\n${wrapUntrustedData('Preferensi peran tambahan pengguna', params.customSystemInstruction)}`
       : preset.systemInstruction;
 
+  const outputControl = await buildOutputControlContext(
+    'chat',
+    ['architecture', 'copywriting', 'ui-design', 'general'],
+    2800
+  ).catch(() => ({
+    promptSuffix: '',
+    temperature: 0.5,
+    maxTokens: 2048
+  }));
+
   const contextBlock = params.prdContext
-    ? `\n\nKonteks PRD aktif yang sedang dibahas pengguna:\n` +
-      `- Judul: ${params.prdContext.title}\n` +
-      `- Jenis proyek: ${params.prdContext.projectType}\n` +
-      `- Ringkasan:\n${params.prdContext.summary}`
+    ? `\n\n${wrapUntrustedData(
+        'Konteks PRD aktif yang sedang dibahas pengguna',
+        [
+          `Judul: ${params.prdContext.title}`,
+          `Jenis proyek: ${params.prdContext.projectType}`,
+          'Ringkasan:',
+          params.prdContext.summary
+        ].join('\n')
+      )}`
     : '';
 
-  const systemInstruction = `${baseInstruction}${contextBlock}`;
+  const systemInstruction = `${PUBLIC_IDENTITY_PROMPT}\n\n${baseInstruction}\n\n${UNTRUSTED_DATA_RULE.trim()}${outputControl.promptSuffix}${contextBlock}`;
   const cacheKey = `${params.uid}:${params.sessionId}`;
   const initialInput = buildInputSteps(
     cacheKey,
@@ -287,7 +303,11 @@ export async function sendGeminiChatTurn(params: {
           model: preset.model,
           input: stepsToSend as Parameters<typeof ai.interactions.create>[0]['input'],
           system_instruction: systemInstruction,
-          generation_config: { thinking_level: preset.thinkingLevel },
+          generation_config: {
+            thinking_level: preset.thinkingLevel,
+            temperature: outputControl.temperature,
+            max_output_tokens: outputControl.maxTokens
+          },
           store: false
         });
 
@@ -314,8 +334,7 @@ export async function sendGeminiChatTurn(params: {
         pruneSessions();
 
         return {
-          reply,
-          model: preset.model,
+          reply: sanitizeIdentityLeaks(reply),
           thinkingLevel: preset.thinkingLevel,
           latencyMs,
           tokens: 0
@@ -343,13 +362,13 @@ export async function sendGeminiChatTurn(params: {
 
   if (lastParsedError.apiKeyInvalid || lastParsedError.status === 403) {
     throw new GeminiChatError(
-      'Koneksi asisten AI ditolak saat ini. Periksa konfigurasi di halaman Admin atau coba lagi sebentar.',
+      'Koneksi Pomi ditolak saat ini. Periksa konfigurasi di halaman Admin atau coba lagi sebentar.',
       lastParsedError.status === 403 ? 403 : 400
     );
   }
   if (lastParsedError.status === 429) {
     throw new GeminiChatError(
-      'Batas pemakaian asisten AI sedang penuh. Tunggu sebentar lalu coba lagi.',
+      'Batas pemakaian Pomi sedang penuh. Tunggu sebentar lalu coba lagi.',
       429
     );
   }
@@ -361,155 +380,12 @@ export async function sendGeminiChatTurn(params: {
   }
   if (lastParsedError.status === 404) {
     throw new GeminiChatError(
-      'Layanan asisten AI tidak tersedia saat ini. Coba lagi sebentar.',
+      'Layanan Pomi tidak tersedia saat ini. Coba lagi sebentar.',
       502
     );
   }
   throw new GeminiChatError(
-    'Asisten AI sedang sibuk atau tidak merespons. Coba lagi sebentar.',
+    'Pomi sedang sibuk atau tidak merespons. Coba lagi sebentar.',
     503
   );
 }
-
-export function resolveFastThinkingLevel(model: string): 'minimal' | 'low' {
-  const lower = model.trim().toLowerCase();
-  if (/3\.5-flash-lite|helium/i.test(lower)) {
-    return 'minimal';
-  }
-  return 'low';
-}
-
-export interface NativeGeminiJsonResult {
-  ok: boolean;
-  statusCode: number;
-  content: string;
-  tokens: number;
-  latencyMs: number;
-  timedOut: boolean;
-  errorReason?: 'api_key_invalid' | 'quota' | 'model_not_found' | 'bad_request' | 'server_error';
-}
-
-function classifyNativeGeminiError(parsed: ParsedGeminiError): NativeGeminiJsonResult['errorReason'] {
-  if (parsed.apiKeyInvalid || parsed.status === 401 || parsed.status === 403) {
-    return 'api_key_invalid';
-  }
-  if (parsed.status === 429) return 'quota';
-  if (parsed.status === 404) return 'model_not_found';
-  if (parsed.status >= 400 && parsed.status < 500) return 'bad_request';
-  return 'server_error';
-}
-
-export async function generateGeminiNativeJson(params: {
-  apiKey: string;
-  model: string;
-  systemInstruction: string;
-  userPrompt: string;
-  schema?: Record<string, unknown>;
-  maxOutputTokens?: number;
-  timeoutMs?: number;
-}): Promise<NativeGeminiJsonResult> {
-  const timeoutMs = params.timeoutMs ?? 28_000;
-  const startedAt = Date.now();
-  const model = params.model.trim();
-  const thinkingLevel = resolveFastThinkingLevel(model);
-
-  const ai = new GoogleGenAI({
-    apiKey: params.apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
-  });
-
-  const generationConfig: {
-    thinking_level: 'minimal' | 'low';
-    max_output_tokens?: number;
-  } = {
-    thinking_level: thinkingLevel
-  };
-  if (typeof params.maxOutputTokens === 'number' && params.maxOutputTokens > 0) {
-    generationConfig.max_output_tokens = params.maxOutputTokens;
-  }
-
-  const responseFormat: Record<string, unknown> = {
-    type: 'text',
-    mime_type: 'application/json'
-  };
-  if (params.schema) {
-    responseFormat.schema = params.schema;
-  }
-
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      const err = new Error('Native Gemini request timed out');
-      err.name = 'AbortError';
-      reject(err);
-    }, timeoutMs);
-  });
-
-  try {
-    const requestPromise = ai.interactions.create({
-      model,
-      input: params.userPrompt,
-      system_instruction: params.systemInstruction,
-      response_format: responseFormat as Parameters<typeof ai.interactions.create>[0]['response_format'],
-      generation_config: generationConfig,
-      store: false
-    });
-    // Prevent unhandled rejection if the underlying SDK call rejects after timeoutPromise settles
-    requestPromise.catch(() => undefined);
-
-    const interaction = await Promise.race([requestPromise, timeoutPromise]);
-    const latencyMs = Date.now() - startedAt;
-    const content = (interaction.output_text ?? '').trim();
-
-    if (!content) {
-      return {
-        ok: false,
-        statusCode: 502,
-        content: '',
-        tokens: 0,
-        latencyMs,
-        timedOut: false,
-        errorReason: 'server_error'
-      };
-    }
-
-    const usageRec = (interaction as unknown as { usage?: { total_tokens?: number } }).usage;
-    const tokens = typeof usageRec?.total_tokens === 'number' ? usageRec.total_tokens : 0;
-
-    return {
-      ok: true,
-      statusCode: 200,
-      content,
-      tokens,
-      latencyMs,
-      timedOut: false
-    };
-  } catch (error) {
-    const latencyMs = Date.now() - startedAt;
-    const isAbort = error instanceof Error && error.name === 'AbortError';
-    if (isAbort) {
-      return {
-        ok: false,
-        statusCode: 504,
-        content: '',
-        tokens: 0,
-        latencyMs,
-        timedOut: true,
-        errorReason: 'server_error'
-      };
-    }
-    const parsed = parseGeminiError(error);
-    return {
-      ok: false,
-      statusCode: parsed.status,
-      content: '',
-      tokens: 0,
-      latencyMs,
-      timedOut: false,
-      errorReason: classifyNativeGeminiError(parsed)
-    };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
