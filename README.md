@@ -31,23 +31,47 @@
 </p>
 
 <p>
+  <a href="#perbandingan">Mengapa Promptin.Aja</a> ·
   <a href="#alur-kerja">Alur Kerja</a> ·
-  <a href="#fitur-utama">Fitur Utama</a> ·
-  <a href="#mcp-bridge">MCP Bridge</a> ·
-  <a href="#arsitektur-keamanan">Arsitektur &amp; Keamanan</a> ·
-  <a href="#instalasi-lokal">Instalasi</a> ·
-  <a href="#peta-jalan">Peta Jalan</a>
+  <a href="#fitur-utama">Fitur</a> ·
+  <a href="#contoh-output">Contoh Output</a> ·
+  <a href="#mcp-bridge">MCP</a> ·
+  <a href="#arsitektur-keamanan">Arsitektur</a> ·
+  <a href="#instalasi-lokal">Instalasi</a>
 </p>
 
 </div>
 
 <!--
-  Slot Screenshot (ganti path saat aset gambar sudah diunggah ke repository):
-  - Hero Workspace      : ![Hero Promptin.Aja](./docs/screenshots/hero.png)
-  - Live Design Canvas  : ![Live Design Canvas](./docs/screenshots/live-canvas.png)
-  - Chat Pomi (#/chat)  : ![Asisten Pomi](./docs/screenshots/chat-pomi.png)
-  - Panel Admin         : ![Panel Admin](./docs/screenshots/admin-panel.png)
+  Slot Banner Hero Light/Dark Mode (hapus tanda komentar setelah file gambar diunggah):
+  <p align="center">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/hero-dark.png" />
+      <source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/hero-light.png" />
+      <img src="./docs/screenshots/hero-light.png" alt="Promptin.Aja — Hybrid AI Workspace" width="100%" />
+    </picture>
+  </p>
+
+  Slot Demo Singkat 5–8 detik (GIF / WebP):
+  <p align="center">
+    <img src="./docs/screenshots/demo-flow.webp" alt="Demo alur Ide ke PRD dan Live Design Canvas" width="100%" />
+  </p>
 -->
+
+---
+
+<a id="perbandingan"></a>
+## Tanpa vs Dengan Promptin.Aja
+
+| Tanpa Promptin.Aja | Dengan Promptin.Aja |
+|---|---|
+| Prompt mentah panjang dan mudah kehilangan arah di tengah sesi coding. | Ide dirangkum lewat 6 pertanyaan klarifikasi menjadi **PRD 10 bagian** dan urutan **Task Prompt**. |
+| Spesifikasi visual ditulis ulang manual di setiap proyek dan tidak konsisten. | Ekspor `PRD.md`, `DESIGN.md`, `AGENTS.md`, dan `CLAUDE.md` terstruktur sesuai konteks produk. |
+| Revisi antarmuka tercecer di chat tanpa acuan frame yang jelas. | Pratinjau multi-frame di **Live Design Canvas** (`#/desain/:prdId`) dengan antrean revisi per-frame atau global. |
+| Menghubungkan agen AI ke konteks proyek berulang kali per folder. | **MCP Global Akun** (`pa_live_...`): cukup 1× setup untuk mengakses seluruh proyek milik akun. |
+
+> [!NOTE]
+> Pengunjung publik dapat langsung mencoba pembuatan PRD melalui **Firebase Anonymous Auth** tanpa registrasi awal. Login dengan **Google**, **GitHub**, atau **Email/Password** membuka bonus kuota harian (`+2 PRD/hari`) serta sinkronisasi **MCP Global & Live Design Canvas**.
 
 ---
 
@@ -72,96 +96,234 @@ flowchart LR
 
 ---
 
+<a id="pratinjau"></a>
+## Pratinjau Antarmuka
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <!-- <img src="./docs/screenshots/landing-page.png" alt="Landing Page Promptin.Aja" width="100%" /> -->
+      <strong>Landing Page</strong><br />
+      <sub>Pintu masuk editorial, alur kerja, dan akses cepat ke studio PRD.</sub>
+    </td>
+    <td width="50%" align="center">
+      <!-- <img src="./docs/screenshots/live-canvas.png" alt="Live Design Canvas" width="100%" /> -->
+      <strong>Live Design Canvas</strong><br />
+      <sub>Pratinjau multi-frame real-time, zoom/pan, dan antrean revisi per-frame.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <!-- <img src="./docs/screenshots/chat-pomi.png" alt="Asisten Pomi (#/chat)" width="100%" /> -->
+      <strong>Chat Pomi (<code>#/chat</code>)</strong><br />
+      <sub>Diskusi multi-turn dengan 5 peran asisten dan aksi <em>Jadikan PRD</em>.</sub>
+    </td>
+    <td width="50%" align="center">
+      <!-- <img src="./docs/screenshots/admin-panel.png" alt="Panel Admin Gateway" width="100%" /> -->
+      <strong>Panel Admin (<code>#/admin</code>)</strong><br />
+      <sub>Manajemen multi-provider, fallback otomatis, kuota, dan analitik MCP.</sub>
+    </td>
+  </tr>
+</table>
+
+<sub>Letakkan tangkapan layar pada folder <code>docs/screenshots/</code> lalu hapus tanda komentar HTML di setiap sel tabel di atas.</sub>
+
+---
+
 <a id="fitur-utama"></a>
 ## Fitur Utama
 
-### 1. Mode Hybrid: *Simple* & *Developer*
-Beralih tampilan kapan saja melalui `WorkspaceModeSwitcher` sesuai tingkat kenyamanan teknis Anda:
-- **Simple Mode** — menyederhanakan alur ke *Ide → PRD → `DESIGN.md` → Task Prompt* tanpa istilah teknis yang membebani.
-- **Developer Mode** — membuka pemilih *Tech Stack*, dokumen teknis lengkap, *Live Design Canvas*, dan konfigurasi *Harness Bridge (MCP)*.
+### Mode Hybrid: *Simple* & *Developer*
+Beralih kapan saja melalui `WorkspaceModeSwitcher`:
+- **Simple Mode** — menyederhanakan tampilan ke alur *Ide → PRD → `DESIGN.md` → Task Prompt* tanpa istilah teknis.
+- **Developer Mode** — membuka *Tech Stack Picker*, dokumen teknis lengkap, *Live Design Canvas*, dan konfigurasi *Harness Bridge (MCP)*.
 
-Pemilih *Tech Stack* (`src/lib/tech-stack-presets.ts`) menyediakan **18 preset** dalam **4 kategori** ditambah opsi **kustom (`custom`)**:
+Tersedia **18 preset** dalam **4 kategori** (`src/lib/tech-stack-presets.ts`) ditambah opsi **kustom (`custom`)**:
 
-| Kategori | Jumlah | Preset yang Tersedia |
+| Kategori | Jml | Preset |
 |---|---:|---|
 | **Web & SaaS** | 9 | `firebase-serverless`, `fullstack-modern`, `nextjs-saas`, `laravel-crud`, `supabase-starter`, `t3-typesafe-saas`, `nuxt-vue-web`, `sveltekit-lightweight`, `astro-content-site` |
 | **Backend & API** | 4 | `hono-bun-edge`, `nestjs-enterprise`, `go-gin-microservice`, `django-fullstack` |
 | **Mobile & Desktop** | 3 | `mobile-cross-platform`, `expo-react-native`, `tauri-rust-desktop` |
 | **AI & Data** | 2 | `python-fastapi`, `ai-rag-pgvector` |
 
-### 2. Generator PRD Paralel & Klarifikasi
-- **4 template awal**: *Web CRUD*, *Mobile App*, *Landing Page*, dan *Chatbot AI*.
-- **6 pertanyaan klarifikasi** yang disusun AI berdasarkan ide Anda; pertanyaan dapat dilewati tanpa memutus alur.
-- **Generasi 2 batch paralel** (`Promise.all` di server untuk bagian 1–5 dan 6–10) agar lebih cepat dan tahan *timeout* pada provider gratis.
-- **Editor PRD 10 bagian** dengan pratinjau Markdown, *regenerate* per bagian, dan riwayat versi otomatis.
-- **Task Prompt & Checklist** (`#/task-prompt`) untuk memecah PRD menjadi instruksi eksekusi bertahap.
+### Kemampuan Inti
+- **Generator PRD 2 Batch Paralel**: 4 template awal (*Web CRUD*, *Mobile App*, *Landing Page*, *Chatbot AI*), 6 pertanyaan klarifikasi terarah, lalu generasi 10 bagian secara paralel (`Promise.all` bagian 1–5 dan 6–10) agar cepat dan tahan *timeout* pada provider gratis.
+- **Editor PRD & Task Prompt**: Sunting Markdown, *regenerate* bagian tertentu tanpa mengubah bagian lain, kelola riwayat versi, serta pecah PRD menjadi urutan **Task Prompt** + *checklist* (`#/task-prompt`).
+- **Asisten Pomi (`#/chat`)**: Percakapan *multi-turn* dengan 5 peran (*Konsultan PRD & Produk*, *Asisten Kilat*, *Arsitek Sistem & Penalaran*, *Desainer Alur Interaktif*, *Peran Kustom*), 4 mode berpikir (*Ringkas*, *Standar*, *Seimbang*, *Mendalam*), lampiran konteks PRD, dan aksi **`Jadikan PRD`**.
+- **Paket & Kuota (`#/harga`)**: 3 kartu paket dengan kalkulator estimasi kuota tersinkron ke server. Tamu (anonim) mendapat kuota dasar (`DAILY_GENERATE_LIMIT`, default `5 PRD/hari`), sedangkan pengguna terlogin mendapat bonus **`+2 PRD/hari`** (`server/middleware/quota.ts`).
+- **Live Design Canvas (`#/desain/:prdId`)**: Multi-frame preview (`desktop`, `mobile`, `tablet`, `component`, `custom`; maks. 30 frame/PRD, 150 KB HTML/frame, 700 KB total), *revert* versi frame, sinkronisasi *real-time* Firestore `onSnapshot` dengan *REST fallback*, dan antrean `canvasFeedback` (maks. 50 item/PRD, 1.500 karakter/pesan).
+- **Panel Admin (`#/admin`)**: Manajemen *multi-provider*, uji koneksi, *fallback* otomatis, *cooldown*, pengaturan kuota, serta komponen modular di `src/components/admin/` (*overview & alert provider*, *manajemen pengguna & kuota*, *analitik MCP*, *detail & saran perbaikan log*, *feature flags*, dan *audit trail* admin).
 
-### 3. Asisten Pomi (`#/chat`)
-- Diskusi *multi-turn* yang dapat dilampirkan ke konteks PRD aktif dan dikonversi langsung menjadi proyek baru lewat aksi **`Jadikan PRD`**.
-- **5 peran asisten**: *Konsultan PRD & Produk*, *Asisten Kilat*, *Arsitek Sistem & Penalaran*, *Desainer Alur Interaktif*, dan *Peran Kustom*.
-- **4 tingkat mode berpikir**: *Mode Ringkas*, *Mode Standar*, *Mode Seimbang*, dan *Mode Mendalam*.
+### Output Blueprint & Ekspor Manual Terkontrol
 
-### 4. Output Blueprint & Ekspor Manual Terkontrol
-Panel ekspor di `#/editor` menghasilkan **4 file dokumentasi**:
-
-| File | Sumber / Perilaku |
+| File | Sumber / Perilaku di Dialog Ekspor |
 |---|---|
-| `PRD.md` | Dibangun deterministik langsung dari dokumen PRD aktif (tanpa memanggil AI). |
-| `DESIGN.md` | Disusun via tombol eksplisit setelah memilih preset gaya atau mengisi arahan visual manual. |
-| `AGENTS.md` | Disusun via tombol eksplisit untuk panduan kerja dan batasan agen AI coding. |
-| `CLAUDE.md` | Disusun via tombol eksplisit untuk konteks eksekusi Claude Code. |
+| `PRD.md` | Deterministik langsung dari dokumen PRD aktif (tanpa memanggil AI). |
+| `DESIGN.md` | Dibangun via tombol eksplisit setelah memilih preset gaya atau arahan visual manual. |
+| `AGENTS.md` | Dibangun via tombol eksplisit berisi aturan kerja & batasan agen AI coding. |
+| `CLAUDE.md` | Dibangun via tombol eksplisit untuk panduan eksekusi Claude Code. |
 
 > [!TIP]
-> Tab `DESIGN.md`, `AGENTS.md`, dan `CLAUDE.md` tidak menjalankan *auto-generate* saat dialog dibuka atau saat berpindah tab. Hasil disimpan selama sesi dialog sehingga Anda dapat berpindah tab tanpa memanggil AI berulang kali.
+> Tab `DESIGN.md`, `AGENTS.md`, dan `CLAUDE.md` **tidak** melakukan *auto-generate* saat modal dibuka atau berpindah tab. Hasil tersimpan selama sesi dialog sehingga Anda dapat berpindah tab tanpa konsumsi AI tambahan.
 
-### 5. Live Design Canvas (`#/desain/:prdId`)
-- Kanvas interaktif *multi-frame* (`desktop`, `mobile`, `tablet`, `component`, `custom`) dengan batas aman hingga **30 frame/PRD**, **150 KB HTML/frame**, dan total gabungan **700 KB**.
-- Mendukung kontrol *zoom/pan*, *revert* ke versi frame sebelumnya, dan ekspor/salin HTML frame.
-- Sinkronisasi *real-time* melalui Firestore `onSnapshot` dengan *REST fallback* otomatis.
-- Antrean revisi (`canvasFeedback`, maks. **50 catatan/PRD**, **1.500 karakter/pesan**) yang dapat ditujukan ke satu frame tertentu maupun keseluruhan proyek.
+---
 
-### 6. Paket & Kuota (`#/harga`)
-- Halaman 3 kartu paket lengkap dengan kalkulator estimasi kuota harian yang tersinkron dengan pengaturan server (`baseLimit`).
-- **Tamu (Anonim)** menggunakan kuota dasar harian (`DAILY_GENERATE_LIMIT`, default `5 PRD/hari`).
-- **Pengguna Terlogin** (`google.com`, `github.com`, atau `password`) mendapatkan bonus otomatis **`+2 PRD/hari`** yang dihitung di backend (`server/middleware/quota.ts`).
+<a id="contoh-output"></a>
+## Contoh Struktur Output Asli
 
-### 7. Panel Admin (`#/admin`)
-- Kelola prioritas provider AI *multi-provider*, uji koneksi, *fallback* otomatis, dan masa *cooldown* saat terjadi limit/error.
-- Ringkasan kesehatan provider, log penggunaan AI, serta pengaturan kuota harian global.
-- Komponen modular di `src/components/admin/` mencakup ringkasan & peringatan provider (`AdminOverviewTab`), manajemen pengguna & kuota (`AdminUsersTab`), analitik panggilan tool MCP (`AdminMcpTab`), detail error & saran perbaikan log (`AdminLogsTab`), serta *feature flags* (`enableGeneratePrd`, `enableLiveCanvas`, `enableChatPomi`, `enableSignup`) dan *audit trail* admin (`AdminSystemTab`).
+Potongan berikut mengikuti format dan heading aktual dari generator di `src/lib/export-builders.ts` dan `src/lib/project-data.ts`.
+
+<details>
+<summary><strong>Lihat contoh struktur <code>PRD.md</code> &amp; <code>Task Prompt</code></strong></summary>
+
+```markdown
+# Nama Proyek Anda
+
+> Jenis proyek: Web CRUD · Versi: 1 · Diperbarui: 25 Des 2026
+> Dibuat dengan Promptin.Aja.
+
+## 1. Ringkasan dan tujuan
+### Ide awal
+"Aplikasi pencatat inventaris toko dengan peringatan stok menipis."
+### Fokus versi pertama
+Menyelesaikan alur inti pencatatan barang, pembaruan stok, dan laporan ringkas.
+
+## 2. Masalah yang diselesaikan
+## 3. User persona
+## 4. Daftar fitur
+### Must (wajib)
+- Autentikasi pengguna dan pencatatan stok masuk/keluar.
+### Should (sebaiknya)
+### Could (bisa nanti)
+### Won't (tidak di versi ini)
+
+## 5. Alur pengguna
+## 6. Kebutuhan teknis dan tech stack
+## 7. Struktur data
+## 8. Kebutuhan non-fungsional
+## 9. Out of scope
+## 10. Asumsi dan risiko
+```
+
+Contoh format satu item **Task Prompt**:
+
+```text
+[FONDASI] Siapkan fondasi proyek
+Tugas: siapkan fondasi proyek untuk "Nama Proyek Anda".
+
+Lingkup:
+- Buat proyek baru dengan stack yang disarankan PRD.
+- Siapkan struktur folder dasar, konfigurasi lingkungan, dan skrip menjalankan aplikasi.
+
+Batasan:
+- Jangan membuat fitur produk apa pun di task ini.
+- Jangan mengarang kredensial layanan; gunakan variabel lingkungan.
+
+Kriteria selesai:
+- Aplikasi dapat dijalankan secara lokal dan halaman awal tampil tanpa error di konsol.
+```
+
+</details>
+
+<details>
+<summary><strong>Lihat contoh struktur <code>DESIGN.md</code> &amp; <code>AGENTS.md</code></strong></summary>
+
+```markdown
+# DESIGN.md · Nama Proyek Anda
+
+> Panduan sistem desain antarmuka untuk **Nama Proyek Anda** (Web CRUD, PRD versi 1).
+> Preset gaya: **Editorial Modern** · Dibuat dengan Promptin.Aja.
+
+## 1. Ringkasan Gaya & Prinsip Visual
+## 2. Palet Warna
+| Peran | Hex | Aturan Pemakaian |
+|---|---|---|
+| Latar utama | `#FCFBF9` | Latar kanvas halaman di seluruh aplikasi |
+| Teks utama | `#171717` | Judul, isi utama, dan label penting |
+| Aksen utama | `#4338CA` | Tombol aksi primer, tab aktif, indikator fokus |
+
+## 3. Tipografi
+## 4. Tata Letak, Grid & Responsif
+## 5. Komponen Inti & State UI
+## 6. Motion, Aksesibilitas & Larangan Desain
+```
+
+```markdown
+# AGENTS.md
+
+Panduan kerja untuk AI coding tools berdasarkan PRD **Nama Proyek Anda** (Web CRUD, versi 1).
+
+## Aturan wajib
+- Baca ringkasan dan batas ruang lingkup di dokumen ini sebelum mengubah kode.
+- Kerjakan satu task kecil dalam satu waktu. Jangan mencampur beberapa tahap dalam satu perubahan besar.
+- Jangan menambah fitur di luar daftar Must, Should, Could, dan ketentuan Out of scope tanpa persetujuan.
+- Jika kebutuhan ambigu, tanyakan dulu alih-alih menebak.
+
+## Ringkasan produk
+## Daftar fitur
+## Alur pengguna
+## Kebutuhan teknis
+## Batas ruang lingkup
+## Asumsi dan risiko
+```
+
+</details>
 
 ---
 
 <a id="mcp-bridge"></a>
 ## MCP Global Akun (Harness Bridge)
 
-Promptin.Aja menyediakan remote MCP server berbasis **JSON-RPC 2.0 (Streamable HTTP)** agar agen AI eksternal dapat membaca blueprint proyek dan mengirim pratinjau UI langsung ke *Live Design Canvas*.
+Remote MCP server berbasis **JSON-RPC 2.0 (Streamable HTTP)** (protokol `2024-11-05`, serverInfo `promptin-aja-bridge` v`1.0.0`) agar agen AI eksternal dapat membaca blueprint dan mendorong pratinjau UI langsung ke *Live Design Canvas*.
 
-- **Endpoint MCP**: `https://promptinaja.my.id/api/bridge/mcp`
-- **Versi Protokol**: `2024-11-05` (`promptin-aja-bridge` v`1.0.0`)
-- **Format Token**: `Bearer pa_live_...` — cukup **1× setup global** (`scope: "account"`) untuk mengakses seluruh proyek milik akun (tetap mendukung `scope: "project"` *legacy*, maks. **20 token/akun**).
-- **Agen yang Didukung** (`src/lib/mcp-setup.ts`): **OpenCode**, **Claude Code**, **Antigravity** (`agy` / IDE), **Hermes Agent**, **Cursor**, **Windsurf**, **Cline / Roo Code**, **Codex CLI**, **Gemini CLI**, serta konfigurasi generik Streamable HTTP.
+- **Endpoint**: `https://promptinaja.my.id/api/bridge/mcp`
+- **Cakupan Token**: `scope: "account"` (1× setup global untuk semua proyek) dan kompatibel mundur dengan `scope: "project"` (maks. 20 token/akun, prefix `pa_live_`).
+- **Agen yang Didukung** (`src/lib/mcp-setup.ts`): **OpenCode**, **Claude Code**, **Antigravity** (`agy`/IDE), **Hermes Agent**, **Cursor**, **Windsurf**, **Cline / Roo Code**, **Codex CLI**, **Gemini CLI**, dan klien Streamable HTTP generik.
+
+### Konfigurasi Cepat MCP (1-Klik Copy)
+
+Untuk **Cursor**, **Antigravity**, **Windsurf**, **Cline**, **Codex**, atau **Gemini CLI** (gabungkan ke bawah key `mcpServers` tanpa menghapus server lain):
+
+```json
+{
+  "mcpServers": {
+    "promptin-aja": {
+      "url": "https://promptinaja.my.id/api/bridge/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_TOKEN>"
+      }
+    }
+  }
+}
+```
+
+> [!TIP]
+> Pengguna **Claude Code** dapat memasang lewat 1 baris CLI:
+> `claude mcp add --scope user --transport http promptin-aja https://promptinaja.my.id/api/bridge/mcp --header "Authorization: Bearer <YOUR_TOKEN>"`
+>
+> Pengguna **OpenCode** perlu meletakkan konfigurasi langsung di bawah key `"mcp"` (bukan `"mcp.servers"`) dengan `"type": "remote"`, `"enabled": true`, dan `"oauth": false`.
 
 ### Daftar Tool MCP (`server/lib/bridge-store.ts`)
 
 | Tool | Akses | Parameter Wajib | Fungsi |
 |---|---|---|---|
-| `list_projects` | Baca | — | Menampilkan daftar proyek PRD milik akun beserta `frameCount`. |
-| `get_project` | Baca | `prdId` | Mengambil `PRD.md`, `DESIGN.md`, metadata, dan daftar frame aktif. |
-| `get_project_blueprint` | Baca | `prdId` | Alias `get_project` untuk mengambil blueprint lengkap proyek. |
-| `list_frames` | Baca | `prdId` | Mengambil seluruh frame *Live Design Canvas* pada proyek tertentu. |
-| `list_canvas_feedback` | Baca | `prdId` | Membaca antrean catatan revisi (`pending`/`open`/`resolved`/`all`). |
+| `list_projects` | Baca | — | Daftar seluruh proyek PRD milik akun beserta `frameCount`. |
+| `get_project` | Baca | `prdId` | Mengambil `PRD.md`, `DESIGN.md`, metadata, dan frame aktif. |
+| `get_project_blueprint` | Baca | `prdId` | Alias `get_project` untuk mengambil blueprint proyek lengkap. |
+| `list_frames` | Baca | `prdId` | Daftar frame *Live Design Canvas* pada satu proyek. |
+| `list_canvas_feedback` | Baca | `prdId` | Membaca antrean revisi (`pending`/`open`/`resolved`/`all`). |
 | `push_canvas_frame` | Tulis | `prdId`, `frameId`, `html` | Menambah atau memperbarui 1 frame UI/UX HTML (maks. 150 KB). |
 | `delete_canvas_frame` | Tulis | `prdId`, `frameId` | Menghapus 1 frame UI/UX secara permanen dari kanvas. |
-| `resolve_canvas_feedback` | Tulis | `prdId`, `feedbackId` | Menandai status catatan revisi (`resolved`/`pending`) beserta `resolvedBy`. |
-| `update_design_md` | Tulis | `prdId`, `designMarkdown` | Memperbarui isi `DESIGN.md` proyek (maks. 100 KB). |
+| `resolve_canvas_feedback` | Tulis | `prdId`, `feedbackId` | Menandai status revisi (`resolved`/`pending`) beserta `resolvedBy`. |
+| `update_design_md` | Tulis | `prdId`, `designMarkdown` | Memperbarui `DESIGN.md` proyek (maks. 100 KB). |
 
 ---
 
 <a id="arsitektur-keamanan"></a>
-## Arsitektur, Keamanan & Tech Stack
+## Arsitektur, Keamanan & Peta Proyek
 
-### Ringkasan Stack (`package.json`)
+### Ringkasan Stack
 
 | Lapisan | Teknologi |
 |---|---|
@@ -169,7 +331,6 @@ Promptin.Aja menyediakan remote MCP server berbasis **JSON-RPC 2.0 (Streamable H
 | **Backend** | Express 5, TypeScript (`tsx` di dev, `dist-server/` di produksi), `@google/genai` + gateway *OpenAI-compatible* |
 | **Auth & Database** | Firebase Auth 13, Cloud Firestore (`firebase-admin` 14 di server, *default deny-all* di `firestore.rules`) |
 | **Deploy** | Vercel (`vercel.json` rewrite `/api/*` → `/api/index.js` CommonJS & proxy `/__/auth/*`) |
-| **Override Keamanan** | `overrides.jwks-rsa.jose: "4.15.9"` (dipertahankan untuk kompatibilitas runtime) |
 
 ### Rute Utama Aplikasi
 
@@ -178,38 +339,37 @@ Promptin.Aja menyediakan remote MCP server berbasis **JSON-RPC 2.0 (Streamable H
 | `/` · `/cara-kerja` · `/harga` · `/template` · `/faq` | Halaman publik, panduan, kalkulator kuota, dan katalog template. |
 | `/buat` · `/klarifikasi` · `/editor` · `/task-prompt` | Alur inti pembuatan PRD, penyuntingan 10 bagian, ekspor, dan task prompt. |
 | `/riwayat` · `/chat` | Riwayat proyek perangkat dan Asisten Pomi *multi-turn*. |
-| `/desain/:prdId` | Workspace *Live Design Canvas* (file `src/pages/DesignWorkspace.tsx`). |
-| `/admin` | Konsol administrasi AI gateway, kuota, log, dan analitik. |
+| `/desain/:prdId` · `/admin` | *Live Design Canvas* (`DesignWorkspace.tsx`) dan konsol administrasi gateway AI. |
 
-> [!NOTE]
-> **Keamanan & Perlindungan Data**
-> - **Autentikasi Berlapis**: Pengunjung langsung mendapat sesi **Firebase Anonymous Auth**; login **Google**, **GitHub**, atau **Email/Password** membuka bonus kuota `+2 PRD/hari` dan fitur sinkronisasi MCP.
-> - **Otorisasi Admin Ketat**: Akses `#/admin` dan `/api/admin/*` hanya diizinkan bila `!isAnonymous`, `email_verified === true`, dan email terdaftar pada `ADMIN_EMAILS`.
-> - **Token MCP Aman**: Token `pa_live_...` tidak pernah disimpan sebagai teks polos—hanya hash **SHA-256** yang disimpan dan diverifikasi dengan **`crypto.timingSafeEqual`**.
-> - **Enkripsi Kunci Provider**: API key provider dienkripsi menggunakan **AES-256-GCM** (`server/lib/crypto.ts`) dan selalu di-mask (`...XXXX`) pada respons API.
-> - **Firestore Rules**: Default *deny-all* pada seluruh koleksi (`firestore.rules`); dokumen `prds` & `prdVersions` terisolasi per `ownerAnonId == request.auth.uid`, `templates` bersifat *read-only* publik, sedangkan `providers`, `usageLogs`, `quotas`, dan `settings` tertutup penuh dari klien.
-> - **Rate Limit & Guard**: Middleware `server/middleware/rate-limit.ts` membatasi **12 req/menit per UID**, **20 req/menit per IP**, dan **2 permintaan konkuren per kunci** (batas pelacakan 5.000 kunci). Status konfigurasi `GLOBAL_DAILY_AI_LIMIT` dipantau melalui indikator sistem di server.
+> [!IMPORTANT]
+> **Keamanan Token, Env & Otorisasi**
+> - **Jangan pernah** menaruh token `pa_live_...`, API key provider, atau *service account* Firebase di kode frontend, repository publik, maupun screenshot.
+> - Token MCP hanya disimpan sebagai hash **SHA-256** dan diverifikasi menggunakan **`crypto.timingSafeEqual`**.
+> - API key provider dienkripsi dengan **AES-256-GCM** (`server/lib/crypto.ts`) dan selalu di-mask (`...XXXX`) saat dikembalikan API.
+> - Akses `#/admin` dan `/api/admin/*` wajib memenuhi `!isAnonymous`, `email_verified === true`, dan terdaftar di `ADMIN_EMAILS`.
+> - `firestore.rules` menerapkan *default deny-all*: `prds` & `prdVersions` terisolasi per `ownerAnonId == request.auth.uid`, `templates` *read-only* publik, sementara `providers`, `usageLogs`, `quotas`, dan `settings` tertutup penuh dari klien.
+> - Rate limit (`server/middleware/rate-limit.ts`): **12 req/menit per UID**, **20 req/menit per IP**, **2 konkuren per kunci**; indikator `GLOBAL_DAILY_AI_LIMIT` dipantau di panel admin.
+> - Pertahankan `overrides.jwks-rsa.jose: "4.15.9"` di `package.json` untuk kompatibilitas runtime.
 
-### Struktur Folder Ringkas
+### Peta Struktur Proyek Ringkas
 
 ```text
-├── api/index.js            # Entrypoint Vercel Serverless (CommonJS)
-├── docs/                   # PRD.md, DESIGN.md, RULES.md, TECH_STACK.md
+├── api/                    # Entrypoint Vercel Serverless (api/index.js CommonJS)
+├── docs/                   # Spesifikasi PRD.md, DESIGN.md, RULES.md, TECH_STACK.md
 ├── public/                 # Aset statis (font lokal, logo, agent-logos/)
 ├── server/
-│   ├── config.ts           # Konfigurasi & validasi env vars
 │   ├── gateway/            # Klien AI native/OpenAI-compatible, prompt & batch paralel
-│   ├── lib/                # bridge-store, crypto, firebase-auth, admin-analytics, store
-│   ├── middleware/         # auth, quota, rate-limit, validate
-│   └── routes/             # health, clarify, prd, export, chat, admin, bridge
+│   ├── lib/                # Bridge MCP store, enkripsi, Firebase Admin, analitik admin
+│   ├── middleware/         # Auth Bearer, kuota (+2 login), rate limit, validasi
+│   └── routes/             # Endpoint health, clarify, prd, export, chat, admin, bridge
 ├── src/
 │   ├── components/         # UI workspace, dialog ekspor, HarnessBridge, admin/*, canvas/*
-│   ├── hooks/              # useAuth, usePrdStore, useWorkspaceMode, useToast, useAiSlot
-│   ├── lib/                # tech-stack-presets, mcp-setup, export-builders, chat-modes, firebase
-│   └── pages/              # Landing, BuatPRD, Klarifikasi, EditorPRD, ChatAI, Harga, DesignWorkspace, Admin
-├── tests/                  # Playwright E2E & unit test node:test
+│   ├── hooks/              # State auth, PRD store, mode Hybrid, toast, slot AI
+│   ├── lib/                # Tech stack presets, MCP setup, export builders, Firebase
+│   └── pages/              # Halaman route (Landing, BuatPRD, ChatAI, Harga, DesignWorkspace, Admin)
+├── tests/                  # Playwright E2E & unit test berbasis node:test
 ├── firestore.rules         # Aturan keamanan Cloud Firestore
-└── vercel.json             # Konfigurasi rewrite Vercel & auth proxy
+└── vercel.json             # Rewrite API Vercel & proxy Firebase Auth
 ```
 
 ---
@@ -217,57 +377,49 @@ Promptin.Aja menyediakan remote MCP server berbasis **JSON-RPC 2.0 (Streamable H
 <a id="instalasi-lokal"></a>
 ## Instalasi Lokal, Environment Variables & Build/Test
 
-### 1. Menjalankan di Lokal
+### 1. Mulai Cepat di Lokal
 
 ```bash
-# 1. Pasang dependensi
 npm install
-
-# 2. Salin template environment variable lalu isi nilainya secara lokal
 cp .env.example .env
-
-# 3. Jalankan server pengembangan (Frontend + API pada port 3000)
 npm run dev
 ```
 
-### 2. Daftar Environment Variables
+### 2. Daftar Environment Variables (Nama Saja)
 
-Salin dari `.env.example` dan **jangan pernah melakukan commit** file `.env` atau menyisipkan nilai rahasia ke kode publik.
-
-| Variabel | Status | Fungsi Singkat |
+| Variabel | Status | Fungsi |
 |---|---|---|
 | `FIREBASE_PROJECT_ID` | Wajib* | ID proyek Firebase (`server/config.ts`). |
 | `FIREBASE_DATABASE_ID` | Opsional | ID database Firestore (default: `(default)`). |
 | `FIREBASE_SERVICE_ACCOUNT_KEY` | Wajib (prod) | JSON / base64 *service account* Firebase Admin SDK. |
-| `FIREBASE_API_KEY` | Opsional | Kunci Web API Firebase pada template `.env.example`. |
-| `FIREBASE_AUTH_DOMAIN` | Opsional | Domain autentikasi Firebase pada template `.env.example`. |
-| `GEMINI_API_KEY` | Wajib/Fallback | API key default untuk provider Gemini bawaan. |
+| `FIREBASE_API_KEY` | Opsional | Kunci Web API Firebase pada `.env.example`. |
+| `FIREBASE_AUTH_DOMAIN` | Opsional | Domain autentikasi Firebase pada `.env.example`. |
+| `GEMINI_API_KEY` | Wajib/Fallback | API key default provider Gemini bawaan. |
 | `GEMINI_MODEL` | Opsional | Model default Gemini (default: `gemini-3.5-flash-lite`). |
 | `ENCRYPTION_KEY` | Wajib (prod) | Kunci utama enkripsi `AES-256-GCM` & salt hash IP. |
 | `ADMIN_EMAILS` | Wajib (admin) | Daftar email admin terverifikasi (dipisah koma). |
-| `DAILY_GENERATE_LIMIT` | Opsional | Batas dasar generate PRD per hari (default: `5`, rentang `1–100`). |
-| `GLOBAL_DAILY_AI_LIMIT` | Opsional | Dipantau di indikator batas AI global harian (`admin-analytics.ts`). |
+| `DAILY_GENERATE_LIMIT` | Opsional | Batas dasar generate PRD/hari (default: `5`, rentang `1–100`). |
+| `GLOBAL_DAILY_AI_LIMIT` | Opsional | Indikator batas harian AI global (`admin-analytics.ts`). |
 | `ALLOW_LOCAL_PROVIDER_URL` | Opsional | Set `true` untuk mengizinkan URL provider lokal saat dev. |
-| `PORT` | Opsional | Port server lokal (default: `3000`). |
-| `NODE_ENV` | Opsional | Mode runtime (`development` / `production`). |
-| `VERCEL` | Otomatis | Penanda environment Vercel (`1`) untuk path store `/tmp`. |
-| `MIDTRANS_SERVER_KEY` / `MIDTRANS_CLIENT_KEY` | Disiapkan | Indikator kesiapan integrasi pembayaran Midtrans di panel admin. |
-| `STRIPE_SECRET_KEY` | Disiapkan | Indikator kesiapan integrasi pembayaran Stripe di panel admin. |
-| `XENDIT_SECRET_KEY` / `MAYAR_API_KEY` | Disiapkan | Indikator kesiapan integrasi pembayaran Xendit/Mayar di panel admin. |
+| `PORT` / `NODE_ENV` | Opsional | Port lokal (`3000`) & mode runtime Node.js. |
+| `VERCEL` | Otomatis | Penanda runtime Vercel (`1`) untuk path store `/tmp`. |
+| `MIDTRANS_SERVER_KEY` / `MIDTRANS_CLIENT_KEY` | Disiapkan | Indikator kesiapan pembayaran Midtrans di panel admin. |
+| `STRIPE_SECRET_KEY` | Disiapkan | Indikator kesiapan pembayaran Stripe di panel admin. |
+| `XENDIT_SECRET_KEY` / `MAYAR_API_KEY` | Disiapkan | Indikator kesiapan pembayaran Xendit/Mayar di panel admin. |
 
-*\*Dapat otomatis terbaca dari `firebase-applet-config.json` jika tersedia di root.*
+<sub>*Dapat terbaca otomatis dari <code>firebase-applet-config.json</code> jika tersedia di root proyek.</sub>
 
-### 3. Perintah Build, Lint & Test
+### 3. Perintah Build, Lint & Test (`package.json`)
 
-| Perintah | Fungsi Aktual (`package.json`) |
+| Perintah | Fungsi Aktual |
 |---|---|
-| `npm run dev` | Menjalankan server Express + Vite middleware (`tsx server/index.ts`). |
-| `npm run build` | Membangun bundle frontend dan server (`vite build && tsc -p tsconfig.server.json`). |
-| `npm run start` | Menjalankan hasil build produksi (`NODE_ENV=production node dist-server/index.js`). |
-| `npm run lint` | Menjalankan ESLint `firestore.rules` serta `tsc --noEmit` untuk frontend & server. |
-| `npm test` | Menjalankan pengujian E2E dengan Playwright (`playwright test`). |
+| `npm run dev` | Server Express + Vite middleware (`tsx server/index.ts`). |
+| `npm run build` | Build frontend & server (`vite build && tsc -p tsconfig.server.json`). |
+| `npm run start` | Jalankan bundle produksi (`NODE_ENV=production node dist-server/index.js`). |
+| `npm run lint` | ESLint `firestore.rules` + `tsc --noEmit` frontend & server. |
+| `npm test` | Pengujian E2E Playwright (`playwright test`). |
 
-Unit test berbasis `node:test` (18 file di `tests/`, `server/gateway/slots.test.ts`, dan `src/lib/*.test.ts`) dapat dijalankan langsung menggunakan `tsx`:
+Unit test `node:test` (18 file di `tests/`, `server/gateway/slots.test.ts`, dan `src/lib/*.test.ts`) dijalankan via `tsx`:
 
 ```bash
 npx tsx --test tests/bridge.test.ts tests/mcp-setup.test.ts tests/server-prd-batches.test.ts
@@ -278,21 +430,20 @@ npx tsx --test tests/bridge.test.ts tests/mcp-setup.test.ts tests/server-prd-bat
 <a id="peta-jalan"></a>
 ## Peta Jalan & Lisensi
 
-### Status Fitur
-- [x] Alur *Ide → 6 Pertanyaan Klarifikasi → PRD 10 Bagian* dengan generasi 2 batch paralel.
+**Tersedia saat ini:**
+- [x] Alur *Ide → 6 Klarifikasi → PRD 10 Bagian* dengan generasi 2 batch paralel.
 - [x] Mode Hybrid (*Simple* & *Developer*) dengan **18 preset** Tech Stack + opsi kustom.
-- [x] Asisten Pomi (`#/chat`) dengan 5 peran, mode berpikir, lampiran konteks PRD, dan aksi `Jadikan PRD`.
-- [x] Ekspor manual terkontrol untuk `PRD.md`, `DESIGN.md`, `AGENTS.md`, dan `CLAUDE.md`.
-- [x] Halaman Paket & Kuota (`#/harga`) + bonus `+2 PRD/hari` di server untuk akun terlogin.
-- [x] *Live Design Canvas* (`#/desain/:prdId`), antrean revisi `canvasFeedback`, dan MCP server `pa_live_...` (9 tool).
-- [x] Konsol Admin gateway AI, komponen analitik MCP, *feature flags*, dan *audit trail*.
+- [x] Asisten Pomi (`#/chat`) dengan 5 peran, 4 mode berpikir, dan aksi `Jadikan PRD`.
+- [x] Ekspor manual terkontrol: `PRD.md`, `DESIGN.md`, `AGENTS.md`, dan `CLAUDE.md`.
+- [x] Halaman Paket & Kuota (`#/harga`) dengan bonus `+2 PRD/hari` untuk akun terlogin.
+- [x] *Live Design Canvas* (`#/desain/:prdId`), `canvasFeedback`, dan MCP Global Akun (`pa_live_...`, 9 tool).
+- [x] Konsol Admin multi-provider, analitik MCP, *feature flags*, dan *audit trail*.
 
-### Rencana Selanjutnya
+**Rencana berikutnya:**
+- [ ] Mengunggah banner Light/Dark, demo WebP 5–8 detik, dan 4 screenshot pada `docs/screenshots/`.
 - [ ] Aktivasi penuh alur *checkout* & *webhook* langganan (Midtrans / Stripe / Xendit / Mayar).
-- [ ] Menambahkan tangkapan layar aktual produk ke slot dokumentasi di atas.
-- [ ] Penambahan cakupan pengujian E2E Playwright untuk alur *Live Design Canvas* dan MCP Bridge.
+- [ ] Perluasan cakupan E2E Playwright untuk alur *Live Design Canvas* dan MCP Bridge.
 
-### Lisensi
-Repository ini berstatus `private: true` di `package.json` dan saat ini belum menyertakan file `LICENSE` publik. Seluruh hak cipta kode dan merek **Promptin.Aja** dimiliki oleh pemilik repository.
+**Lisensi:** Repository ini berstatus `private: true` di `package.json` dan belum menyertakan file `LICENSE` publik. Seluruh hak cipta kode dan merek **Promptin.Aja** dimiliki oleh pemilik repository.
 
 <p align="right"><a href="#top">↑ Kembali ke atas</a></p>
