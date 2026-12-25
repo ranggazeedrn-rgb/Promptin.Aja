@@ -6,23 +6,30 @@ import {
   ARTBOARD_SPECS,
   clampCanvasZoom,
   clearPreparedSrcDocCache,
+  computeCenteredEmptyCamera,
   computeFitCamera,
+  computeFrameLabelMetrics,
   computeVisibleIframeKeys,
   extractTokensFromCanvas,
   extractUxSummaryFromPrd,
   getAdaptiveCullingConfig,
   getCachedPreparedSrcDoc,
+  getCanvasRenderableFrames,
   getDefaultArtboardPositions,
   getPreparedSrcDocCacheSize,
   isFrameBoxInViewport,
   MAX_CANVAS_ZOOM,
   MIN_CANVAS_ZOOM,
-  prepareFrameSrcDoc
+  prepareFrameSrcDoc,
+  stepCanvasZoom
 } from '../src/lib/spatial-canvas.ts';
 import type { PrdDocument, PrdSection } from '../src/types/index.ts';
 
-test('clampCanvasZoom clamps values to [25%, 200%] and handles non-finite input', () => {
-  assert.equal(clampCanvasZoom(0.05), MIN_CANVAS_ZOOM);
+test('clampCanvasZoom clamps values to [5%, 250%] and handles non-finite input', () => {
+  assert.equal(MIN_CANVAS_ZOOM, 0.05);
+  assert.equal(MAX_CANVAS_ZOOM, 2.5);
+  assert.equal(clampCanvasZoom(0.01), MIN_CANVAS_ZOOM);
+  assert.equal(clampCanvasZoom(0.05), 0.05);
   assert.equal(clampCanvasZoom(3.4), MAX_CANVAS_ZOOM);
   assert.equal(clampCanvasZoom(1.23456), 1.235);
   assert.equal(clampCanvasZoom(Number.NaN), 1);
@@ -273,3 +280,121 @@ test('shouldSkipIframeUpdate short-circuits culled updates on non-layout prop ch
   assert.equal(shouldSkipIframeUpdate(mounted, { ...mounted }), true);
   assert.equal(shouldSkipIframeUpdate(mounted, { ...mounted, simplifyEffects: false }), false);
 });
+
+test('getCanvasRenderableFrames returns empty array for new PRD with no frames', () => {
+  const empty = getCanvasRenderableFrames({
+    hasGeneratedCanvas: false,
+    harnessFrameIds: [],
+    duplicatedFrameIds: []
+  });
+  assert.deepEqual(empty, []);
+
+  const mcpOnly = getCanvasRenderableFrames({
+    hasGeneratedCanvas: false,
+    harnessFrameIds: ['hero-mcp', 'checkout-mcp'],
+    duplicatedFrameIds: []
+  });
+  assert.deepEqual(mcpOnly, [
+    { key: 'harness:hero-mcp', source: 'harness' },
+    { key: 'harness:checkout-mcp', source: 'harness' }
+  ]);
+
+  const withGenerated = getCanvasRenderableFrames({
+    hasGeneratedCanvas: true,
+    harnessFrameIds: ['hero-mcp'],
+    duplicatedFrameIds: ['dup-1']
+  });
+  assert.equal(withGenerated.length, 6);
+  assert.deepEqual(
+    withGenerated.filter((f) => f.source === 'core').map((f) => f.key),
+    ['tokens', 'desktop', 'mobile', 'flow']
+  );
+  assert.equal(withGenerated[4]?.key, 'harness:hero-mcp');
+  assert.equal(withGenerated[5]?.key, 'dup:dup-1');
+});
+
+test('stepCanvasZoom uses 5% steps at/below 25% and 10% steps above 25%', () => {
+  assert.equal(stepCanvasZoom(0.25, 'out'), 0.2);
+  assert.equal(stepCanvasZoom(0.2, 'out'), 0.15);
+  assert.equal(stepCanvasZoom(0.1, 'out'), 0.05);
+  assert.equal(stepCanvasZoom(0.05, 'out'), 0.05);
+  assert.equal(stepCanvasZoom(0.3, 'out'), 0.25);
+
+  assert.equal(stepCanvasZoom(0.05, 'in'), 0.1);
+  assert.equal(stepCanvasZoom(0.2, 'in'), 0.25);
+  assert.equal(stepCanvasZoom(0.25, 'in'), 0.35);
+  assert.equal(stepCanvasZoom(2.45, 'in'), 2.5);
+  assert.equal(stepCanvasZoom(2.5, 'in'), 2.5);
+});
+
+test('computeFitCamera scales down to 5% for wide multi-frame layouts and ignores empty base artboards', () => {
+  const positions = getDefaultArtboardPositions();
+
+  // Empty canvas with includeBaseArtboards = false returns default identity camera
+  assert.deepEqual(computeFitCamera(positions, 390, 844, [], undefined, false), {
+    x: 0,
+    y: 0,
+    zoom: 1
+  });
+
+  // 8 wide desktop frames lined up horizontally fit whole on a 390x844 mobile viewport (zoom < 0.1)
+  const wideBoxes = Array.from({ length: 8 }, (_, idx) => ({
+    x: idx * 850,
+    y: 0,
+    width: 800,
+    height: 900
+  }));
+  const fitAllMobile = computeFitCamera(positions, 390, 844, wideBoxes, undefined, false);
+  assert.ok(fitAllMobile.zoom >= MIN_CANVAS_ZOOM && fitAllMobile.zoom < 0.1);
+
+  // Single MCP-only frame fits tightly instead of shrinking to accommodate empty base artboards
+  const singleBox = [{ x: 1200, y: 200, width: 390, height: 844 }];
+  const fitWithBase = computeFitCamera(positions, 390, 844, singleBox, undefined, true);
+  const fitMcpOnly = computeFitCamera(positions, 390, 844, singleBox, undefined, false);
+  assert.ok(fitMcpOnly.zoom > fitWithBase.zoom * 2);
+});
+
+test('computeFrameLabelMetrics keeps labels readable and non-overlapping at very far zoom-out', () => {
+  const farDesktop = computeFrameLabelMetrics(0.05, 1280, false);
+  assert.equal(farDesktop.invScale, 12);
+  assert.equal(farDesktop.showCompactLabel, false);
+  assert.equal(farDesktop.showCode, false);
+  assert.equal(farDesktop.showDimensions, false);
+  assert.equal(farDesktop.showLiveBadge, false);
+  const renderedDesktopFar = farDesktop.chromeUnscaledWidth * farDesktop.invScale * 0.05;
+  assert.ok(renderedDesktopFar <= farDesktop.visualWidth);
+  assert.equal(farDesktop.selectionRingPx, 40);
+
+  const farNarrow = computeFrameLabelMetrics(0.05, 390, false);
+  assert.equal(farNarrow.showCompactLabel, true);
+  const renderedNarrowFar = farNarrow.chromeUnscaledWidth * farNarrow.invScale * 0.05;
+  assert.ok(renderedNarrowFar <= farNarrow.visualWidth);
+
+  const farSelected = computeFrameLabelMetrics(0.15, 390, true);
+  assert.ok(farSelected.invScale <= 12 && farSelected.invScale > 6);
+  assert.equal(farSelected.showCompactLabel, false);
+  assert.equal(farSelected.showCode, true);
+  assert.equal(farSelected.showDimensions, true);
+
+  const normalDesktop = computeFrameLabelMetrics(0.5, 1280, false);
+  assert.equal(normalDesktop.invScale, 2);
+  assert.equal(normalDesktop.showCompactLabel, false);
+  assert.equal(normalDesktop.showCode, true);
+  assert.equal(normalDesktop.showDimensions, true);
+  assert.equal(normalDesktop.showLiveBadge, true);
+  assert.equal(normalDesktop.selectionRingPx, 4);
+});
+
+test('computeCenteredEmptyCamera centers world origin in usable viewport at 100% zoom', () => {
+  const mobile = computeCenteredEmptyCamera(390, 740, { top: 28, bottom: 160 });
+  assert.deepEqual(mobile, { x: 195, y: 304, zoom: 1 });
+
+  const desktop = computeCenteredEmptyCamera(1440, 800, { top: 42, bottom: 110 });
+  assert.deepEqual(desktop, { x: 720, y: 366, zoom: 1 });
+
+  // Falls back safely for degenerate dimensions
+  const fallback = computeCenteredEmptyCamera(0, Number.NaN);
+  assert.equal(fallback.zoom, 1);
+  assert.ok(fallback.x > 0 && fallback.y > 0);
+});
+

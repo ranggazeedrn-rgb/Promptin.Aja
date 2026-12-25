@@ -48,8 +48,8 @@ export interface ExtractedUxSummary {
   uxNotes: string[];
 }
 
-export const MIN_CANVAS_ZOOM = 0.25;
-export const MAX_CANVAS_ZOOM = 2.0;
+export const MIN_CANVAS_ZOOM = 0.05;
+export const MAX_CANVAS_ZOOM = 2.5;
 
 export const ARTBOARD_SPECS: ReadonlyArray<ArtboardSpec> = [
   {
@@ -98,6 +98,102 @@ export function getDefaultArtboardPositions(): ArtboardPositions {
 export function clampCanvasZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return 1;
   return Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, Math.round(zoom * 1000) / 1000));
+}
+
+/**
+ * Adaptive zoom step for +/- buttons:
+ * - Fine 5% step when zooming at/below 25% (smooth navigation at 5%–25%)
+ * - Standard 10% step above 25%
+ */
+export function stepCanvasZoom(currentZoom: number, direction: 'in' | 'out'): number {
+  const z = clampCanvasZoom(currentZoom);
+  if (direction === 'out') {
+    const step = z <= 0.25 ? 0.05 : 0.1;
+    // Prevent jumping from 0.30 straight past 0.25 down to 0.20 unevenly
+    if (z > 0.25 && z - step < 0.25) {
+      return 0.25;
+    }
+    return clampCanvasZoom(z - step);
+  }
+  const step = z < 0.25 ? 0.05 : 0.1;
+  return clampCanvasZoom(z + step);
+}
+
+export interface FrameLabelMetrics {
+  invScale: number;
+  visualWidth: number;
+  stackChrome: boolean;
+  showCompactLabel: boolean;
+  showCode: boolean;
+  showDimensions: boolean;
+  showLiveBadge: boolean;
+  chromeUnscaledWidth: number;
+  selectionRingPx: number;
+}
+
+/**
+ * Keeps artboard chrome labels readable and prevents overlap even at
+ * far zoom-out levels (5%–15%).
+ */
+export function computeFrameLabelMetrics(
+  zoom: number,
+  frameWidth: number,
+  isSelected: boolean
+): FrameLabelMetrics {
+  const safeZoom = Math.max(MIN_CANVAS_ZOOM, Number.isFinite(zoom) ? zoom : 1);
+  // Inverse scale tracks zoom smoothly down to ~8.3% (max 12x) for crisp legibility at 5%–15%
+  const invScale = Math.min(12, Math.max(1, 1 / Math.max(safeZoom, 1 / 12)));
+  const visualWidth = frameWidth * safeZoom;
+  const showCompactLabel = !isSelected && visualWidth < 56;
+  // Final rendered width = chromeUnscaledWidth * invScale * safeZoom;
+  // keep unselected labels strictly within visualWidth so adjacent frames never collide.
+  const screenLabelWidth = isSelected
+    ? Math.max(160, visualWidth)
+    : Math.max(16, visualWidth - 2);
+  const chromeUnscaledWidth = Math.max(16, screenLabelWidth / (invScale * safeZoom));
+  const selectionRingPx = Math.min(40, Math.max(1.5, 2 / safeZoom));
+
+  return {
+    invScale,
+    visualWidth,
+    stackChrome: visualWidth < 360,
+    showCompactLabel,
+    showCode: !showCompactLabel && (visualWidth >= 160 || isSelected),
+    showDimensions: !showCompactLabel && (visualWidth >= 240 || isSelected),
+    showLiveBadge: !showCompactLabel && (visualWidth >= 270 || (isSelected && visualWidth >= 180)),
+    chromeUnscaledWidth,
+    selectionRingPx
+  };
+}
+
+export interface RenderableCanvasFrameEntry {
+  key: string;
+  source: 'core' | 'harness' | 'dup';
+}
+
+/**
+ * Resolves the exact list of frames to render on the canvas.
+ * A newly created PRD with no generated HTML, no MCP frames, and no duplicates
+ * returns an empty array (no auto-seeded placeholder frames).
+ */
+export function getCanvasRenderableFrames(input: {
+  hasGeneratedCanvas: boolean;
+  harnessFrameIds: ReadonlyArray<string>;
+  duplicatedFrameIds: ReadonlyArray<string>;
+}): RenderableCanvasFrameEntry[] {
+  const entries: RenderableCanvasFrameEntry[] = [];
+  if (input.hasGeneratedCanvas) {
+    for (const spec of ARTBOARD_SPECS) {
+      entries.push({ key: spec.id, source: 'core' });
+    }
+  }
+  for (const frameId of input.harnessFrameIds) {
+    entries.push({ key: `harness:${frameId}`, source: 'harness' });
+  }
+  for (const dupId of input.duplicatedFrameIds) {
+    entries.push({ key: `dup:${dupId}`, source: 'dup' });
+  }
+  return entries;
 }
 
 export interface CanvasBoundingBox {
@@ -214,19 +310,22 @@ export function computeFitCamera(
   viewportWidth: number,
   viewportHeight: number,
   extraBoxes: CanvasBoundingBox[] = [],
-  insets?: ViewportInsets
+  insets?: ViewportInsets,
+  includeBaseArtboards = true
 ): CameraState {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
 
-  for (const spec of ARTBOARD_SPECS) {
-    const pos = positions[spec.id];
-    minX = Math.min(minX, pos.x);
-    minY = Math.min(minY, pos.y - 34); // include Figma label height above frame
-    maxX = Math.max(maxX, pos.x + spec.width);
-    maxY = Math.max(maxY, pos.y + spec.height);
+  if (includeBaseArtboards) {
+    for (const spec of ARTBOARD_SPECS) {
+      const pos = positions[spec.id];
+      minX = Math.min(minX, pos.x);
+      minY = Math.min(minY, pos.y - 34); // include Figma label height above frame
+      maxX = Math.max(maxX, pos.x + spec.width);
+      maxY = Math.max(maxY, pos.y + spec.height);
+    }
   }
 
   for (const box of extraBoxes) {
@@ -234,6 +333,10 @@ export function computeFitCamera(
     minY = Math.min(minY, box.y - 34);
     maxX = Math.max(maxX, box.x + box.width);
     maxY = Math.max(maxY, box.y + box.height);
+  }
+
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+    return { x: 0, y: 0, zoom: 1 };
   }
 
   const worldW = Math.max(1, maxX - minX);
@@ -253,6 +356,27 @@ export function computeFitCamera(
   const y = Math.round(padTop + (availH - worldH * fitZoom) / 2 - minY * fitZoom);
 
   return { x, y, zoom: fitZoom };
+}
+
+/**
+ * Returns the camera that places world origin (0, 0) — where the empty-state
+ * card sits inside `.spatial-stage` — at the visual center of the usable viewport.
+ */
+export function computeCenteredEmptyCamera(
+  viewportWidth: number,
+  viewportHeight: number,
+  insets?: ViewportInsets
+): CameraState {
+  const safeW = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1280;
+  const safeH = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 700;
+  const top = insets?.top ?? (safeW < 640 ? 28 : 42);
+  const bottom = insets?.bottom ?? (safeW < 640 ? 156 : 110);
+  const usableH = Math.max(120, safeH - top - bottom);
+  return {
+    x: Math.round(safeW / 2),
+    y: Math.round(top + usableH / 2),
+    zoom: 1
+  };
 }
 
 export function computeFocusFrameCamera(

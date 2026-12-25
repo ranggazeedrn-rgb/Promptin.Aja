@@ -78,17 +78,21 @@ import {
   DESIGN_FONT_PAIRS,
   applyTokenOverridesToDesignMd,
   clampCanvasZoom,
+  computeCenteredEmptyCamera,
   computeFitCamera,
   computeFocusFrameCamera,
+  computeFrameLabelMetrics,
   computeHarnessFramePositions,
   extractTokensFromCanvas,
   extractUxSummaryFromPrd,
   clearPreparedSrcDocCache,
   computeVisibleIframeKeys,
   formatFrameLiveStatus,
+  getCanvasRenderableFrames,
   getDefaultArtboardPositions,
   MAX_CANVAS_ZOOM,
   MIN_CANVAS_ZOOM,
+  stepCanvasZoom,
   type ArtboardId,
   type ArtboardPosition,
   type ArtboardPositions,
@@ -356,7 +360,10 @@ export function DesignWorkspace() {
     () => viewportSizeRef.current
   );
   const [positions, setPositions] = useState<ArtboardPositions>(getDefaultArtboardPositions);
-  const [camera, setCamera] = useState<CameraState>({ x: 40, y: 40, zoom: 0.5 });
+  const [camera, setCamera] = useState<CameraState>(() => {
+    if (typeof window === 'undefined') return { x: 640, y: 320, zoom: 1 };
+    return computeCenteredEmptyCamera(window.innerWidth, Math.max(400, window.innerHeight - 104));
+  });
   const [topArtboardId, setTopArtboardId] = useState<CanvasArtboardKey>('desktop');
   const [isPanning, setIsPanning] = useState(false);
   const [draggingId, setDraggingId] = useState<CanvasArtboardKey | null>(null);
@@ -405,15 +412,27 @@ export function DesignWorkspace() {
     const stageEl = stageRef.current;
     if (stageEl) {
       stageEl.style.transform = `translate3d(${cam.x}px, ${cam.y}px, 0) scale(${cam.zoom})`;
-      const selRing = Math.max(1.5, Math.min(3, 2 / Math.max(cam.zoom, 0.25)));
+      const selRing = Math.min(40, Math.max(1.5, 2 / Math.max(cam.zoom, MIN_CANVAS_ZOOM)));
       stageEl.style.setProperty('--sel-ring', `${selRing}px`);
     }
     const vpEl = viewportRef.current;
     if (vpEl) {
-      const g = Math.max(12, 22 * cam.zoom);
+      const g = Math.max(10, 22 * cam.zoom);
       vpEl.style.backgroundPosition = `${cam.x}px ${cam.y}px`;
       vpEl.style.backgroundSize = `${g}px ${g}px`;
     }
+  }, []);
+
+  const cancelCameraAnimation = useCallback(() => {
+    if (cameraAnimTimerRef.current !== null) {
+      window.clearTimeout(cameraAnimTimerRef.current);
+      cameraAnimTimerRef.current = null;
+    }
+    const stageEl = stageRef.current;
+    if (stageEl) {
+      stageEl.classList.remove('is-animating');
+    }
+    setIsCameraAnimating((prev) => (prev ? false : prev));
   }, []);
 
   const setInteractingDom = useCallback((active: boolean) => {
@@ -692,25 +711,38 @@ export function DesignWorkspace() {
   const duplicatedFramesRef = useRef(duplicatedFrames);
   duplicatedFramesRef.current = duplicatedFrames;
 
+  const prevTotalFramesRef = useRef(0);
+
   const fitCanvas = useCallback(
     (customPositions?: ArtboardPositions, animate = false) => {
-      const { width, height, insets } = getViewportMetrics();
+      const includeBase = Boolean(canvasHtmlRef.current);
       const extraBoxes: CanvasBoundingBox[] = [];
       let cursorX = 0;
       for (const frame of harnessFramesRef.current) {
-        const pos = harnessPositionsRef.current[frame.frameId] ?? { x: cursorX, y: 920 };
+        const pos = harnessPositionsRef.current[frame.frameId] ?? { x: cursorX, y: includeBase ? 920 : 0 };
         extraBoxes.push({ x: pos.x, y: pos.y, width: frame.width, height: frame.height });
         cursorX = Math.max(cursorX, pos.x + frame.width + 70);
       }
       for (const dup of duplicatedFramesRef.current) {
         extraBoxes.push({ x: dup.x, y: dup.y, width: dup.width, height: dup.height });
       }
+      const { width, height, insets } = getViewportMetrics();
+      if (!includeBase && extraBoxes.length === 0) {
+        const emptyCam = computeCenteredEmptyCamera(width, height, insets);
+        if (animate) {
+          triggerSmoothCamera(emptyCam);
+        } else {
+          setCamera(emptyCam);
+        }
+        return;
+      }
       const nextCam = computeFitCamera(
         customPositions ?? positionsRef.current,
         width,
         height,
         extraBoxes,
-        insets
+        insets,
+        includeBase
       );
       if (animate) {
         triggerSmoothCamera(nextCam);
@@ -730,6 +762,7 @@ export function DesignWorkspace() {
     setTokenOverrides({});
     manualHarnessPositionsRef.current.clear();
     lastSyncedDesignMdRef.current = '';
+    prevTotalFramesRef.current = 0;
     const raf = window.requestAnimationFrame(() => {
       fitCanvas(defaults, false);
     });
@@ -740,6 +773,30 @@ export function DesignWorkspace() {
       window.removeEventListener('resize', onResize);
     };
   }, [activePrdId, fitCanvas]);
+
+  const hasGeneratedCanvas = Boolean(canvasHtml);
+  const renderableFrames = useMemo(
+    () =>
+      getCanvasRenderableFrames({
+        hasGeneratedCanvas,
+        harnessFrameIds: harnessFrames.map((f) => f.frameId),
+        duplicatedFrameIds: duplicatedFrames.map((d) => d.id)
+      }),
+    [duplicatedFrames, harnessFrames, hasGeneratedCanvas]
+  );
+
+  // Auto-fit smoothly right when the first frame appears (AI internal or MCP push_canvas_frame)
+  useEffect(() => {
+    const prevCount = prevTotalFramesRef.current;
+    const nextCount = renderableFrames.length;
+    prevTotalFramesRef.current = nextCount;
+    if (prevCount === 0 && nextCount > 0) {
+      const raf = window.requestAnimationFrame(() => {
+        fitCanvas(positionsRef.current, true);
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [fitCanvas, renderableFrames.length]);
 
   useEffect(() => {
     return () => {
@@ -792,20 +849,43 @@ export function DesignWorkspace() {
   }, []);
 
   const applyHarnessFrames = useCallback((frames: HarnessCanvasFrame[]) => {
+    const prevList = harnessFramesRef.current;
+    const prevById = new Map(prevList.map((f) => [f.frameId, f]));
     const prevSigs = prevHarnessSigRef.current;
     const nextSigs = new Map<string, string>();
     const changed: Array<{ frameId: string; mode: 'entering' | 'updating' }> = [];
+    let anyStructureOrContentChanged = frames.length !== prevList.length;
 
-    for (const frame of frames) {
-      const sig = `${frame.version ?? 0}|${frame.updatedAt || ''}|${frame.width}x${frame.height}|${frame.html.length}`;
+    const stabilizedFrames: HarnessCanvasFrame[] = frames.map((frame, idx) => {
+      const prevFrame = prevById.get(frame.frameId);
+      const isIdentical =
+        prevFrame !== undefined &&
+        prevFrame.version === frame.version &&
+        prevFrame.html === frame.html &&
+        prevFrame.label === frame.label &&
+        prevFrame.kind === frame.kind &&
+        prevFrame.width === frame.width &&
+        prevFrame.height === frame.height &&
+        prevFrame.hasPreviousVersion === frame.hasPreviousVersion;
+
+      const sig = `${frame.version ?? 0}|${frame.width}x${frame.height}|${frame.html.length}|${frame.html.slice(0, 32)}|${frame.html.slice(-32)}`;
       nextSigs.set(frame.frameId, sig);
       const prevSig = prevSigs.get(frame.frameId);
       if (prevSig === undefined) {
         changed.push({ frameId: frame.frameId, mode: 'entering' });
-      } else if (prevSig !== sig) {
+      } else if (!isIdentical && prevFrame && (prevFrame.version !== frame.version || prevFrame.html !== frame.html)) {
         changed.push({ frameId: frame.frameId, mode: 'updating' });
       }
-    }
+
+      if (isIdentical) {
+        if (prevList[idx]?.frameId !== frame.frameId) {
+          anyStructureOrContentChanged = true;
+        }
+        return prevFrame;
+      }
+      anyStructureOrContentChanged = true;
+      return frame;
+    });
     prevHarnessSigRef.current = nextSigs;
 
     if (changed.length > 0) {
@@ -840,9 +920,13 @@ export function DesignWorkspace() {
       }
     }
 
-    setHarnessFrames(frames);
+    if (!anyStructureOrContentChanged) {
+      return;
+    }
+
+    setHarnessFrames(stabilizedFrames);
     setHarnessPositions((prev) =>
-      computeHarnessFramePositions(frames, prev, manualHarnessPositionsRef.current)
+      computeHarnessFramePositions(stabilizedFrames, prev, manualHarnessPositionsRef.current)
     );
   }, []);
 
@@ -1127,6 +1211,7 @@ export function DesignWorkspace() {
       const anchorX = event.clientX - rect.left;
       const anchorY = event.clientY - rect.top;
 
+      cancelCameraAnimation();
       setInteractingDom(true);
       const prev = cameraRef.current;
       const delta = -event.deltaY;
@@ -1152,6 +1237,7 @@ export function DesignWorkspace() {
     };
 
     const startPinch = (t0: Touch, t1: Touch) => {
+      cancelCameraAnimation();
       const rect = el.getBoundingClientRect();
       const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
       const midX = (t0.clientX + t1.clientX) / 2 - rect.left;
@@ -1244,9 +1330,10 @@ export function DesignWorkspace() {
       el.removeEventListener('touchend', handleTouchEnd);
       el.removeEventListener('touchcancel', handleTouchEnd);
     };
-  }, [commitCamera, scheduleCameraFrame, setInteractingDom, viewMode]);
+  }, [cancelCameraAnimation, commitCamera, scheduleCameraFrame, setInteractingDom, viewMode]);
 
   const zoomAtCenter = (targetZoom: number) => {
+    cancelCameraAnimation();
     const el = viewportRef.current;
     const rect = el?.getBoundingClientRect();
     const cx = rect ? rect.width / 2 : 640;
@@ -1298,6 +1385,7 @@ export function DesignWorkspace() {
       camX: cameraRef.current.x,
       camY: cameraRef.current.y
     };
+    cancelCameraAnimation();
     setInteractingDom(true);
     setIsPanning(true);
   };
@@ -1408,6 +1496,7 @@ export function DesignWorkspace() {
       origX: pos.x,
       origY: pos.y
     };
+    cancelCameraAnimation();
     setInteractingDom(true);
     setDraggingId(id);
     viewportRef.current?.setPointerCapture(event.pointerId);
@@ -1695,17 +1784,19 @@ export function DesignWorkspace() {
   const openFeedbackCount = pendingFeedbackItems.length;
 
   const allSwitcherFrames = useMemo<SwitcherFrameItem[]>(() => {
-    const baseItems: SwitcherFrameItem[] = ARTBOARD_SPECS.map((spec) => ({
-      key: spec.id,
-      label: spec.title,
-      code: spec.code,
-      dimensions: spec.dimensions,
-      width: spec.width,
-      height: spec.height,
-      kind: spec.id,
-      hasHtml: spec.id === 'desktop' || spec.id === 'mobile' ? Boolean(canvasHtml) : true,
-      accentHex: tokens.accent
-    }));
+    const baseItems: SwitcherFrameItem[] = hasGeneratedCanvas
+      ? ARTBOARD_SPECS.map((spec) => ({
+          key: spec.id,
+          label: spec.title,
+          code: spec.code,
+          dimensions: spec.dimensions,
+          width: spec.width,
+          height: spec.height,
+          kind: spec.id,
+          hasHtml: spec.id === 'desktop' || spec.id === 'mobile' ? hasGeneratedCanvas : true,
+          accentHex: tokens.accent
+        }))
+      : [];
     const liveItems: SwitcherFrameItem[] = harnessFrames.map((frame, idx) => ({
       key: `harness:${frame.frameId}`,
       label: frame.label,
@@ -1731,7 +1822,7 @@ export function DesignWorkspace() {
       accentHex: tokens.accent
     }));
     return [...baseItems, ...liveItems, ...dupItems];
-  }, [canvasHtml, duplicatedFrames, harnessFrames, tokens.accent]);
+  }, [duplicatedFrames, harnessFrames, hasGeneratedCanvas, tokens.accent]);
 
   const selectedFrameIndex = useMemo(() => {
     if (!selectedFrameKey) return 0;
@@ -1905,10 +1996,10 @@ export function DesignWorkspace() {
   };
 
   const zoomPct = Math.round(camera.zoom * 100);
-  const gridSpacing = Math.max(12, 22 * camera.zoom);
-  const invScale = Math.min(3.5, Math.max(1, 1 / Math.max(camera.zoom, 0.25)));
-  const selectionRingPx = Math.max(1.5, Math.min(3, 2 / Math.max(camera.zoom, 0.25)));
+  const gridSpacing = Math.max(10, 22 * camera.zoom);
+  const selectionRingPx = Math.min(40, Math.max(1.5, 2 / Math.max(camera.zoom, MIN_CANVAS_ZOOM)));
   const isInteracting = isPanning || draggingId !== null;
+  const isCanvasEmpty = renderableFrames.length === 0;
   const frameVisibility = (idx: number) => idx < revealedCount;
 
   const iframeCulling = useMemo(() => {
@@ -2050,36 +2141,41 @@ export function DesignWorkspace() {
     onDelete?: () => void;
   }) => {
     const isSelected = selectedFrameKey === artboardKey;
-    const visualWidth = width * camera.zoom;
-    const stackChrome = visualWidth < 360;
-    const showDimensions = visualWidth >= 230 || isSelected;
-    const showCode = visualWidth >= 155 || isSelected;
-    const chromeUnscaledWidth = Math.max(80, width / invScale);
+    const labelMetrics = computeFrameLabelMetrics(camera.zoom, width, isSelected);
     return (
       <div
-        className={`spatial-frame__chrome${stackChrome ? ' flex-col-reverse items-start gap-1.5' : ''}`}
+        className={`spatial-frame__chrome${labelMetrics.stackChrome ? ' flex-col-reverse items-start gap-1.5' : ''}`}
         style={{
-          bottom: `calc(100% + ${Math.round(9 * invScale)}px)`,
-          width: `${chromeUnscaledWidth}px`,
-          maxWidth: `${chromeUnscaledWidth}px`,
-          transform: `scale(${invScale})`
+          bottom: `calc(100% + ${Math.round(9 * labelMetrics.invScale)}px)`,
+          width: `${labelMetrics.chromeUnscaledWidth}px`,
+          maxWidth: `${labelMetrics.chromeUnscaledWidth}px`,
+          transform: `scale(${labelMetrics.invScale})`
         }}
       >
         <div
           className="spatial-frame__head w-full min-w-0 overflow-hidden"
           onPointerDown={(e) => handleArtboardHeaderPointerDown(artboardKey, e)}
+          title={title}
         >
-          {showCode ? <span className="mono spatial-frame__code shrink-0">{code}</span> : null}
-          <span className="spatial-frame__title min-w-0 truncate">{title}</span>
-          {showDimensions ? (
-            <span className="mono spatial-frame__dim tabular-nums shrink-0">{dimensions}</span>
-          ) : null}
-          {liveBadge && visualWidth >= 260 ? (
-            <span className="inline-flex items-center gap-1 font-mono text-[0.62rem] px-1.5 py-0.5 rounded-full bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0] shrink-0 whitespace-nowrap">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#15803d]" />
-              <span>{liveBadge}</span>
+          {labelMetrics.showCompactLabel ? (
+            <span className="mono spatial-frame__code leading-none truncate">
+              {code.match(/\d+/)?.[0] ?? title.slice(0, 2).toUpperCase()}
             </span>
-          ) : null}
+          ) : (
+            <>
+              {labelMetrics.showCode ? <span className="mono spatial-frame__code shrink-0">{code}</span> : null}
+              <span className="spatial-frame__title min-w-0 truncate">{title}</span>
+              {labelMetrics.showDimensions ? (
+                <span className="mono spatial-frame__dim tabular-nums shrink-0">{dimensions}</span>
+              ) : null}
+              {liveBadge && labelMetrics.showLiveBadge ? (
+                <span className="inline-flex items-center gap-1 font-mono text-[0.62rem] px-1.5 py-0.5 rounded-full bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0] shrink-0 whitespace-nowrap">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#15803d]" />
+                  <span>{liveBadge}</span>
+                </span>
+              ) : null}
+            </>
+          )}
         </div>
 
         {isSelected ? (
@@ -2172,7 +2268,7 @@ export function DesignWorkspace() {
         <div className="flex items-center justify-between gap-2 px-2.5 sm:px-4 md:px-5 py-1.5 min-h-[52px]">
           <button
             type="button"
-            className="inline-flex items-center justify-center w-11 h-11 md:w-auto md:px-3.5 md:gap-1.5 rounded-full border border-[#e5e7eb] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition shrink-0 whitespace-nowrap"
+            className="canvas-interactive inline-flex items-center justify-center w-11 h-11 md:w-auto md:px-3.5 md:gap-1.5 rounded-full border border-[#e5e7eb] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] hover:shadow-sm shrink-0 whitespace-nowrap"
             onClick={() => {
               if (currentPrd && currentPrd.id !== 'sample') {
                 navigate(`/editor?id=${currentPrd.id}`);
@@ -2192,7 +2288,7 @@ export function DesignWorkspace() {
             <button
               ref={selectorBtnRef}
               type="button"
-              className="flex w-full items-center justify-between gap-1.5 px-3 min-h-[44px] rounded-full border border-[#e5e7eb] bg-[#f8f9fb] text-xs font-medium text-[#171717] hover:border-[#4f46e5] transition min-w-0"
+              className="canvas-interactive flex w-full items-center justify-between gap-1.5 px-3 min-h-[44px] rounded-full border border-[#e5e7eb] bg-[#f8f9fb] text-xs font-medium text-[#171717] hover:border-[#4f46e5] hover:bg-white hover:shadow-sm min-w-0"
               onClick={() => {
                 setSelectorOpen((prev) => !prev);
                 setExportMenuOpen(false);
@@ -2272,7 +2368,7 @@ export function DesignWorkspace() {
           {/* Mobile Menu Trigger (opens bottom sheet via createPortal) */}
           <button
             type="button"
-            className="md:hidden inline-flex items-center justify-center w-11 h-11 rounded-full border border-[#e5e7eb] bg-white text-[#171717] hover:border-[#4f46e5] transition shrink-0"
+            className="canvas-interactive md:hidden inline-flex items-center justify-center w-11 h-11 rounded-full border border-[#e5e7eb] bg-white text-[#171717] hover:border-[#4f46e5] hover:shadow-sm shrink-0"
             onClick={() => {
               setSelectorOpen(false);
               setExportMenuOpen(false);
@@ -2289,11 +2385,11 @@ export function DesignWorkspace() {
             {!canvasHtml ? (
               <button
                 type="button"
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4f46e5] transition disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="canvas-cta-primary inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-full bg-[#171717] text-white text-xs font-medium hover:bg-[#4f46e5] disabled:opacity-50 whitespace-nowrap shrink-0"
                 disabled={canvasLoading}
                 onClick={() => handleGenerateDesign()}
               >
-                <Sparkles size={13} aria-hidden="true" />
+                <Sparkles size={13} className="shrink-0" aria-hidden="true" />
                 <span className="hidden xl:inline">Bangun Desain dari PRD</span>
                 <span className="xl:hidden">Bangun Desain</span>
               </button>
@@ -2302,7 +2398,7 @@ export function DesignWorkspace() {
             {isAuthenticatedUser && livePrdId ? (
               <button
                 type="button"
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full border border-[#e5e7eb] bg-white text-xs font-medium text-[#171717] hover:border-[#4f46e5] transition whitespace-nowrap shrink-0 disabled:opacity-55"
+                className="canvas-interactive inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full border border-[#e5e7eb] bg-white text-xs font-medium text-[#171717] hover:border-[#4f46e5] hover:shadow-sm whitespace-nowrap shrink-0 disabled:opacity-55"
                 disabled={refreshingFrames}
                 onClick={() => void handleRefreshHarnessFrames()}
                 title="Refresh Frame"
@@ -2320,7 +2416,7 @@ export function DesignWorkspace() {
             {isDeveloperMode ? (
               <button
                 type="button"
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full border border-[#e5e7eb] bg-white text-xs font-medium text-[#171717] hover:border-[#4f46e5] transition whitespace-nowrap shrink-0 mode-inline-reveal"
+                className="canvas-interactive inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full border border-[#e5e7eb] bg-white text-xs font-medium text-[#171717] hover:border-[#4f46e5] hover:shadow-sm whitespace-nowrap shrink-0 mode-inline-reveal"
                 onClick={() => {
                   setExportMenuOpen(false);
                   setSelectorOpen(false);
@@ -2351,7 +2447,7 @@ export function DesignWorkspace() {
               <button
                 ref={exportBtnRef}
                 type="button"
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full border border-[#e5e7eb] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] transition whitespace-nowrap shrink-0"
+                className="canvas-interactive inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full border border-[#e5e7eb] bg-white text-xs font-medium text-[#171717] hover:border-[#171717] hover:shadow-sm whitespace-nowrap shrink-0"
                 onClick={() => {
                   setExportMenuOpen((prev) => !prev);
                   setSelectorOpen(false);
@@ -2672,6 +2768,70 @@ export function DesignWorkspace() {
               ['--sel-ring' as string]: `${selectionRingPx}px`
             }}
           >
+            {isCanvasEmpty ? (
+              <div
+                data-testid="canvas-empty-state"
+                className="w-[min(calc(100vw-2rem),32rem)]"
+                style={{ transform: 'translate(-50%, -50%)' }}
+              >
+                <div className="canvas-empty-card__inner rounded-3xl border border-[#e5e7eb] bg-white/95 backdrop-blur-md p-6 sm:p-8 text-center shadow-[0_18px_48px_rgba(15,23,42,0.08)]">
+                  <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#eef2ff] border border-[#c7d2fe] text-[#4338ca]">
+                    <Layers size={22} aria-hidden="true" />
+                  </div>
+                  <h2 className="font-serif text-2xl sm:text-[1.75rem] font-normal text-[#171717] tracking-[-0.015em] leading-tight">
+                    Kanvas masih kosong
+                  </h2>
+                  <p className="mt-2 text-sm text-[#525252] leading-relaxed">
+                    Buat desain otomatis dari PRD atau dorong frame langsung dari agen MCP.
+                  </p>
+
+                  {canvasLoading ? (
+                    <div className="mt-5 flex justify-center">
+                      <LatticeLoader
+                        grid={4}
+                        pattern="sweep"
+                        autoCycle
+                        cyclePatterns={['sweep', 'pulse']}
+                        shape="round"
+                        color="#4338ca"
+                        cellSize={5}
+                        gap={3}
+                        fontSize={12}
+                        label={LIVE_STAGES[stageIdx]}
+                      />
+                    </div>
+                  ) : (
+                    <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5">
+                      <button
+                        type="button"
+                        className="canvas-cta-primary inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-full bg-[#171717] text-white text-sm font-medium hover:bg-[#4f46e5] whitespace-nowrap shrink-0"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => void handleGenerateDesign()}
+                      >
+                        <Sparkles size={15} className="shrink-0" aria-hidden="true" />
+                        <span>Bangun Desain dari PRD</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="canvas-cta-secondary inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-full border border-[#e5e7eb] bg-white text-sm font-medium text-[#171717] hover:border-[#4f46e5] hover:text-[#4338ca] whitespace-nowrap shrink-0"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => {
+                          setExportMenuOpen(false);
+                          setSelectorOpen(false);
+                          setHarnessDialogOpen(true);
+                        }}
+                      >
+                        <Plug size={15} className="text-[#4f46e5] shrink-0" aria-hidden="true" />
+                        <span>Hubungkan Agen MCP</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : null}
+
+            {hasGeneratedCanvas ? (
+              <>
             {/* FRAME 01: Design Tokens & Components */}
             <article
               ref={(el) => setFrameNodeRef('tokens', el)}
@@ -2993,6 +3153,8 @@ export function DesignWorkspace() {
                 uxNotes={uxSummary.uxNotes}
               />
             </article>
+              </>
+            ) : null}
 
             {/* DYNAMIC HARNESS LIVE FRAMES */}
             {harnessFrames.map((frame, index) => {
@@ -3147,7 +3309,7 @@ export function DesignWorkspace() {
       {/* Bottom Floating Dock (measured dynamically for true auto-center & auto-fit) */}
       <div
         ref={bottomDockRef}
-        className="design-toolbar absolute bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-1.5rem)] max-w-md md:max-w-2xl flex flex-col gap-2 pointer-events-none"
+        className="design-toolbar design-toolbar--bottom absolute bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-1.5rem)] max-w-md md:max-w-2xl flex flex-col gap-2 pointer-events-none"
       >
         {/* Success notification after queuing revision for MCP Agent */}
         {mcpQueuedNotice ? (
@@ -3210,39 +3372,41 @@ export function DesignWorkspace() {
           </div>
         ) : null}
 
-        {/* Mobile Quick Frame Switcher + Zoom/Fit Row (fits cleanly at 360px) */}
+        {/* Mobile Quick Frame Switcher (hidden when empty) + Floating Zoom/Center Pill */}
         {viewMode === 'canvas' ? (
-          <div className="flex md:hidden items-center justify-between gap-2 pointer-events-auto">
-            <button
-              type="button"
-              onClick={() => setSwitcherOpen(true)}
-              className="inline-flex items-center gap-1 min-h-[44px] px-3 rounded-full bg-white/95 backdrop-blur-md border border-[#e5e7eb] shadow-[0_8px_22px_rgba(15,23,42,0.08)] text-xs font-medium text-[#171717] hover:border-[#4f46e5] transition whitespace-nowrap shrink-0"
-              aria-label="Pilih frame kanvas"
-            >
-              <Layers size={14} className="text-[#4f46e5] shrink-0" aria-hidden="true" />
-              <span className="font-mono tabular-nums text-[11px]">
-                {selectedFrameIndex > 0 ? `${selectedFrameIndex}/${allSwitcherFrames.length}` : `${allSwitcherFrames.length} Frame`}
-              </span>
-              <ChevronDown size={13} className="text-[#64748b] shrink-0" aria-hidden="true" />
-            </button>
+          <div className={`flex md:hidden items-center ${isCanvasEmpty ? 'justify-end' : 'justify-between'} gap-2 pointer-events-auto`}>
+            {!isCanvasEmpty ? (
+              <button
+                type="button"
+                onClick={() => setSwitcherOpen(true)}
+                className="canvas-interactive canvas-pill-enter inline-flex items-center gap-1 min-h-[44px] px-3 rounded-full bg-white/95 backdrop-blur-md border border-[#e5e7eb] shadow-[0_8px_22px_rgba(15,23,42,0.08)] text-xs font-medium text-[#171717] hover:border-[#4f46e5] hover:shadow-md whitespace-nowrap shrink-0"
+                aria-label="Pilih frame kanvas"
+              >
+                <Layers size={14} className="text-[#4f46e5] shrink-0" aria-hidden="true" />
+                <span className="font-mono tabular-nums text-[11px]">
+                  {selectedFrameIndex > 0 ? `${selectedFrameIndex}/${allSwitcherFrames.length}` : `${allSwitcherFrames.length} Frame`}
+                </span>
+                <ChevronDown size={13} className="text-[#64748b] shrink-0" aria-hidden="true" />
+              </button>
+            ) : null}
 
             <div
-              className="inline-flex items-center gap-0.5 px-1 rounded-full bg-white/95 backdrop-blur-md border border-[#e5e7eb] shadow-[0_8px_22px_rgba(15,23,42,0.08)] shrink-0"
+              className="spatial-zoom-pill canvas-pill-enter inline-flex items-center gap-0.5 px-1 rounded-full bg-white/95 backdrop-blur-md border border-[#e5e7eb] shadow-[0_8px_22px_rgba(15,23,42,0.08)] shrink-0"
               role="group"
               aria-label="Kontrol zoom canvas"
             >
               <button
                 type="button"
-                className="w-10 h-11 rounded-full hover:bg-[#f1f5f9] flex items-center justify-center text-[#171717] disabled:opacity-35 transition"
+                className="canvas-interactive w-11 h-11 rounded-full hover:bg-[#f1f5f9] flex items-center justify-center text-[#171717] disabled:opacity-35"
                 disabled={camera.zoom <= MIN_CANVAS_ZOOM}
-                onClick={() => zoomAtCenter(camera.zoom - 0.15)}
+                onClick={() => zoomAtCenter(stepCanvasZoom(cameraRef.current.zoom, 'out'))}
                 aria-label="Perkecil zoom"
               >
                 <Minus size={14} aria-hidden="true" />
               </button>
               <button
                 type="button"
-                className="font-mono tabular-nums text-[11px] h-11 min-w-[2.6rem] px-0.5 rounded-full hover:bg-[#f1f5f9] text-[#475569] hover:text-[#4f46e5] transition"
+                className="canvas-interactive font-mono tabular-nums text-[11px] h-11 min-w-[2.75rem] px-0.5 rounded-full hover:bg-[#f1f5f9] text-[#475569] hover:text-[#4f46e5]"
                 onClick={() => zoomAtCenter(1)}
                 title="Reset zoom 100%"
               >
@@ -3250,9 +3414,9 @@ export function DesignWorkspace() {
               </button>
               <button
                 type="button"
-                className="w-10 h-11 rounded-full hover:bg-[#f1f5f9] flex items-center justify-center text-[#171717] disabled:opacity-35 transition"
+                className="canvas-interactive w-11 h-11 rounded-full hover:bg-[#f1f5f9] flex items-center justify-center text-[#171717] disabled:opacity-35"
                 disabled={camera.zoom >= MAX_CANVAS_ZOOM}
-                onClick={() => zoomAtCenter(camera.zoom + 0.15)}
+                onClick={() => zoomAtCenter(stepCanvasZoom(cameraRef.current.zoom, 'in'))}
                 aria-label="Perbesar zoom"
               >
                 <Plus size={14} aria-hidden="true" />
@@ -3260,12 +3424,21 @@ export function DesignWorkspace() {
               <span className="h-4 w-[1px] bg-[#e5e7eb]" aria-hidden="true" />
               <button
                 type="button"
-                className="inline-flex items-center gap-1 h-11 px-2.5 rounded-full hover:bg-[#eef2ff] text-xs font-medium text-[#171717] transition whitespace-nowrap"
+                className="canvas-interactive inline-flex items-center gap-1 h-11 px-2.5 rounded-full hover:bg-[#eef2ff] text-xs font-medium text-[#171717] hover:text-[#4338ca] whitespace-nowrap"
                 onClick={() => fitCanvas(undefined, true)}
-                title="Paskan semua frame ke layar"
+                title={isCanvasEmpty ? 'Pusatkan kanvas ke tengah' : 'Paskan semua frame ke layar'}
               >
-                <Maximize2 size={12} aria-hidden="true" />
-                <span>Fit</span>
+                {isCanvasEmpty ? (
+                  <>
+                    <Crosshair size={12} aria-hidden="true" />
+                    <span>Pusatkan</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 size={12} aria-hidden="true" />
+                    <span>Fit</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -3383,33 +3556,35 @@ export function DesignWorkspace() {
             </button>
           </div>
 
-          {/* Desktop Inline Frame Switcher + Zoom & Fit Controls */}
+          {/* Desktop Inline Frame Switcher (hidden when empty) + Zoom & Center/Fit Controls */}
           {viewMode === 'canvas' ? (
             <div className="hidden md:flex items-center gap-1 shrink-0" role="group" aria-label="Kontrol zoom canvas desktop">
               <div className="h-5 w-[1px] bg-[#e5e7eb] mx-0.5 shrink-0" aria-hidden="true" />
+              {!isCanvasEmpty ? (
+                <button
+                  type="button"
+                  onClick={() => setSwitcherOpen(true)}
+                  className="canvas-interactive inline-flex items-center gap-1 h-11 px-2.5 rounded-full hover:bg-[#f1f5f9] text-xs font-medium text-[#171717] whitespace-nowrap"
+                  title="Daftar & navigasi frame"
+                >
+                  <Layers size={13} className="text-[#4f46e5]" aria-hidden="true" />
+                  <span className="font-mono tabular-nums text-[11px]">
+                    {selectedFrameIndex > 0 ? `${selectedFrameIndex}/${allSwitcherFrames.length}` : `${allSwitcherFrames.length}`}
+                  </span>
+                </button>
+              ) : null}
               <button
                 type="button"
-                onClick={() => setSwitcherOpen(true)}
-                className="inline-flex items-center gap-1 h-10 px-2.5 rounded-full hover:bg-[#f1f5f9] text-xs font-medium text-[#171717] transition whitespace-nowrap"
-                title="Daftar & navigasi frame"
-              >
-                <Layers size={13} className="text-[#4f46e5]" aria-hidden="true" />
-                <span className="font-mono tabular-nums text-[11px]">
-                  {selectedFrameIndex > 0 ? `${selectedFrameIndex}/${allSwitcherFrames.length}` : `${allSwitcherFrames.length}`}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="w-9 h-10 rounded-full hover:bg-[#f1f5f9] flex items-center justify-center text-xs text-[#171717] disabled:opacity-35 transition"
+                className="canvas-interactive w-11 h-11 rounded-full hover:bg-[#f1f5f9] flex items-center justify-center text-xs text-[#171717] disabled:opacity-35"
                 disabled={camera.zoom <= MIN_CANVAS_ZOOM}
-                onClick={() => zoomAtCenter(camera.zoom - 0.15)}
+                onClick={() => zoomAtCenter(stepCanvasZoom(cameraRef.current.zoom, 'out'))}
                 aria-label="Perkecil zoom"
               >
                 <Minus size={13} aria-hidden="true" />
               </button>
               <button
                 type="button"
-                className="font-mono tabular-nums text-[11px] h-10 min-w-[3rem] px-1 rounded-full hover:bg-[#f1f5f9] text-[#475569] hover:text-[#4f46e5] transition"
+                className="canvas-interactive font-mono tabular-nums text-[11px] h-11 min-w-[3rem] px-1 rounded-full hover:bg-[#f1f5f9] text-[#475569] hover:text-[#4f46e5]"
                 onClick={() => zoomAtCenter(1)}
                 title="Reset zoom 100%"
               >
@@ -3417,21 +3592,30 @@ export function DesignWorkspace() {
               </button>
               <button
                 type="button"
-                className="w-9 h-10 rounded-full hover:bg-[#f1f5f9] flex items-center justify-center text-xs text-[#171717] disabled:opacity-35 transition"
+                className="canvas-interactive w-11 h-11 rounded-full hover:bg-[#f1f5f9] flex items-center justify-center text-xs text-[#171717] disabled:opacity-35"
                 disabled={camera.zoom >= MAX_CANVAS_ZOOM}
-                onClick={() => zoomAtCenter(camera.zoom + 0.15)}
+                onClick={() => zoomAtCenter(stepCanvasZoom(cameraRef.current.zoom, 'in'))}
                 aria-label="Perbesar zoom"
               >
                 <Plus size={13} aria-hidden="true" />
               </button>
               <button
                 type="button"
-                className="inline-flex items-center gap-1 h-10 px-3 rounded-full bg-[#f5f6f8] border border-[#e5e7eb] hover:border-[#171717] text-xs font-medium text-[#171717] transition whitespace-nowrap"
+                className="canvas-interactive inline-flex items-center gap-1 h-11 px-3 rounded-full bg-[#f5f6f8] border border-[#e5e7eb] hover:border-[#171717] hover:bg-white hover:shadow-sm text-xs font-medium text-[#171717] whitespace-nowrap"
                 onClick={() => fitCanvas(undefined, true)}
-                title="Paskan semua frame ke layar"
+                title={isCanvasEmpty ? 'Pusatkan kanvas ke tengah' : 'Paskan semua frame ke layar'}
               >
-                <Maximize2 size={12} aria-hidden="true" />
-                <span>Fit</span>
+                {isCanvasEmpty ? (
+                  <>
+                    <Crosshair size={12} aria-hidden="true" />
+                    <span>Pusatkan</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 size={12} aria-hidden="true" />
+                    <span>Fit</span>
+                  </>
+                )}
               </button>
             </div>
           ) : null}
