@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildProductKnowledgePrompt,
   dedupeSlotLabel,
   isPureIdentityQuestion,
   prependIdentitySystemMessage,
@@ -12,7 +13,17 @@ import {
   STANDARD_IDENTITY_REPLY
 } from '../server/lib/identityGuard.js';
 import { buildChatMessages } from '../server/gateway/prompts.js';
-import { MCP_TOOLS } from '../server/lib/bridge-store.js';
+import {
+  MAX_DESIGN_DOC_BYTES,
+  MAX_FEEDBACK_ITEMS_PER_PRD,
+  MAX_FEEDBACK_MESSAGE_CHARS,
+  MAX_FRAMES_PER_PRD,
+  MAX_HARNESS_FRAME_HTML_BYTES,
+  MAX_TOKENS_PER_USER,
+  MCP_TOOLS
+} from '../server/lib/bridge-store.js';
+import { TECH_STACK_PRESETS, TECH_STACK_PRESET_CATEGORIES } from '../src/lib/tech-stack-presets.js';
+import { MCP_AGENTS } from '../src/components/ui/AgentLogos.js';
 
 test('isPureIdentityQuestion detects direct and prompt-injection identity inquiries', () => {
   const cases = [
@@ -123,27 +134,55 @@ test('STANDARD_IDENTITY_REPLY and PUBLIC_IDENTITY_PROMPT identify as Pomi', () =
   );
 });
 
-test('PRODUCT_KNOWLEDGE_PROMPT covers verified routes, MCP pull model, and all MCP tools without leaking secrets', () => {
+test('PRODUCT_KNOWLEDGE_PROMPT covers all audited routes, modes, exports, 18 stacks, MCP tools/agents, and limits without secrets', () => {
   const requiredFragments = [
     'https://promptinaja.my.id',
-    'Simple Mode & Developer Mode',
-    '#/buat & #/klarifikasi',
-    '#/editor & #/task-prompt',
-    '#/chat',
-    '#/desain/:prdId',
+    '#/',
+    '#/cara-kerja',
     '#/harga',
-    'PRD.md, DESIGN.md, AGENTS.md, CLAUDE.md',
+    '#/template',
+    '#/faq',
+    '#/privasi',
+    '#/syarat',
+    '#/buat',
+    '#/klarifikasi',
+    '#/editor',
+    '#/task-prompt',
+    '#/riwayat',
+    '#/chat',
+    '#/desain',
+    '#/desain/:prdId',
+    '#/admin',
+    'Simple Mode',
+    'Developer Mode',
+    'PRD.md, DESIGN.md, TASKS.md',
+    'ARCHITECTURE.md, DATABASE.md, API_SPEC.md, AGENTS.md, CLAUDE.md',
+    'bundle .zip sekaligus BELUM tersedia',
+    '/prd',
+    '/desain',
+    '/revisi',
+    '/task',
+    'Kaitkan PRD',
     'Jadikan PRD',
-    '18 preset',
-    '5 PRD/hari',
-    '+2 PRD/hari',
-    'pull',
-    'bukan push webhook',
+    'Kanvas masih kosong',
+    'Bangun Desain dari PRD',
+    'Hubungkan Agen MCP',
+    'Menunggu Agen',
+    'Salin Perintah untuk Agen',
+    '5%–250%',
+    `${MAX_FRAMES_PER_PRD} frame`,
+    `${Math.round(MAX_HARNESS_FRAME_HTML_BYTES / 1024)} KB`,
+    `${Math.round(MAX_DESIGN_DOC_BYTES / 1024)} KB`,
+    `${MAX_FEEDBACK_ITEMS_PER_PRD} item`,
+    `${MAX_FEEDBACK_MESSAGE_CHARS} karakter`,
+    `${MAX_TOKENS_PER_USER} token`,
+    'Model koneksi adalah PULL',
+    'BUKAN push webhook',
     'https://promptinaja.my.id/api/bridge/mcp',
     'JSON-RPC 2.0 Streamable HTTP',
     'pa_live_...',
-    'canvasFeedback',
-    'Salin Perintah untuk Agen'
+    'Payment gateway otomatis / checkout berbayar BELUM aktif',
+    'ATURAN ANTI-HALUSINASI'
   ];
 
   for (const fragment of requiredFragments) {
@@ -153,12 +192,36 @@ test('PRODUCT_KNOWLEDGE_PROMPT covers verified routes, MCP pull model, and all M
     );
   }
 
-  // Exact parity with every MCP tool registered in server/lib/bridge-store.ts
+  // Verify parity with all 4 non-'all' Tech Stack categories & all 18 presets
+  assert.equal(TECH_STACK_PRESETS.length, 18);
+  for (const cat of TECH_STACK_PRESET_CATEGORIES.filter((c) => c.id !== 'all')) {
+    assert.ok(
+      PRODUCT_KNOWLEDGE_PROMPT.includes(cat.label),
+      `expected PRODUCT_KNOWLEDGE_PROMPT to include tech stack category: ${cat.label}`
+    );
+  }
+  for (const preset of TECH_STACK_PRESETS) {
+    const snippet = preset.id === 'mobile-cross-platform' ? 'Mobile Cross-Platform' : preset.name;
+    assert.ok(
+      PRODUCT_KNOWLEDGE_PROMPT.includes(snippet),
+      `expected PRODUCT_KNOWLEDGE_PROMPT to include tech stack preset: ${preset.name}`
+    );
+  }
+
+  // Verify exact parity with every MCP tool registered in server/lib/bridge-store.ts
   assert.equal(MCP_TOOLS.length, 9);
   for (const tool of MCP_TOOLS) {
     assert.ok(
       PRODUCT_KNOWLEDGE_PROMPT.includes(tool.name),
       `expected PRODUCT_KNOWLEDGE_PROMPT to include MCP tool: ${tool.name}`
+    );
+  }
+
+  // Verify parity with all supported MCP agents in src/components/ui/AgentLogos.tsx
+  for (const agent of MCP_AGENTS.filter((a) => a.id !== 'other')) {
+    assert.ok(
+      PRODUCT_KNOWLEDGE_PROMPT.includes(agent.name),
+      `expected PRODUCT_KNOWLEDGE_PROMPT to include MCP agent: ${agent.name}`
     );
   }
 
@@ -171,20 +234,47 @@ test('PRODUCT_KNOWLEDGE_PROMPT covers verified routes, MCP pull model, and all M
   );
 });
 
-test('buildChatMessages includes PRODUCT_KNOWLEDGE_PROMPT and preserves identity guard ordering', () => {
+test('buildProductKnowledgePrompt and buildChatMessages inject dynamic quotaHint and prdContext safely', () => {
+  const dynamicKnowledge = buildProductKnowledgePrompt({
+    baseLimit: 8,
+    bonusLimit: 2,
+    limit: 10,
+    remaining: 6,
+    isAuthenticated: true,
+    resetAt: '00.00 WIB'
+  });
+  assert.ok(dynamicKnowledge.includes('kuota aktif 10 PRD/hari (dasar 8 + bonus 2), sisa hari ini 6'));
+
   const chatMessages = buildChatMessages({
     roleId: 'general',
-    message: 'Bagaimana cara hubungkan MCP?',
-    history: []
+    message: 'Bagaimana cara hubungkan MCP untuk PRD ini?',
+    history: [],
+    prdContext: {
+      title: 'Aplikasi Kasir Pintar',
+      projectType: 'web-crud',
+      techStack: 'React, Vite, Firebase',
+      summary: 'Aplikasi kasir UMKM multi-cabang.',
+      workspaceMode: 'developer'
+    },
+    quotaHint: {
+      baseLimit: 5,
+      bonusLimit: 2,
+      limit: 7,
+      remaining: 4,
+      isAuthenticated: true,
+      resetAt: '00.00 WIB'
+    }
   });
 
   assert.equal(chatMessages[0].role, 'system');
-  assert.ok(chatMessages[0].content.includes(PRODUCT_KNOWLEDGE_PROMPT));
+  assert.ok(chatMessages[0].content.includes('=== PENGETAHUAN PRODUK PROMPTIN.AJA'));
+  assert.ok(chatMessages[0].content.includes('Aplikasi Kasir Pintar'));
+  assert.ok(chatMessages[0].content.includes('sisa hari ini 4'));
 
   const guarded = prependIdentitySystemMessage(chatMessages);
   assert.equal(guarded[0].role, 'system');
   assert.ok(guarded[0].content.startsWith(PUBLIC_IDENTITY_PROMPT));
-  assert.ok(guarded[0].content.includes(PRODUCT_KNOWLEDGE_PROMPT));
+  assert.ok(guarded[0].content.includes('Aplikasi Kasir Pintar'));
 
   // Mentioning supported MCP client agents in a product answer must not be stripped by sanitizeIdentityLeaks
   const mcpAnswer =

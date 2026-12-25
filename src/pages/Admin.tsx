@@ -25,6 +25,8 @@ import {
   X
 } from 'lucide-react';
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -34,13 +36,20 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
-import { AdminLogsTab } from '../components/admin/AdminLogsTab';
 import { AdminMcpTab } from '../components/admin/AdminMcpTab';
-import { AdminOverviewTab } from '../components/admin/AdminOverviewTab';
 import { AdminSystemTab } from '../components/admin/AdminSystemTab';
-import { AdminUsersTab } from '../components/admin/AdminUsersTab';
 import { AuthDialog } from '../components/AuthDialog';
 import { type AdminTrendMode } from '../components/AdminAnalytics';
+
+const AdminLogsTab = lazy(() =>
+  import('../components/admin/AdminLogsTab').then((m) => ({ default: m.AdminLogsTab }))
+);
+const AdminOverviewTab = lazy(() =>
+  import('../components/admin/AdminOverviewTab').then((m) => ({ default: m.AdminOverviewTab }))
+);
+const AdminUsersTab = lazy(() =>
+  import('../components/admin/AdminUsersTab').then((m) => ({ default: m.AdminUsersTab }))
+);
 import { AdminOutputConfigPanel } from '../components/AdminOutputConfigPanel';
 import { AdminSkillsPanel } from '../components/AdminSkillsPanel';
 import { AppFooter } from '../components/AppFooter';
@@ -962,25 +971,51 @@ export function Admin() {
   };
 
   const handleProviderBatchCreate = async (items: ProviderFormInput[]) => {
-    const created: ProviderDto[] = [];
-    let latestStorageMode: StorageMode | undefined;
+    const existingKeys = new Set(
+      providers.map((p) => `${p.baseUrl.trim().toLowerCase()}::${p.model.trim()}`)
+    );
+    const createdModels: string[] = [];
+    let firstError: string | null = null;
+
     for (const item of items) {
-      const res = await createAdminProvider(item);
-      if (res.provider) {
-        created.push(res.provider);
+      const dedupeKey = `${item.baseUrl.trim().toLowerCase()}::${item.model.trim()}`;
+      if (existingKeys.has(dedupeKey)) {
+        createdModels.push(item.model);
+        continue;
       }
-      if (res.storageMode) {
-        latestStorageMode = res.storageMode;
+      try {
+        const res = await createAdminProvider(item);
+        if (res.provider) {
+          existingKeys.add(dedupeKey);
+          createdModels.push(item.model);
+          setProviders((prev) => [...prev, res.provider!]);
+        }
+        if (res.storageMode) {
+          setStorageMode(res.storageMode);
+        }
+      } catch (error) {
+        if (!firstError) {
+          firstError =
+            error instanceof Error && error.message
+              ? error.message
+              : `Gagal menambahkan model ${item.model}.`;
+        }
       }
     }
-    if (created.length) {
-      setProviders((prev) => [...prev, ...created]);
-      showToast(`${created.length} provider model ditambahkan berurutan.`);
+
+    if (createdModels.length) {
+      if (firstError) {
+        showToast(
+          `${createdModels.length} dari ${items.length} provider berhasil ditambahkan; sisa model gagal.`,
+          'error'
+        );
+      } else {
+        showToast(`${createdModels.length} provider model ditambahkan berurutan.`);
+      }
+      void syncHealth();
     }
-    if (latestStorageMode) {
-      setStorageMode(latestStorageMode);
-    }
-    void syncHealth();
+
+    return { createdModels, firstError };
   };
 
   const handleSlotFieldChange = (
@@ -1336,44 +1371,52 @@ export function Admin() {
             aria-labelledby="tab-btn-overview"
             className="admin-tab-enter"
           >
-            <AdminOverviewTab
-              overview={overview}
-              overviewLoading={overviewLoading}
-              overviewError={overviewError}
-              onRefreshOverview={() => void loadOverview()}
-              providers={providers}
-              allLogs={logs}
-              filteredLogs={analyticsFilteredLogs}
-              quotaOverview={quotaOverview}
-              trendMode={trendMode}
-              onTrendModeChange={setTrendMode}
-              providerFilter={providerFilter}
-              onProviderFilterChange={setProviderFilter}
-              kindFilter={kindFilter}
-              onKindFilterChange={setKindFilter}
-              onResetFilters={() => {
-                setProviderFilter('all');
-                setKindFilter('all');
-              }}
-              onTestFirstProvider={
-                providers[0]
-                  ? () => {
-                      void handleRunTest(providers[0]);
-                    }
-                  : undefined
+            <Suspense
+              fallback={
+                <div className="py-12 flex justify-center">
+                  <LatticeLoader grid={3} pattern="pulse" shape="round" color="#4338ca" label="Memuat ringkasan…" />
+                </div>
               }
-              onNavigateTab={(t) => setActiveTab(t)}
-              dailyLimitInput={dailyLimitInput}
-              savedDailyLimit={savedDailyLimit}
-              quotaMsg={quotaMsg}
-              quotaInvalid={quotaInvalid}
-              savingQuota={savingQuota}
-              onDailyLimitInputChange={(v) => {
-                setDailyLimitInput(v);
-                if (quotaInvalid) setQuotaInvalid(false);
-              }}
-              onSaveDailyLimit={handleQuotaSubmit}
-            />
+            >
+              <AdminOverviewTab
+                overview={overview}
+                overviewLoading={overviewLoading}
+                overviewError={overviewError}
+                onRefreshOverview={() => void loadOverview()}
+                providers={providers}
+                allLogs={logs}
+                filteredLogs={analyticsFilteredLogs}
+                quotaOverview={quotaOverview}
+                trendMode={trendMode}
+                onTrendModeChange={setTrendMode}
+                providerFilter={providerFilter}
+                onProviderFilterChange={setProviderFilter}
+                kindFilter={kindFilter}
+                onKindFilterChange={setKindFilter}
+                onResetFilters={() => {
+                  setProviderFilter('all');
+                  setKindFilter('all');
+                }}
+                onTestFirstProvider={
+                  providers[0]
+                    ? () => {
+                        void handleRunTest(providers[0]);
+                      }
+                    : undefined
+                }
+                onNavigateTab={(t) => setActiveTab(t)}
+                dailyLimitInput={dailyLimitInput}
+                savedDailyLimit={savedDailyLimit}
+                quotaMsg={quotaMsg}
+                quotaInvalid={quotaInvalid}
+                savingQuota={savingQuota}
+                onDailyLimitInputChange={(v) => {
+                  setDailyLimitInput(v);
+                  if (quotaInvalid) setQuotaInvalid(false);
+                }}
+                onSaveDailyLimit={handleQuotaSubmit}
+              />
+            </Suspense>
           </section>
         ) : null}
 
@@ -1386,14 +1429,22 @@ export function Admin() {
             aria-labelledby="tab-btn-users"
             className="admin-tab-enter"
           >
-            <AdminUsersTab
-              users={usersList}
-              loading={usersLoading}
-              error={usersError}
-              authUsersLoaded={usersMeta.authUsersLoaded}
-              firestoreConnected={usersMeta.firestoreConnected}
-              onRefresh={() => void loadUsers()}
-            />
+            <Suspense
+              fallback={
+                <div className="py-12 flex justify-center">
+                  <LatticeLoader grid={3} pattern="pulse" shape="round" color="#4338ca" label="Memuat pengguna…" />
+                </div>
+              }
+            >
+              <AdminUsersTab
+                users={usersList}
+                loading={usersLoading}
+                error={usersError}
+                authUsersLoaded={usersMeta.authUsersLoaded}
+                firestoreConnected={usersMeta.firestoreConnected}
+                onRefresh={() => void loadUsers()}
+              />
+            </Suspense>
           </section>
         ) : null}
         {/* TAB 3: PROVIDER AI & SLOT AI */}
@@ -2115,20 +2166,28 @@ export function Admin() {
             aria-labelledby="tab-btn-logs"
             className="admin-tab-enter"
           >
-            <AdminLogsTab
-              logs={logs}
-              loading={loading}
-              onRefresh={() => void loadAdminData()}
-              onTestProviderById={(providerId) => {
-                const prov = providers.find((p) => p.id === providerId);
-                if (prov) {
-                  void handleRunTest(prov);
-                } else {
-                  showToast('Provider tidak ditemukan di daftar saat ini.', 'error');
-                }
-              }}
-              pendingTests={pendingTests}
-            />
+            <Suspense
+              fallback={
+                <div className="py-12 flex justify-center">
+                  <LatticeLoader grid={3} pattern="pulse" shape="round" color="#4338ca" label="Memuat log AI…" />
+                </div>
+              }
+            >
+              <AdminLogsTab
+                logs={logs}
+                loading={loading}
+                onRefresh={() => void loadAdminData()}
+                onTestProviderById={(providerId) => {
+                  const prov = providers.find((p) => p.id === providerId);
+                  if (prov) {
+                    void handleRunTest(prov);
+                  } else {
+                    showToast('Provider tidak ditemukan di daftar saat ini.', 'error');
+                  }
+                }}
+                pendingTests={pendingTests}
+              />
+            </Suspense>
           </section>
         ) : null}
 

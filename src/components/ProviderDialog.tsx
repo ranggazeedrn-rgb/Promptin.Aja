@@ -5,12 +5,17 @@ import { buildProviderNameForModel, filterModelIds } from '../lib/model-import';
 import { fetchAdminProviderModels } from '../services/api';
 import type { ProviderDto, ProviderFormInput } from '../types';
 
+export interface ProviderBatchResult {
+  createdModels: string[];
+  firstError?: string | null;
+}
+
 interface ProviderDialogProps {
   open: boolean;
   provider: ProviderDto | null;
   onClose: () => void;
   onSubmit: (payload: ProviderFormInput, existingId: string | null) => Promise<void>;
-  onCreateBatch?: (items: ProviderFormInput[]) => Promise<void>;
+  onCreateBatch?: (items: ProviderFormInput[]) => Promise<ProviderBatchResult | void>;
 }
 
 interface FieldErrors {
@@ -293,7 +298,19 @@ export function ProviderDialog({
         isActive,
         dailyLimit: limitNum
       }));
-      await onCreateBatch(payloads);
+      const result = await onCreateBatch(payloads);
+      if (result && result.firstError) {
+        const succeededSet = new Set(result.createdModels);
+        if (succeededSet.size > 0) {
+          setSelectedModels((prev) => prev.filter((item) => !succeededSet.has(item)));
+        }
+        setErrorMsg(
+          result.createdModels.length > 0
+            ? `${result.createdModels.length} model berhasil ditambahkan dan disimpan. Gagal pada sisa model: ${result.firstError}`
+            : result.firstError
+        );
+        return;
+      }
       setApiKey('');
       onClose();
     } catch (error) {

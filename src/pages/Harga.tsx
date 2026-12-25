@@ -7,6 +7,7 @@ import { AuthDialog } from '../components/AuthDialog';
 import { PixelCard } from '../components/ui/PixelCard';
 import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
+import { computeEffectiveBonusLimit } from '../lib/audit-helpers';
 
 export function Harga() {
   const { quota } = usePrdStore();
@@ -17,7 +18,7 @@ export function Harga() {
   const [prdCount, setPrdCount] = useState<number>(5);
 
   const baseLimit = quota.baseLimit ?? 5;
-  const bonusLimit = quota.bonusLimit && quota.bonusLimit > 0 ? quota.bonusLimit : 2;
+  const bonusLimit = computeEffectiveBonusLimit(quota.bonusLimit);
   const registeredTotal = baseLimit + bonusLimit;
 
   const isLoggedIn = Boolean(user && !user.isAnonymous);
@@ -55,10 +56,10 @@ export function Harga() {
             PAKET &amp; KUOTA
           </span>
           <h1 className="h-display pricing-hero__title">
-            Pilih ritme yang <em>tumbuh</em> bersamamu.
+            Kuota harian gratis untuk <em>menyusun</em> PRD.
           </h1>
           <p className="lede pricing-hero__lede">
-            Dari eksplorasi ide sesekali hingga kebutuhan pengembangan tim yang intensif, nikmati alur penyusunan spesifikasi produk yang transparan dan tanpa biaya tersembunyi.
+            Tamu mendapat {baseLimit} PRD/hari tanpa akun. Akun terdaftar mendapat total {registeredTotal} PRD/hari beserta sinkronisasi cloud lintas perangkat; kuota direset pukul 00.00 WIB.
           </p>
         </section>
 
@@ -157,7 +158,12 @@ export function Harga() {
 
                 <div className="pricing-card__price-box">
                   <div className="pricing-card__price">
-                    Rp 0 <span style={{ fontSize: '1rem', fontWeight: 400, color: 'var(--indigo-deep)' }}>+{bonusLimit} PRD</span>
+                    Rp 0{' '}
+                    {bonusLimit > 0 ? (
+                      <span style={{ fontSize: '1rem', fontWeight: 400, color: 'var(--indigo-deep)' }}>
+                        +{bonusLimit} PRD
+                      </span>
+                    ) : null}
                   </div>
                   <span className="pricing-card__cycle">
                     Total <strong>{registeredTotal} PRD / hari</strong> · Gratis selamanya
@@ -170,7 +176,8 @@ export function Harga() {
                   <li>
                     <Check size={16} className="pricing-card__check pricing-card__check--highlight" aria-hidden="true" />
                     <span>
-                      <strong>{registeredTotal} PRD</strong> per hari (Bonus +{bonusLimit} PRD ekstra)
+                      <strong>{registeredTotal} PRD</strong> per hari
+                      {bonusLimit > 0 ? ` (Bonus +${bonusLimit} PRD ekstra)` : ''}
                     </span>
                   </li>
                   <li>
@@ -207,7 +214,7 @@ export function Harga() {
                           borderRadius: 'var(--radius-pill)'
                         }}
                       >
-                        STATUS: AKUN AKTIF (+{bonusLimit} PRD)
+                        {bonusLimit > 0 ? `STATUS: AKUN AKTIF (+${bonusLimit} PRD)` : 'STATUS: AKUN AKTIF'}
                       </div>
                       <Link className="btn btn--primary btn--block" to="/buat">
                         <span>Buat PRD Sekarang</span>
@@ -221,7 +228,9 @@ export function Harga() {
                       onClick={() => setAuthModalOpen(true)}
                     >
                       <Sparkles size={15} aria-hidden="true" />
-                      <span>Klaim +2 PRD Gratis</span>
+                      <span>
+                        {bonusLimit > 0 ? `Klaim +${bonusLimit} PRD Gratis` : 'Masuk Akun Gratis'}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -304,10 +313,10 @@ export function Harga() {
                 KALKULATOR ESTIMASI
               </span>
               <h2 className="h-display pricing-calc-header__title">
-                Hitung ritme kuota <em>idealmu.</em>
+                Perkirakan kebutuhan <em>PRD</em> harianmu.
               </h2>
               <p className="pricing-calc-header__copy">
-                Geser perkiraan jumlah PRD yang ingin kamu rancang untuk melihat opsi paket yang paling pas bagi alur kerjamu.
+                Geser jumlah PRD yang kamu rencanakan untuk melihat paket yang mencukupi kuota harianmu (direset pukul 00.00 WIB).
               </p>
             </div>
 
@@ -372,7 +381,9 @@ export function Harga() {
                   {recommendedTier === 'guest'
                     ? 'REKOMENDASI: TAMU (GRATIS)'
                     : recommendedTier === 'registered'
-                    ? 'REKOMENDASI: AKUN TERDAFTAR (GRATIS +2 PRD)'
+                    ? bonusLimit > 0
+                      ? `REKOMENDASI: AKUN TERDAFTAR (GRATIS +${bonusLimit} PRD)`
+                      : 'REKOMENDASI: AKUN TERDAFTAR (GRATIS)'
                     : 'REKOMENDASI: TIM & CUSTOM'}
                 </span>
 
@@ -424,7 +435,9 @@ export function Harga() {
                       onClick={() => setAuthModalOpen(true)}
                     >
                       <Sparkles size={15} aria-hidden="true" />
-                      <span>Klaim +2 Kuota Gratis</span>
+                      <span>
+                        {bonusLimit > 0 ? `Klaim +${bonusLimit} Kuota Gratis` : 'Masuk Akun Gratis'}
+                      </span>
                     </button>
                   ))}
                 {recommendedTier === 'custom' && (

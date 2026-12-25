@@ -1,11 +1,15 @@
 import { ArrowRight, Check, Code2, FileText, Layers, Palette } from 'lucide-react';
-import { useRef, type CSSProperties } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import { Footer } from '../components/Footer';
 import { AgentRelay } from '../components/ui/AgentRelay';
-import { Globe, type GlobeArc, type GlobeMarker } from '../components/ui/cobe-globe';
+import type { GlobeArc, GlobeMarker } from '../components/ui/cobe-globe';
 import { PixelCard } from '../components/ui/PixelCard';
 import { useReveal } from '../hooks/useReveal';
+
+const LazyGlobe = lazy(() =>
+  import('../components/ui/cobe-globe').then((m) => ({ default: m.Globe }))
+);
 
 const HERO_HORIZON_MARKERS: GlobeMarker[] = [
   { id: 'jakarta', location: [-6.2088, 106.8456], size: 0.055 },
@@ -79,7 +83,54 @@ const BLUEPRINT_DELIVERABLES: BlueprintDeliverable[] = [
 
 export function Landing() {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const horizonRef = useRef<HTMLDivElement | null>(null);
+  const [globeReady, setGlobeReady] = useState(false);
   useReveal(rootRef, []);
+
+  useEffect(() => {
+    const el = horizonRef.current;
+    if (!el || typeof window === 'undefined') {
+      setGlobeReady(true);
+      return;
+    }
+
+    let cancelled = false;
+    let idleTimer: number | null = null;
+    const activate = () => {
+      if (!cancelled) setGlobeReady(true);
+    };
+
+    const scheduleIdle = () => {
+      if (idleTimer !== null) return;
+      idleTimer = window.setTimeout(activate, 120);
+    };
+
+    if ('IntersectionObserver' in window) {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            observer.disconnect();
+            scheduleIdle();
+          }
+        },
+        { rootMargin: '120px' }
+      );
+      observer.observe(el);
+      const fallbackTimer = window.setTimeout(activate, 450);
+      return () => {
+        cancelled = true;
+        observer.disconnect();
+        if (idleTimer !== null) window.clearTimeout(idleTimer);
+        window.clearTimeout(fallbackTimer);
+      };
+    }
+
+    scheduleIdle();
+    return () => {
+      cancelled = true;
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+    };
+  }, []);
 
   return (
     <div className="landing" ref={rootRef}>
@@ -136,19 +187,25 @@ export function Landing() {
           </Link>
         </div>
 
-        <div className="hero__horizon-stage" aria-hidden="true">
+        <div className="hero__horizon-stage" ref={horizonRef} aria-hidden="true">
           <div className="hero__horizon-dome w-[780px] sm:w-[1160px] lg:w-[1440px] max-w-none opacity-[0.72]">
-            <Globe
-              markers={HERO_HORIZON_MARKERS}
-              arcs={HERO_HORIZON_ARCS}
-              dark={0}
-              mapBrightness={9}
-              opacity={0.85}
-              speed={0.0018}
-              showLabels={false}
-              interactive={false}
-              showAura={false}
-            />
+            {globeReady ? (
+              <Suspense fallback={<div className="relative mx-auto aspect-square w-full" />}>
+                <LazyGlobe
+                  markers={HERO_HORIZON_MARKERS}
+                  arcs={HERO_HORIZON_ARCS}
+                  dark={0}
+                  mapBrightness={9}
+                  opacity={0.85}
+                  speed={0.0018}
+                  showLabels={false}
+                  interactive={false}
+                  showAura={false}
+                />
+              </Suspense>
+            ) : (
+              <div className="relative mx-auto aspect-square w-full" />
+            )}
           </div>
         </div>
         <div className="hero__horizon-fade" aria-hidden="true" />

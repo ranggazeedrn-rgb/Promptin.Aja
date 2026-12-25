@@ -1,5 +1,5 @@
 import { Check, Copy } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
@@ -16,6 +16,7 @@ import {
 } from '../components/TaskSubtasksList';
 import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
+import { buildTaskCodePreview, formatTaskDoneToast } from '../lib/audit-helpers';
 import { copyText } from '../lib/clipboard';
 import { buildSampleTaskPrompts, getSamplePrd } from '../lib/export-builders';
 import { PROJECT_TYPES } from '../lib/project-data';
@@ -72,15 +73,38 @@ export function TaskPrompt() {
   const [codeModalTask, setCodeModalTask] = useState<TaskPromptItem | null>(null);
   const [codeContent, setCodeContent] = useState('');
   const [loadingCode, setLoadingCode] = useState(false);
+  const codeTimerRef = useRef<number | null>(null);
+  const codeRequestIdRef = useRef(0);
+
+  const clearCodePreviewTimer = () => {
+    if (codeTimerRef.current !== null) {
+      window.clearTimeout(codeTimerRef.current);
+      codeTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => clearCodePreviewTimer, []);
+
+  const closeCodeModal = () => {
+    clearCodePreviewTimer();
+    codeRequestIdRef.current += 1;
+    setLoadingCode(false);
+    setCodeModalTask(null);
+  };
 
   const handlePreviewCode = (task: TaskPromptItem) => {
+    clearCodePreviewTimer();
+    const requestId = ++codeRequestIdRef.current;
     setCodeModalTask(task);
     setLoadingCode(true);
     setCodeContent('');
-    window.setTimeout(() => {
-      setCodeContent(`// Pratinjau Kode AI untuk Task ${task.num}: ${task.title}\n// Dihasilkan dari PRD: ${prd?.title || 'Proyek'}\n\nimport React, { useState } from 'react';\n\nexport function TaskComponent_${task.n}() {\n  const [isCompleted, setIsCompleted] = useState(false);\n\n  return (\n    <div className="p-6 bg-white rounded-2xl shadow-sm border border-gray-200">\n      <h3 className="text-xl font-bold text-gray-900">${task.title}</h3>\n      <p className="text-sm text-gray-600 mt-2">${task.text.slice(0, 140)}...</p>\n      <div className="mt-4 flex gap-3">\n        <button\n          onClick={() => setIsCompleted(!isCompleted)}\n          className="px-4 py-2 bg-indigo-600 text-white rounded-xl text-sm font-medium hover:bg-indigo-700 transition"\n        >\n          {isCompleted ? 'Selesai' : 'Kerjakan Task'}\n        </button>\n      </div>\n    </div>\n  );\n}\n`);
+    const currentPrdTitle = prd?.title;
+    codeTimerRef.current = window.setTimeout(() => {
+      codeTimerRef.current = null;
+      if (codeRequestIdRef.current !== requestId) return;
+      setCodeContent(buildTaskCodePreview(task, currentPrdTitle));
       setLoadingCode(false);
-    }, 500);
+    }, 350);
   };
 
   const prd = isSample ? getSamplePrd() : queryId ? findPrd(queryId) : null;
@@ -359,7 +383,7 @@ export function TaskPrompt() {
     setChecklist(next);
     saveChecklist(prdStorageKey, next);
     if (checked) {
-      showToast(`Task ${taskNum} ditandai selesai. Lanjut ke task berikutnya!`);
+      showToast(formatTaskDoneToast(taskNum, tasks.map((item) => item.n), next));
     }
   };
 
@@ -687,22 +711,23 @@ export function TaskPrompt() {
 
         <Dialog
           open={Boolean(codeModalTask)}
-          onClose={() => setCodeModalTask(null)}
-          eyebrow="PRATINJAU KODE AI"
-          title={codeModalTask ? `Kode: ${codeModalTask.title}` : 'Pratinjau Kode'}
+          onClose={closeCodeModal}
+          eyebrow="CONTOH KERANGKA ILUSTRATIF"
+          title={codeModalTask ? `Contoh Kerangka: ${codeModalTask.title}` : 'Contoh Kerangka Kode'}
           footer={
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', width: '100%' }}>
-              <button className="btn btn--ghost btn--sm" type="button" onClick={() => setCodeModalTask(null)}>
+              <button className="btn btn--ghost btn--sm" type="button" onClick={closeCodeModal}>
                 Tutup
               </button>
               <button
                 className="btn btn--primary btn--sm"
                 type="button"
+                disabled={loadingCode || !codeContent}
                 onClick={() => {
-                  copyText(codeContent).then(() => showToast('Kode disalin ke papan klip.'));
+                  copyText(codeContent).then(() => showToast('Contoh kerangka disalin ke papan klip.'));
                 }}
               >
-                Salin Kode
+                Salin Kerangka
               </button>
             </div>
           }
@@ -718,13 +743,18 @@ export function TaskPrompt() {
                   cellSize={5}
                   gap={2}
                   fontSize={13}
-                  label="Menyusun pratinjau kode implementasi..."
+                  label="Menyiapkan contoh kerangka ilustratif…"
                 />
               </div>
             ) : (
-              <pre className="export-preview" tabIndex={0}>
-                {codeContent}
-              </pre>
+              <>
+                <p className="text-xs leading-relaxed text-[#525252] mb-3">
+                  Ini adalah contoh kerangka komponen ilustratif untuk gambaran struktur UI, bukan kode produksi yang dibuat otomatis oleh AI.
+                </p>
+                <pre className="export-preview" tabIndex={0}>
+                  {codeContent}
+                </pre>
+              </>
             )}
           </div>
         </Dialog>

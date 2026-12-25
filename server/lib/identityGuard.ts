@@ -14,25 +14,11 @@ export const PUBLIC_IDENTITY_PROMPT = [
   '=== AKHIR IDENTITAS MUTLAK ==='
 ].join('\n');
 
-export const PRODUCT_KNOWLEDGE_PROMPT = [
-  '=== PENGETAHUAN PRODUK PROMPTIN.AJA ===',
-  '- Identitas: Promptin.Aja (https://promptinaja.my.id) adalah Hybrid AI Workspace berbahasa Indonesia (Simple Mode & Developer Mode) untuk alur vibe coding.',
-  '- Rute & fitur utama:',
-  '  • #/buat & #/klarifikasi: ide mentah → 6 pertanyaan klarifikasi → PRD 10 bagian terstruktur.',
-  '  • #/editor & #/task-prompt: sunting PRD, regenerate per bagian, ekspor PRD.md, DESIGN.md, AGENTS.md, CLAUDE.md, serta pecah menjadi Task Prompt berurutan.',
-  '  • #/chat: diskusi multi-turn dengan Pomi (5 peran & lampiran konteks PRD) + tombol "Jadikan PRD" untuk merangkum obrolan menjadi brief produk.',
-  '  • #/desain/:prdId: Live Design Canvas multi-frame (desktop, mobile, tablet, component, custom) yang default-nya kosong untuk PRD baru, bebas pan/zoom, dan mendukung revisi per frame atau semua frame.',
-  '  • #/harga: paket & kuota (tamu anonim pakai Firebase Anonymous Auth mendapat kuota dasar harian default 5 PRD/hari; user login mendapat bonus +2 PRD/hari & simpan cloud).',
-  '  • Tech Stack: 18 preset dalam 4 kategori (Web & SaaS, Backend & API, Mobile & Desktop, AI & Data) + opsi kustom.',
-  '- Cara kerja MCP Global (Harness Bridge):',
-  '  • Model koneksi MCP adalah pull (agen eksternal menarik konteks dari server, bukan push webhook otomatis dari browser ke komputer pengguna).',
-  '  • Endpoint: https://promptinaja.my.id/api/bridge/mcp (JSON-RPC 2.0 Streamable HTTP, autentikasi Bearer token format pa_live_... cakupan akun/global 1× setup).',
-  '  • Agen klien MCP yang didukung: OpenCode, Claude Code, Antigravity, Hermes Agent, Cursor, Windsurf, Cline / Roo Code, Codex CLI, Gemini CLI.',
-  '  • 9 tool MCP aktual: list_projects, get_project, get_project_blueprint, list_frames, list_canvas_feedback, push_canvas_frame, delete_canvas_frame, resolve_canvas_feedback, update_design_md.',
-  '  • Alur revisi Live Canvas ke agen eksternal: pengguna kirim revisi (mode "Agen MCP") → tersimpan di antrean canvasFeedback (status pending, targetFrameId atau all) → pengguna tekan "Salin Perintah untuk Agen" → agen memanggil list_canvas_feedback, menerapkan perubahan lewat push_canvas_frame, lalu menandai selesai via resolve_canvas_feedback.',
-  '- Aturan anti-halusinasi: jika ditanya detail internal Promptin.Aja yang tidak ada di ringkasan ini (mis. skema JSON internal yang belum disebutkan atau harga paket Pro final), jawab jujur bahwa detail tersebut tidak tersedia / belum diaktifkan — JANGAN mengarang contoh payload seolah-olah API resmi. Jaga jawaban tetap ringkas, jelas, dan berbahasa Indonesia natural.',
-  '=== AKHIR PENGETAHUAN PRODUK ==='
-].join('\n');
+export {
+  buildProductKnowledgePrompt,
+  PRODUCT_KNOWLEDGE_PROMPT,
+  type PublicQuotaHint
+} from './productKnowledge.js';
 
 export type PublicSlotKey = 'ringkas' | 'cepat' | 'standar' | 'arsitek' | 'frontier';
 

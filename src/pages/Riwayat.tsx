@@ -45,7 +45,8 @@ export function Riwayat() {
     );
   });
 
-  useReveal(rootRef, [filteredPrds.length, prdsLoaded]);
+  const filteredIdsKey = filteredPrds.map((p) => p.id).join(',');
+  useReveal(rootRef, [filteredIdsKey, searchQuery, typeFilter, prdsLoaded]);
 
   return (
     <div className="app-main" ref={rootRef}>

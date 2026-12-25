@@ -4,10 +4,10 @@ import { hashIp } from '../lib/crypto.js';
 import { todayKey } from '../lib/store.js';
 import { isVerifiedAdmin, type AuthenticatedRequest } from './auth.js';
 
-const RATE_WINDOW_MS = 60_000;
-const MAX_UID_REQ_PER_WINDOW = 12;
-const MAX_IP_REQ_PER_WINDOW = 20;
-const MAX_CONCURRENT_PER_KEY = 2;
+export const RATE_WINDOW_MS = 60_000;
+export const MAX_UID_REQ_PER_WINDOW = 12;
+export const MAX_IP_REQ_PER_WINDOW = 20;
+export const MAX_CONCURRENT_PER_KEY = 2;
 const MAX_TRACKED_KEYS = 5_000;
 
 const uidHits = new Map<string, number[]>();

@@ -5,6 +5,8 @@ import type { QuotaStatus } from '../types.js';
 import { isVerifiedAdmin, type AuthenticatedRequest } from './auth.js';
 import { getSafeClientIp } from './rate-limit.js';
 
+export const REGISTERED_DAILY_BONUS_PRD = 2;
+
 export async function getQuotaStatusForRequest(req: AuthenticatedRequest): Promise<QuotaStatus> {
   const isAdmin = isVerifiedAdmin(req.authUser);
   const uid = req.authUser?.uid || 'anon';
@@ -12,7 +14,7 @@ export async function getQuotaStatusForRequest(req: AuthenticatedRequest): Promi
   const snap = await getQuotaSnapshot(uid, ipHash);
   const isAuthenticated = Boolean(req.authUser && !req.authUser.isAnonymous);
   const baseLimit = isAdmin ? 999 : snap.limit;
-  const bonusLimit = isAdmin ? 0 : (isAuthenticated ? 2 : 0);
+  const bonusLimit = isAdmin ? 0 : (isAuthenticated ? REGISTERED_DAILY_BONUS_PRD : 0);
   const limit = baseLimit + bonusLimit;
   const remaining = isAdmin ? 999 : Math.max(0, limit - snap.used);
 
@@ -55,7 +57,7 @@ export async function consumeQuotaForRequest(
   const uid = req.authUser?.uid || 'anon';
   const ipHash = hashIp(getSafeClientIp(req));
   const isAuthenticated = Boolean(req.authUser && !req.authUser.isAnonymous);
-  const bonusLimit = isAuthenticated ? 2 : 0;
+  const bonusLimit = isAuthenticated ? REGISTERED_DAILY_BONUS_PRD : 0;
   const snap = await consumeQuotaEntry(uid, ipHash, bonusLimit);
   const baseLimit = snap.limit;
   const limit = baseLimit + bonusLimit;

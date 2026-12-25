@@ -1,56 +1,39 @@
-import { useState, useRef, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
 import { Dialog } from '../components/Dialog';
 import { useReveal } from '../hooks/useReveal';
 import { useToast } from '../hooks/useToast';
+import {
+  BUILTIN_SAMPLE_TEMPLATES,
+  loadCustomTemplatesFromStorage,
+  saveCustomTemplatesToStorage,
+  type LocalTemplateItem
+} from '../lib/audit-helpers';
 import { PROJECT_TYPE_ORDER, PROJECT_TYPES } from '../lib/project-data';
 import type { ProjectTypeId } from '../types';
 
-interface CommunityTemplate {
-  id: string;
-  title: string;
-  projectType: ProjectTypeId;
-  author: string;
-  desc: string;
-  tags: string[];
-}
-
-const INITIAL_COMMUNITY_TEMPLATES: CommunityTemplate[] = [
-  {
-    id: 'comm-1',
-    title: 'Sistem Manajemen Gudang & POS UMKM',
-    projectType: 'web-crud',
-    author: 'Rangga Z.',
-    desc: 'Aplikasi kasir dan stok barang real-time untuk toko kelontong dan UMKM dengan laporan laba rugi.',
-    tags: ['POS', 'Inventori', 'UMKM']
-  },
-  {
-    id: 'comm-2',
-    title: 'Aplikasi Reservasi Klinik & Telemedisin',
-    projectType: 'mobile-app',
-    author: 'Dr. Nadia',
-    desc: 'Booking jadwal dokter, konsultasi chat aman, dan rekam medis digital pasien klinik pratama.',
-    tags: ['Kesehatan', 'Booking', 'Mobile']
-  },
-  {
-    id: 'comm-3',
-    title: 'Landing Page SaaS AI Copywriting',
-    projectType: 'landing-page',
-    author: 'Fajar S.',
-    desc: 'Halaman pemasaran SaaS dengan pricing table interaktif, testimoni grid, dan demo generator.',
-    tags: ['SaaS', 'AI', 'Conversion']
-  }
-];
-
 export function Template() {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  useReveal(rootRef, []);
   const { showToast } = useToast();
 
   const [activeTab, setActiveTab] = useState<'official' | 'community'>('official');
-  const [communityList, setCommunityList] = useState<CommunityTemplate[]>(INITIAL_COMMUNITY_TEMPLATES);
+  const [customTemplates, setCustomTemplates] = useState<LocalTemplateItem[]>(() =>
+    typeof window !== 'undefined' ? loadCustomTemplatesFromStorage(window.localStorage) : []
+  );
+  const localCollection = useMemo(
+    () => [...customTemplates, ...BUILTIN_SAMPLE_TEMPLATES],
+    [customTemplates]
+  );
+
+  useReveal(rootRef, [activeTab, localCollection.length]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    saveCustomTemplatesToStorage(window.localStorage, customTemplates);
+  }, [customTemplates]);
+
   const [submitOpen, setSubmitOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newAuthor, setNewAuthor] = useState('');
@@ -66,27 +49,33 @@ export function Template() {
       showToast('Judul dan deskripsi template wajib diisi.');
       return;
     }
-    const item: CommunityTemplate = {
-      id: `comm-${Date.now()}`,
+    const item: LocalTemplateItem = {
+      id: `local-${Date.now()}`,
       title: newTitle.trim(),
       projectType: newType,
-      author: newAuthor.trim() || 'Kontributor Komunitas',
+      sourceLabel: newAuthor.trim() || 'Koleksi Lokal',
       desc: newDesc.trim(),
-      tags: newTags ? newTags.split(',').map((t) => t.trim()).filter(Boolean) : ['Komunitas']
+      tags: newTags ? newTags.split(',').map((t) => t.trim()).filter(Boolean) : ['Lokal'],
+      isCustom: true
     };
-    setCommunityList([item, ...communityList]);
+    const nextCustom = [item, ...customTemplates];
+    setCustomTemplates(nextCustom);
+    if (typeof window !== 'undefined') {
+      saveCustomTemplatesToStorage(window.localStorage, nextCustom);
+    }
+    setActiveTab('community');
     setSubmitOpen(false);
     setNewTitle('');
     setNewAuthor('');
     setNewDesc('');
     setNewTags('');
-    showToast('Template komunitas berhasil dibagikan!');
+    showToast('Template disimpan ke koleksi lokal perangkat ini.');
   };
 
   return (
     <div className="app-main" ref={rootRef}>
       <div className="app-wrap">
-        <AppTopline label="TEMPLATE & MARKETPLACE" meta={`${types.length + communityList.length} TEMPLATE`} />
+        <AppTopline label="TEMPLATE & KOLEKSI LOKAL" meta={`${types.length + localCollection.length} TEMPLATE`} />
         
         <div className="section-head section-head--actions" data-reveal>
           <div className="section-head__intro">
@@ -94,7 +83,7 @@ export function Template() {
               Mulai dari <em>titik</em> yang paling dekat.
             </h1>
             <p className="section-copy section-copy--left">
-              Pilih template resmi atau jelajahi marketplace template buatan komunitas pengembang untuk mempercepat penyusunan PRD.
+              Pilih template resmi atau gunakan koleksi draf template lokal yang tersimpan di perangkat ini untuk mempercepat penyusunan PRD.
             </p>
           </div>
           <button
@@ -102,7 +91,7 @@ export function Template() {
             className="btn btn--primary btn--sm section-head__cta"
             onClick={() => setSubmitOpen(true)}
           >
-            + Bagikan Template Komunitas
+            + Simpan Template Lokal
           </button>
         </div>
 
@@ -123,7 +112,7 @@ export function Template() {
             className={`analytics-seg-btn${activeTab === 'community' ? ' is-active' : ''}`}
             onClick={() => setActiveTab('community')}
           >
-            Marketplace Komunitas ({communityList.length})
+            Koleksi Lokal ({localCollection.length})
           </button>
         </div>
 
@@ -163,7 +152,7 @@ export function Template() {
           </div>
         ) : (
           <div className="template-grid tab-panel-enter">
-            {communityList.map((item, index) => {
+            {localCollection.map((item, index) => {
               const t = PROJECT_TYPES[item.projectType] || PROJECT_TYPES['web-crud'];
               return (
                 <div
@@ -175,9 +164,9 @@ export function Template() {
                   <span className="template-card__media">
                     <span className="template-card__bg" aria-hidden="true" />
                     <span className="template-card__ring" aria-hidden="true" />
-                    <span className="mono template-card__num">COM</span>
+                    <span className="mono template-card__num">{item.isCustom ? 'LKL' : 'DRF'}</span>
                     <span className="template-card__word" aria-hidden="true">
-                      COMMUNITY
+                      {item.isCustom ? 'LOKAL' : 'DRAF'}
                     </span>
                     <Link
                       className="template-card__pill"
@@ -188,7 +177,7 @@ export function Template() {
                   </span>
                   <span className="template-card__line line-draw" aria-hidden="true" />
                   <span className="template-card__meta">
-                    <span className="mono">Oleh {item.author}</span>
+                    <span className="mono">{item.sourceLabel}</span>
                     <span className="mono">{t.label}</span>
                   </span>
                   <span className="template-card__title">{item.title}</span>
@@ -209,10 +198,13 @@ export function Template() {
         <Dialog
           open={submitOpen}
           onClose={() => setSubmitOpen(false)}
-          eyebrow="MARKETPLACE KOMUNITAS"
-          title="Bagikan Template PRD Baru"
+          eyebrow="KOLEKSI LOKAL PERANGKAT"
+          title="Simpan Template PRD Lokal"
         >
           <form onSubmit={handleSubmitTemplate} className="dialog__body dialog-form" noValidate>
+            <p className="text-xs leading-relaxed text-[#525252] mb-4">
+              Tersimpan lokal di browser perangkat ini sebagai referensi pribadi (belum dipublikasikan ke pengguna lain).
+            </p>
             <div className="field" style={{ marginBottom: '1rem' }}>
               <label className="field__label" htmlFor="comm-title">Judul Template</label>
               <input
@@ -228,16 +220,16 @@ export function Template() {
               />
             </div>
             <div className="field" style={{ marginBottom: '1rem' }}>
-              <label className="field__label" htmlFor="comm-author">Nama Pembuat</label>
+              <label className="field__label" htmlFor="comm-author">Label Sumber / Catatan</label>
               <input
                 id="comm-author"
                 type="text"
                 name="author"
-                autoComplete="name"
+                autoComplete="off"
                 className="input"
                 value={newAuthor}
                 onChange={(e) => setNewAuthor(e.target.value)}
-                placeholder="Nama atau Tim Anda"
+                placeholder="Opsional, misal: Koleksi Pribadi"
               />
             </div>
             <div className="field" style={{ marginBottom: '1rem' }}>
@@ -264,7 +256,7 @@ export function Template() {
                 required
                 value={newDesc}
                 onChange={(e) => setNewDesc(e.target.value)}
-                placeholder="Jelaskan secara ringkas apa yang diselesaikan template ini..."
+                placeholder="Jelaskan secara ringkas apa yang diselesaikan template ini…"
               />
             </div>
             <div className="field" style={{ marginBottom: '1.25rem' }}>
@@ -285,7 +277,7 @@ export function Template() {
                 Batal
               </button>
               <button type="submit" className="btn btn--primary btn--sm">
-                Kirim & Publikasikan
+                Simpan ke Koleksi Lokal
               </button>
             </div>
           </form>

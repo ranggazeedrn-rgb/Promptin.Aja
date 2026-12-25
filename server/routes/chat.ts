@@ -241,7 +241,8 @@ chatRouter.post(
           customSystemInstruction,
           prdContext,
           skillContext: outputControl.promptSuffix,
-          thinkingMode
+          thinkingMode,
+          quotaHint: quota.status
         }),
         jsonMode: false,
         temperature: outputControl.temperature,

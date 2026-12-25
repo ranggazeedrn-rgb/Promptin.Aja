@@ -46,6 +46,10 @@ import { usePrdStore } from '../hooks/usePrdStore';
 import { useToast } from '../hooks/useToast';
 import { useWorkspaceMode } from '../hooks/useWorkspaceMode';
 import {
+  captureChatSessionSnapshot,
+  revertChatSessionAfterFailure
+} from '../lib/audit-helpers';
+import {
   deriveChatTitle,
   loadActiveChatIdFromStorage,
   loadChatSessionsFromStorage,
@@ -290,14 +294,32 @@ export function ChatAI() {
   }, [mobileDrawerOpen]);
 
   const [latticeState, setLatticeState] = useState<{
+    sessionId: string;
     status: LatticeStatus;
     elapsed?: number;
   } | null>(null);
+  const latticeTimerRef = useRef<number | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const threadRef = useRef<HTMLDivElement | null>(null);
   const launchedFromRouteRef = useRef(false);
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
+
+  const clearLatticeTimer = useCallback(() => {
+    if (latticeTimerRef.current !== null) {
+      window.clearTimeout(latticeTimerRef.current);
+      latticeTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearLatticeTimer, [clearLatticeTimer]);
+
+  useEffect(() => {
+    clearLatticeTimer();
+    setLatticeState((prev) => (prev && prev.sessionId !== activeSessionId ? null : prev));
+    setChatError(null);
+    setBriefError(null);
+  }, [activeSessionId, clearLatticeTimer]);
 
   const isPermanentUser = Boolean(user && !user.isAnonymous);
   const samplePrd = useMemo(() => getSamplePrd(), []);
@@ -457,6 +479,7 @@ export function ChatAI() {
         text: m.text
       }));
 
+      const sessionSnapshot = captureChatSessionSnapshot(targetSession);
       const optimisticMessages = [...targetSession.messages, userMsg];
       const nextTitle = deriveChatTitle(optimisticMessages, contextPrd?.title);
 
@@ -480,7 +503,8 @@ export function ChatAI() {
       setChatError(null);
       setSending(true);
       const startedAtMs = Date.now();
-      setLatticeState({ status: 'working' });
+      clearLatticeTimer();
+      setLatticeState({ sessionId: targetSessionId, status: 'working' });
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -542,9 +566,17 @@ export function ChatAI() {
         if (finalizedSession) {
           persistSessionIfCloud(finalizedSession);
         }
-        setLatticeState({ status: 'done', elapsed: Date.now() - startedAtMs });
-        window.setTimeout(() => {
-          setLatticeState((prev) => (prev?.status === 'done' ? null : prev));
+        clearLatticeTimer();
+        setLatticeState({
+          sessionId: targetSessionId,
+          status: 'done',
+          elapsed: Date.now() - startedAtMs
+        });
+        latticeTimerRef.current = window.setTimeout(() => {
+          latticeTimerRef.current = null;
+          setLatticeState((prev) =>
+            prev?.sessionId === targetSessionId && prev.status === 'done' ? null : prev
+          );
         }, 2600);
       } catch (error) {
         const isAbort =
@@ -553,14 +585,10 @@ export function ChatAI() {
             : error instanceof Error && error.name === 'AbortError';
 
         if (isAbort) {
+          clearLatticeTimer();
           setSessions((prev) =>
-            prev.map((s) =>
-              s.id === targetSessionId
-                ? {
-                    ...s,
-                    messages: s.messages.filter((item) => item.id !== userMsg.id)
-                  }
-                : s
+            sortChatSessions(
+              revertChatSessionAfterFailure(prev, targetSessionId, userMsg.id, sessionSnapshot)
             )
           );
           setDraft(instruction);
@@ -574,20 +602,26 @@ export function ChatAI() {
           error instanceof Error && error.message
             ? error.message
             : 'Pomi sedang sibuk. Coba lagi sebentar.';
+        clearLatticeTimer();
         setSessions((prev) =>
-          prev.map((s) =>
-            s.id === targetSessionId
-              ? {
-                  ...s,
-                  messages: s.messages.filter((item) => item.id !== userMsg.id)
-                }
-              : s
+          sortChatSessions(
+            revertChatSessionAfterFailure(prev, targetSessionId, userMsg.id, sessionSnapshot)
           )
         );
         setDraft(instruction);
         setPastedAttachments(attachments);
         setChatError(msg);
-        setLatticeState({ status: 'error', elapsed: Date.now() - startedAtMs });
+        setLatticeState({
+          sessionId: targetSessionId,
+          status: 'error',
+          elapsed: Date.now() - startedAtMs
+        });
+        latticeTimerRef.current = window.setTimeout(() => {
+          latticeTimerRef.current = null;
+          setLatticeState((prev) =>
+            prev?.sessionId === targetSessionId && prev.status === 'error' ? null : prev
+          );
+        }, 4500);
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
@@ -597,6 +631,7 @@ export function ChatAI() {
     },
     [
       activeSession,
+      clearLatticeTimer,
       findPrdById,
       persistSessionIfCloud,
       selectedSlotId,
@@ -1245,7 +1280,7 @@ export function ChatAI() {
                                   void handleBuildPrdBrief();
                                 }}
                               >
-                                <span>{buildingBrief ? 'Menyusun...' : 'Jadikan PRD'}</span>
+                                <span>{buildingBrief ? 'Menyusun…' : 'Jadikan PRD'}</span>
                                 <ArrowRight size={12} aria-hidden="true" />
                               </button>
                               <button
@@ -1276,7 +1311,7 @@ export function ChatAI() {
                     </article>
                   ))}
 
-                  {sending || latticeState ? (
+                  {sending || (latticeState && latticeState.sessionId === activeSession.id) ? (
                     <div className="chat-msg chat-msg--model chat-msg--loading" role="status">
                       <div className="chat-msg__editorial">
                         <div className="chat-msg__head">
@@ -1300,7 +1335,7 @@ export function ChatAI() {
                           fontSize={13}
                           status={sending ? 'working' : latticeState?.status ?? 'done'}
                           elapsed={sending ? undefined : latticeState?.elapsed}
-                          label={isThinkingMode ? 'Menganalisis lebih dalam...' : 'Berpikir...'}
+                          label={isThinkingMode ? 'Menganalisis lebih dalam…' : 'Berpikir…'}
                           doneLabel="Selesai dalam"
                           errorLabel="Gagal setelah"
                         />
@@ -1327,7 +1362,7 @@ export function ChatAI() {
                         cellSize={5}
                         gap={2}
                         fontSize={13}
-                        label="Menyusun brief PRD..."
+                        label="Menyusun brief PRD…"
                       />
                     </div>
                   ) : (
@@ -1389,8 +1424,8 @@ export function ChatAI() {
                   onStop={handleStopGeneration}
                   placeholder={
                     selectedPrd
-                      ? `Tanya Pomi tentang "${truncate(selectedPrd.title, 28)}"...`
-                      : 'Tanya Pomi, ketik @ untuk dokumen, atau / untuk perintah...'
+                      ? `Tanya Pomi tentang "${truncate(selectedPrd.title, 28)}"…`
+                      : 'Tanya Pomi, ketik @ untuk dokumen, atau / untuk perintah…'
                   }
                   sources={
                     (selectedPrd

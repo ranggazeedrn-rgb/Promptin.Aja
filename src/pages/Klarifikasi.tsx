@@ -6,6 +6,8 @@ import { ProcessingCard } from '../components/ProcessingCard';
 import { StatePanel } from '../components/StatePanel';
 import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
+import { useToast } from '../hooks/useToast';
+import { sanitizeClarifyAnswerUpdate } from '../lib/audit-helpers';
 import { cloneSections } from '../lib/export-builders';
 import { stripEmTags, truncate, uid } from '../lib/formatters';
 import { PROJECT_TYPES, QUESTIONS, QUICK_PICKS } from '../lib/project-data';
@@ -23,6 +25,7 @@ const PROCESSING_STEPS = [
 export function Klarifikasi() {
   const navigate = useNavigate();
   const { ensureAnonymous } = useAuth();
+  const { showToast } = useToast();
   const {
     draft,
     quota,
@@ -37,10 +40,12 @@ export function Klarifikasi() {
   const [phase, setPhase] = useState<'question' | 'processing' | 'failed'>('question');
   const [stepIdx, setStepIdx] = useState(0);
   const [generateError, setGenerateError] = useState('');
+  const [pendingSavePrd, setPendingSavePrd] = useState<PrdDocument | null>(null);
 
   const answerRef = useRef<HTMLTextAreaElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   const busyRef = useRef(false);
+  const pendingSavePrdRef = useRef<PrdDocument | null>(null);
 
   const type = draft
     ? PROJECT_TYPES[draft.projectType] ?? PROJECT_TYPES['web-crud']
@@ -80,7 +85,7 @@ export function Klarifikasi() {
                 Tulis idemu dulu, lalu <em>kami</em> tanyakan sisanya.
               </>
             }
-            copy="Halaman klarifikasi membutuhkan ide dan jenis proyek dari langkah sebelumnya. Tidak ada pertanyaan yang bisa ditampilkan sebelum itu."
+            copy="Halaman klarifikasi membutuhkan ide dan jenis proyek dari langkah sebelumnya. Belum ada pertanyaan untuk ditampilkan."
             actions={
               <>
                 <Link className="btn btn--primary" to="/buat">
@@ -100,75 +105,90 @@ export function Klarifikasi() {
 
   const startProcessing = async (finalDraft: DraftState) => {
     if (busyRef.current) return;
-    if (quota.remaining <= 0) {
-      setErrorMsg(
-        `Kuota generate hari ini habis, sisa 0 dari ${quota.limit}. Kuota direset pukul 00.00 WIB.`
-      );
+    setErrorMsg('');
+    setGenerateError('');
+
+    const existingPendingPrd = pendingSavePrdRef.current ?? pendingSavePrd;
+    if (!existingPendingPrd && quota.remaining <= 0) {
+      const exhaustedMessage = `Kuota generate harian habis (0 dari ${quota.limit}). Kuota direset pukul 00.00 WIB.`;
+      setErrorMsg(exhaustedMessage);
+      setGenerateError(exhaustedMessage);
+      showToast(exhaustedMessage, 'error');
       return;
     }
 
     busyRef.current = true;
     setPhase('processing');
-    setStepIdx(0);
-    setGenerateError('');
+    setStepIdx(existingPendingPrd ? PROCESSING_STEPS.length - 1 : 0);
 
     try {
       await ensureAnonymous();
-      const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
-      const res = await requestGeneratePrd({
-        idea: finalDraft.idea,
-        projectType: finalDraft.projectType,
-        answers: finalDraft.answers || {},
-        slotId: activeSlotId
-      });
+      let prdToSave = existingPendingPrd;
 
-      const now = new Date().toISOString();
-      const generated = res.prd;
-      const cleanTechStack =
-        typeof finalDraft.techStack === 'string'
-          ? finalDraft.techStack.replace(/\s+/g, ' ').trim().slice(0, 240)
-          : '';
-      const prd: PrdDocument = {
-        id: uid('prd'),
-        title: generated.title,
-        projectType: generated.projectType,
-        idea: generated.idea,
-        ...(cleanTechStack ? { techStack: cleanTechStack } : {}),
-        answers: generated.answers || {},
-        skipped: finalDraft.skipped || {},
-        sections: generated.sections,
-        currentVersion: 1,
-        versions: [
-          {
-            n: 1,
-            label: 'Versi 1',
-            note: 'PRD pertama dari ide dan klarifikasi',
-            createdAt: now,
-            sections: cloneSections(generated.sections)
-          }
-        ],
-        createdAt: now,
-        updatedAt: now,
-        versionsLoaded: true
-      };
+      if (!prdToSave) {
+        const activeSlotId = localStorage.getItem('promptin_active_model_slot') || undefined;
+        const res = await requestGeneratePrd({
+          idea: finalDraft.idea,
+          projectType: finalDraft.projectType,
+          answers: finalDraft.answers || {},
+          slotId: activeSlotId
+        });
 
-      await saveNewPrdToFirestore(prd);
-      upsertPrd(prd);
-      if (res.quota) {
-        setQuotaFromServer(res.quota);
+        if (res.quota) {
+          setQuotaFromServer(res.quota);
+        }
+
+        const now = new Date().toISOString();
+        const generated = res.prd;
+        const cleanTechStack =
+          typeof finalDraft.techStack === 'string'
+            ? finalDraft.techStack.replace(/\s+/g, ' ').trim().slice(0, 240)
+            : '';
+        prdToSave = {
+          id: uid('prd'),
+          title: generated.title,
+          projectType: generated.projectType,
+          idea: generated.idea,
+          ...(cleanTechStack ? { techStack: cleanTechStack } : {}),
+          answers: generated.answers || {},
+          skipped: finalDraft.skipped || {},
+          sections: generated.sections,
+          currentVersion: 1,
+          versions: [
+            {
+              n: 1,
+              label: 'Versi 1',
+              note: 'PRD pertama dari ide dan klarifikasi',
+              createdAt: now,
+              sections: cloneSections(generated.sections)
+            }
+          ],
+          createdAt: now,
+          updatedAt: now,
+          versionsLoaded: true
+        };
+
+        pendingSavePrdRef.current = prdToSave;
+        setPendingSavePrd(prdToSave);
       }
+
+      await saveNewPrdToFirestore(prdToSave);
+      upsertPrd(prdToSave);
+      pendingSavePrdRef.current = null;
+      setPendingSavePrd(null);
       clearDraft();
-      navigate(`/editor?id=${encodeURIComponent(prd.id)}`);
+      navigate(`/editor?id=${encodeURIComponent(prdToSave.id)}`);
     } catch (error) {
       if (error instanceof ApiError && error.data?.quota) {
         setQuotaFromServer(error.data.quota);
       }
-      setGenerateError(
+      const message =
         error instanceof Error && error.message
           ? error.message
-          : 'Server sedang sibuk, coba lagi sebentar.'
-      );
+          : 'Server sedang sibuk. Coba lagi sebentar lagi.';
+      setGenerateError(message);
       setPhase('failed');
+      showToast(message, 'error');
     } finally {
       busyRef.current = false;
     }
@@ -200,6 +220,7 @@ export function Klarifikasi() {
   }
 
   if (phase === 'failed') {
+    const quotaDepletedWithoutSave = quota.remaining <= 0 && !pendingSavePrd;
     return (
       <div className="app-main">
         <div className="app-wrap app-wrap--narrow">
@@ -211,22 +232,32 @@ export function Klarifikasi() {
                 PRD belum berhasil <em>disusun.</em>
               </>
             }
-            copy={generateError || 'Server sedang sibuk, coba lagi sebentar.'}
+            copy={generateError || 'Server sedang sibuk. Coba lagi sebentar lagi.'}
             actions={
               <>
-                <button
-                  className="btn btn--primary"
-                  type="button"
-                  onClick={() => {
-                    void startProcessing(draft);
-                  }}
-                >
-                  Coba lagi
-                </button>
+                {quotaDepletedWithoutSave ? (
+                  <Link className="btn btn--primary" to="/harga">
+                    Lihat Paket &amp; Kuota <span aria-hidden="true">→</span>
+                  </Link>
+                ) : (
+                  <button
+                    className="btn btn--primary"
+                    type="button"
+                    onClick={() => {
+                      void startProcessing(draft);
+                    }}
+                  >
+                    {pendingSavePrd ? 'Simpan ulang PRD' : 'Coba lagi'}
+                  </button>
+                )}
                 <button
                   className="btn btn--outline"
                   type="button"
-                  onClick={() => setPhase('question')}
+                  onClick={() => {
+                    setGenerateError('');
+                    setErrorMsg('');
+                    setPhase('question');
+                  }}
                 >
                   Kembali ke pertanyaan
                 </button>
@@ -254,13 +285,13 @@ export function Klarifikasi() {
       return null;
     }
 
-    const nextAnswers = { ...(draft.answers || {}), [currentQuestion.id]: trimmed };
-    const nextSkipped = { ...(draft.skipped || {}) };
-    if (allowEmpty && !trimmed) {
-      nextSkipped[currentQuestion.id] = true;
-    } else {
-      delete nextSkipped[currentQuestion.id];
-    }
+    const { answers: nextAnswers, skipped: nextSkipped } = sanitizeClarifyAnswerUpdate(
+      draft.answers,
+      draft.skipped,
+      currentQuestion.id,
+      answerText,
+      { markSkippedWhenEmpty: allowEmpty }
+    );
 
     return {
       ...draft,
@@ -271,13 +302,12 @@ export function Klarifikasi() {
 
   const jumpToQuestion = (targetIdx: number) => {
     if (targetIdx === index || targetIdx < 0 || targetIdx >= total) return;
-    const trimmed = answerText.trim();
-    const nextAnswers = { ...(draft.answers || {}) };
-    const nextSkipped = { ...(draft.skipped || {}) };
-    if (trimmed) {
-      nextAnswers[currentQuestion.id] = trimmed;
-      delete nextSkipped[currentQuestion.id];
-    }
+    const { answers: nextAnswers, skipped: nextSkipped } = sanitizeClarifyAnswerUpdate(
+      draft.answers,
+      draft.skipped,
+      currentQuestion.id,
+      answerText
+    );
     setErrorMsg('');
     setDraft({
       ...draft,
@@ -326,6 +356,8 @@ export function Klarifikasi() {
   const handleQuickPick = (pick: string) => {
     const current = answerText.trim();
     const separator = current ? '\n\n' : '';
+    pendingSavePrdRef.current = null;
+    if (pendingSavePrd) setPendingSavePrd(null);
     setAnswerText(`${current}${separator}${pick}`);
     setErrorMsg('');
     answerRef.current?.focus({ preventScroll: true });
@@ -416,6 +448,8 @@ export function Klarifikasi() {
                   placeholder={currentQuestion.placeholder}
                   onKeyDown={handleAnswerKeyDown}
                   onChange={(event) => {
+                    pendingSavePrdRef.current = null;
+                    if (pendingSavePrd) setPendingSavePrd(null);
                     setAnswerText(event.target.value);
                     if (errorMsg) setErrorMsg('');
                   }}

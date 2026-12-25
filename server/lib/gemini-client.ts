@@ -229,7 +229,13 @@ export async function sendGeminiChatTurn(params: {
   message: string;
   history: ChatTurnMessage[];
   customSystemInstruction?: string;
-  prdContext?: { title: string; projectType: string; summary: string } | null;
+  prdContext?: {
+    title: string;
+    projectType: string;
+    techStack?: string;
+    summary: string;
+    designSummary?: string;
+  } | null;
 }): Promise<{
   reply: string;
   thinkingLevel: string;
@@ -268,8 +274,12 @@ export async function sendGeminiChatTurn(params: {
         [
           `Judul: ${params.prdContext.title}`,
           `Jenis proyek: ${params.prdContext.projectType}`,
+          ...(params.prdContext.techStack ? [`Tech stack: ${params.prdContext.techStack}`] : []),
           'Ringkasan:',
-          params.prdContext.summary
+          params.prdContext.summary,
+          ...(params.prdContext.designSummary
+            ? ['', 'Ringkasan DESIGN.md:', params.prdContext.designSummary]
+            : [])
         ].join('\n')
       )}`
     : '';

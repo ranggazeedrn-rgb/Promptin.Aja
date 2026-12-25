@@ -75,7 +75,7 @@ export function deriveChatTitle(
             'Diskusi teks ditempel'
           : firstUser.text;
     const cleaned = preferred.replace(/\s+/g, ' ').trim();
-    return cleaned.length > 56 ? `${cleaned.slice(0, 53).trim()}...` : cleaned;
+    return cleaned.length > 56 ? `${cleaned.slice(0, 53).trim()}…` : cleaned;
   }
   if (attachedPrdTitle && attachedPrdTitle.trim()) {
     const cleaned = attachedPrdTitle.trim();

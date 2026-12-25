@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useEffect,
   useRef,
   useState,
@@ -24,9 +26,12 @@ import { AppFooter } from '../components/AppFooter';
 import { AppTopline } from '../components/AppTopline';
 import { AuthDialog } from '../components/AuthDialog';
 import { ModelSelector } from '../components/ModelSelector';
-import { TechStackPicker } from '../components/TechStackPicker';
 import { WorkspaceModeSwitcher } from '../components/WorkspaceModeSwitcher';
 import { LatticeLoader } from '../components/ui/LatticeLoader';
+
+const LazyTechStackPicker = lazy(() =>
+  import('../components/TechStackPicker').then((m) => ({ default: m.TechStackPicker }))
+);
 import { useAiSlot } from '../hooks/useAiSlot';
 import { useAuth } from '../hooks/useAuth';
 import { usePrdStore } from '../hooks/usePrdStore';
@@ -617,11 +622,21 @@ export function BuatPRD() {
               >
                 <div className="mode-collapse__inner">
                   <div className="border-t border-[#eceae4] bg-[#fcfbf9]/70 px-3.5 py-2.5 sm:px-4 min-w-0">
-                    <TechStackPicker
-                      value={techStack}
-                      onChange={setTechStack}
-                      canUsePro={canUseProTechStack}
-                    />
+                    {isDeveloperMode ? (
+                      <Suspense
+                        fallback={
+                          <div className="h-9 flex items-center text-xs font-mono text-[#737373]">
+                            Memuat pemilih tech stack…
+                          </div>
+                        }
+                      >
+                        <LazyTechStackPicker
+                          value={techStack}
+                          onChange={setTechStack}
+                          canUsePro={canUseProTechStack}
+                        />
+                      </Suspense>
+                    ) : null}
                   </div>
                 </div>
               </div>

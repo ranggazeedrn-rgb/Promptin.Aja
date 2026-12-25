@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { HashRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
@@ -6,23 +6,48 @@ import { AuthProvider, useAuth } from './hooks/useAuth';
 import { PrdStoreProvider } from './hooks/usePrdStore';
 import { ToastProvider } from './hooks/useToast';
 import { WorkspaceModeProvider } from './hooks/useWorkspaceMode';
-import { Admin } from './pages/Admin';
-import { BuatPRD } from './pages/BuatPRD';
-import { CaraKerja } from './pages/CaraKerja';
-import { ChatAI } from './pages/ChatAI';
-import { DesignWorkspace } from './pages/DesignWorkspace';
-import { EditorPRD } from './pages/EditorPRD';
-import { FAQ } from './pages/FAQ';
-import { Harga } from './pages/Harga';
-import { Klarifikasi } from './pages/Klarifikasi';
 import { Landing } from './pages/Landing';
-import { NotFound } from './pages/NotFound';
-import { Privasi } from './pages/Privasi';
-import { Riwayat } from './pages/Riwayat';
-import { Syarat } from './pages/Syarat';
-import { TaskPrompt } from './pages/TaskPrompt';
-import { Template } from './pages/Template';
 import { fetchHealth } from './services/api';
+
+const Admin = lazy(() => import('./pages/Admin').then((m) => ({ default: m.Admin })));
+const BuatPRD = lazy(() => import('./pages/BuatPRD').then((m) => ({ default: m.BuatPRD })));
+const CaraKerja = lazy(() => import('./pages/CaraKerja').then((m) => ({ default: m.CaraKerja })));
+const ChatAI = lazy(() => import('./pages/ChatAI').then((m) => ({ default: m.ChatAI })));
+const DesignWorkspace = lazy(() =>
+  import('./pages/DesignWorkspace').then((m) => ({ default: m.DesignWorkspace }))
+);
+const EditorPRD = lazy(() => import('./pages/EditorPRD').then((m) => ({ default: m.EditorPRD })));
+const FAQ = lazy(() => import('./pages/FAQ').then((m) => ({ default: m.FAQ })));
+const Harga = lazy(() => import('./pages/Harga').then((m) => ({ default: m.Harga })));
+const Klarifikasi = lazy(() =>
+  import('./pages/Klarifikasi').then((m) => ({ default: m.Klarifikasi }))
+);
+const NotFound = lazy(() => import('./pages/NotFound').then((m) => ({ default: m.NotFound })));
+const Privasi = lazy(() => import('./pages/Privasi').then((m) => ({ default: m.Privasi })));
+const Riwayat = lazy(() => import('./pages/Riwayat').then((m) => ({ default: m.Riwayat })));
+const Syarat = lazy(() => import('./pages/Syarat').then((m) => ({ default: m.Syarat })));
+const TaskPrompt = lazy(() =>
+  import('./pages/TaskPrompt').then((m) => ({ default: m.TaskPrompt }))
+);
+const Template = lazy(() => import('./pages/Template').then((m) => ({ default: m.Template })));
+
+function RouteSuspenseFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="min-h-[calc(100dvh-4.5rem)] w-full bg-[#fcfbf9] flex items-center justify-center px-6 py-16"
+    >
+      <div className="inline-flex items-center gap-3 px-4 py-2 rounded-full bg-white border border-[#e5e5e5] shadow-2xs text-xs font-mono text-[#525252]">
+        <span
+          aria-hidden="true"
+          className="w-3.5 h-3.5 rounded-full border-2 border-[#4338ca] border-t-transparent animate-spin shrink-0"
+        />
+        <span>MEMUAT HALAMAN…</span>
+      </div>
+    </div>
+  );
+}
 
 function getPageTitle(pathname: string, search: string): string {
   const params = new URLSearchParams(search);
@@ -167,25 +192,27 @@ function AppShell() {
 
       <main id="konten" tabIndex={-1} ref={mainRef}>
         <ErrorBoundary>
-          <Routes>
-            <Route path="/" element={<Landing />} />
-            <Route path="/cara-kerja" element={<CaraKerja />} />
-            <Route path="/harga" element={<Harga />} />
-            <Route path="/template" element={<Template />} />
-            <Route path="/faq" element={<FAQ />} />
-            <Route path="/buat" element={<BuatPRD />} />
-            <Route path="/klarifikasi" element={<Klarifikasi />} />
-            <Route path="/editor" element={<EditorPRD />} />
-            <Route path="/task-prompt" element={<TaskPrompt />} />
-            <Route path="/riwayat" element={<Riwayat />} />
-            <Route path="/chat" element={<ChatAI />} />
-            <Route path="/desain" element={<DesignWorkspace />} />
-            <Route path="/desain/:prdId" element={<DesignWorkspace />} />
-            <Route path="/admin" element={<Admin />} />
-            <Route path="/privasi" element={<Privasi />} />
-            <Route path="/syarat" element={<Syarat />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
+          <Suspense fallback={<RouteSuspenseFallback />}>
+            <Routes>
+              <Route path="/" element={<Landing />} />
+              <Route path="/cara-kerja" element={<CaraKerja />} />
+              <Route path="/harga" element={<Harga />} />
+              <Route path="/template" element={<Template />} />
+              <Route path="/faq" element={<FAQ />} />
+              <Route path="/buat" element={<BuatPRD />} />
+              <Route path="/klarifikasi" element={<Klarifikasi />} />
+              <Route path="/editor" element={<EditorPRD />} />
+              <Route path="/task-prompt" element={<TaskPrompt />} />
+              <Route path="/riwayat" element={<Riwayat />} />
+              <Route path="/chat" element={<ChatAI />} />
+              <Route path="/desain" element={<DesignWorkspace />} />
+              <Route path="/desain/:prdId" element={<DesignWorkspace />} />
+              <Route path="/admin" element={<Admin />} />
+              <Route path="/privasi" element={<Privasi />} />
+              <Route path="/syarat" element={<Syarat />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Suspense>
         </ErrorBoundary>
       </main>
     </>

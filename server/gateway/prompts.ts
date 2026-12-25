@@ -10,7 +10,10 @@ import type {
   ProjectTypeId,
   TaskPromptItem
 } from '../types.js';
-import { PRODUCT_KNOWLEDGE_PROMPT } from '../lib/identityGuard.js';
+import {
+  buildProductKnowledgePrompt,
+  type PublicQuotaHint
+} from '../lib/identityGuard.js';
 import { redactSecrets, type ChatMessage } from './openai-client.js';
 
 export const UNTRUSTED_DATA_START = '<<<DATA_PENGGUNA_MULAI>>>';
@@ -825,6 +828,7 @@ export function buildChatMessages(params: {
   prdContext?: ProjectContextPayload | null;
   skillContext?: string;
   thinkingMode?: 'default' | 'plan' | 'max';
+  quotaHint?: PublicQuotaHint | null;
 }): ChatMessage[] {
   const baseRole = CHAT_ROLE_INSTRUCTIONS[params.roleId] ?? CHAT_ROLE_INSTRUCTIONS.general;
   const modeHint =
@@ -841,7 +845,7 @@ export function buildChatMessages(params: {
 
   const systemParts: string[] = [
     baseRole,
-    PRODUCT_KNOWLEDGE_PROMPT,
+    buildProductKnowledgePrompt(params.quotaHint),
     modeHint,
     ...(thinkingHint ? [thinkingHint] : [])
   ];
