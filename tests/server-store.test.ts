@@ -50,7 +50,7 @@ test('clampDailyLimit clamps settings cleanly between 1 and 20', () => {
   assert.equal(clampDailyLimit('invalid', 5), 5);
 });
 
-test('sanitizeStore caps usageLogs at 200 and sorts providers by priority', () => {
+test('sanitizeStore caps usageLogs at 250 and sorts providers by priority', () => {
   const logs = Array.from({ length: 240 }, (_, i) => ({
     id: `log-${i}`,
     providerId: 'p1',
@@ -102,7 +102,7 @@ test('sanitizeStore caps usageLogs at 200 and sorts providers by priority', () =
   });
 
   assert.equal(store.dailyLimit, 20);
-  assert.equal(store.usageLogs.length, 200);
+  assert.equal(store.usageLogs.length, 240);
   assert.equal(store.providers[0].id, 'p1');
   assert.equal(store.providers[1].id, 'p2');
   assert.deepEqual(store.skills, []);
@@ -130,7 +130,7 @@ test('parseAndValidateGitHubSkillUrl converts blob URLs to raw and blocks non-Gi
   assert.equal(traversal.ok, false);
 });
 
-test('validateSkillTextBuffer rejects binary data, HTML documents, and >20KB files', () => {
+test('validateSkillTextBuffer rejects binary data, HTML documents, and >50KB files', () => {
   const ok = validateSkillTextBuffer(
     Buffer.from('# Anti-Slop Skill\nGunakan grid rapi.', 'utf8'),
     'text/plain; charset=utf-8'
@@ -149,7 +149,7 @@ test('validateSkillTextBuffer rejects binary data, HTML documents, and >20KB fil
   );
   assert.equal(html.ok, false);
 
-  const tooBig = validateSkillTextBuffer(Buffer.alloc(21 * 1024, 'a'), 'text/plain');
+  const tooBig = validateSkillTextBuffer(Buffer.alloc(51 * 1024, 'a'), 'text/plain');
   assert.equal(tooBig.ok, false);
 });
 

@@ -11,6 +11,7 @@ import {
   requireAuth,
   type AuthenticatedRequest
 } from '../middleware/auth.js';
+import { requireAiAccess, reserveAiUsage } from '../middleware/ai-access.js';
 import { requireAiProtection } from '../middleware/rate-limit.js';
 import { cleanInputString, isProjectType } from '../middleware/validate.js';
 
@@ -55,7 +56,7 @@ clarifyRouter.get('/ai/slots', optionalAuth, async (req: AuthenticatedRequest, r
   res.json({ slots, isAdmin, isPro: canUsePro });
 });
 
-clarifyRouter.post('/clarify', requireAuth, requireAiProtection, async (req: AuthenticatedRequest, res: Response) => {
+clarifyRouter.post('/clarify', requireAuth, requireAiProtection, requireAiAccess('generatePrd'), async (req: AuthenticatedRequest, res: Response) => {
   const body = req.body as Record<string, unknown> | undefined;
   const idea = cleanInputString(body?.idea, 1200);
   const projectType = body?.projectType;
@@ -81,8 +82,11 @@ clarifyRouter.post('/clarify', requireAuth, requireAiProtection, async (req: Aut
     return;
   }
 
+  const usage = await reserveAiUsage(req, res);
+  if (!usage) return;
   try {
     const outputControl = await buildOutputControlContext('clarify', ['architecture', 'general']);
+    usage.markGatewayStarted();
     const result = await runGatewayWithFallback({
       kind: 'clarify',
       slotId,
@@ -94,8 +98,10 @@ clarifyRouter.post('/clarify', requireAuth, requireAiProtection, async (req: Aut
     });
 
     const slotMeta = resolvePublicSlotMeta(slotId);
+    usage.succeed();
     res.json({
       questions: result.data,
+      quota: usage.quota.status,
       meta: {
         slotKey: slotMeta.slotKey,
         slotLabel: slotMeta.slotLabel,
@@ -103,6 +109,7 @@ clarifyRouter.post('/clarify', requireAuth, requireAiProtection, async (req: Aut
       }
     });
   } catch (error) {
+    await usage.fail();
     if (error instanceof GatewayUnavailableError) {
       res.status(503).json({ error: error.message });
       return;

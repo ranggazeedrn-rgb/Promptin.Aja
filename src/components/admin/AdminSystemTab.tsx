@@ -46,7 +46,7 @@ const FLAG_ITEMS: Array<{
   {
     key: 'enableSignup',
     label: 'Pendaftaran User Baru',
-    desc: 'Tandai apakah registrasi akun baru dibuka secara publik.'
+    desc: 'Memblokir pendaftaran akun Email/Password baru di dialog masuk aplikasi ini (bukan penegakan Firebase Auth sisi server).'
   }
 ];
 
@@ -227,6 +227,16 @@ export function AdminSystemTab({ system, loading, error, onRefresh }: AdminSyste
       {config ? (
         <section className="rounded-2xl border border-black/10 bg-white p-4 sm:p-5">
           <h3 className="text-sm font-semibold text-[#171717] mb-3">Feature Flags</h3>
+          <div
+            role="note"
+            className="mb-3 rounded-xl border border-[#fde68a] bg-[#fffbeb] p-3 text-[11px] leading-relaxed text-[#92400e]"
+          >
+            <strong>Catatan enableSignup:</strong> toggle ini hanya memblokir pendaftaran
+            Email/Password baru lewat dialog aplikasi. Toggle ini <em>bukan</em> penegakan
+            Firebase Auth sisi server: pendaftaran langsung via Firebase SDK/API dan login
+            Google/GitHub tetap berjalan. Untuk pembatasan penuh, pasang Firebase Auth
+            blocking function (<code>beforeCreate</code>) atau aturan keamanan sisi server.
+          </div>
           <div className="divide-y divide-black/[0.06]">
             {FLAG_ITEMS.map((item) => {
               const enabled = config[item.key];

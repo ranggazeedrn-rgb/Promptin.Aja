@@ -108,9 +108,11 @@ Daftar nama saja, **tanpa nilai rahasia**:
 
 - `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_AUTH_DOMAIN` (konfigurasi web Firebase, aman untuk frontend)
 - `GEMINI_API_KEY` (server saja, simpan di Secrets Manager)
-- `ENCRYPTION_KEY` (server saja, untuk mengenkripsi key provider)
+- `ENCRYPTION_KEY` (server saja, untuk mengenkripsi key provider; wajib di produksi)
+- `IP_HASH_SALT` (server saja, salt acak untuk hash IP; wajib di produksi)
 - `ADMIN_EMAILS` (daftar email admin, server saja)
 - `DAILY_GENERATE_LIMIT` (nilai awal: 5)
+- `GLOBAL_DAILY_AI_LIMIT` (batas harian AI global, disimpan atomik di Firestore)
 
 ## 9. Konvensi
 

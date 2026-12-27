@@ -8,3 +8,4 @@ server/data/
 .superpowers/
 .env
 .env.local
+audit.md

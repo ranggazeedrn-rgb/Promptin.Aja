@@ -10,6 +10,11 @@ import {
 } from '../lib/admin-analytics.js';
 import { decryptSecret, encryptSecret, maskApiKey } from '../lib/crypto.js';
 import { getAdminFirestore } from '../lib/firebase-auth.js';
+import { StorageUnavailableError } from '../lib/firestore-retry.js';
+import {
+  resolveProviderModelsTarget,
+  validateProviderBaseUrlPatch
+} from '../lib/provider-origin.js';
 import {
   appendAdminAuditLog,
   clearOldUsageLogs,
@@ -76,6 +81,10 @@ adminRouter.get('/admin/overview', async (_req: AuthenticatedRequest, res: Respo
     const overview = await buildAdminOverview();
     res.json(overview);
   } catch (error) {
+    if (error instanceof StorageUnavailableError) {
+      res.status(503).json({ error: error.message });
+      return;
+    }
     console.error('[admin/overview] gagal:', error instanceof Error ? error.message : 'unknown');
     res.status(500).json({ error: 'Gagal memuat ringkasan analitik admin.' });
   }
@@ -86,6 +95,10 @@ adminRouter.get('/admin/users', async (_req: AuthenticatedRequest, res: Response
     const data = await buildAdminUsersList();
     res.json(data);
   } catch (error) {
+    if (error instanceof StorageUnavailableError) {
+      res.status(503).json({ error: error.message });
+      return;
+    }
     console.error('[admin/users] gagal:', error instanceof Error ? error.message : 'unknown');
     res.status(500).json({ error: 'Gagal memuat daftar pengguna.' });
   }
@@ -200,6 +213,10 @@ adminRouter.get('/admin/mcp-stats', async (_req: AuthenticatedRequest, res: Resp
     const stats = await buildAdminMcpStats();
     res.json(stats);
   } catch (error) {
+    if (error instanceof StorageUnavailableError) {
+      res.status(503).json({ error: error.message });
+      return;
+    }
     console.error('[admin/mcp-stats] gagal:', error instanceof Error ? error.message : 'unknown');
     res.status(500).json({ error: 'Gagal memuat statistik MCP & Bridge.' });
   }
@@ -218,6 +235,10 @@ adminRouter.get('/admin/system', async (_req: AuthenticatedRequest, res: Respons
       storageMode: getStorageMode()
     });
   } catch (error) {
+    if (error instanceof StorageUnavailableError) {
+      res.status(503).json({ error: error.message });
+      return;
+    }
     console.error('[admin/system] gagal:', error instanceof Error ? error.message : 'unknown');
     res.status(500).json({ error: 'Gagal memuat status sistem.' });
   }
@@ -374,7 +395,21 @@ adminRouter.post('/admin/providers', async (req: AuthenticatedRequest, res: Resp
 
 adminRouter.post('/admin/providers/models', async (req: AuthenticatedRequest, res: Response) => {
   const body = req.body as Record<string, unknown> | undefined;
-  const baseUrl = validateProviderBaseUrl(body?.baseUrl);
+  const providerId = typeof body?.providerId === 'string' ? body.providerId.trim() : '';
+  const requestApiKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : '';
+
+  let existing: ProviderRecord | null = null;
+  if (providerId) {
+    const store = await readStore({ forceRefresh: true });
+    existing = store.providers.find((p) => p.id === providerId) ?? null;
+    if (!existing) {
+      res.status(404).json({ error: 'Provider tidak ditemukan.' });
+      return;
+    }
+  }
+
+  const rawBaseUrl = typeof body?.baseUrl === 'string' ? body.baseUrl : '';
+  const baseUrl = rawBaseUrl.trim() ? validateProviderBaseUrl(rawBaseUrl) : existing?.baseUrl ?? null;
   if (!baseUrl) {
     res.status(400).json({
       error: 'Base URL harus berupa alamat https:// publik yang valid (localhost dan IP privat ditolak).'
@@ -382,18 +417,21 @@ adminRouter.post('/admin/providers/models', async (req: AuthenticatedRequest, re
     return;
   }
 
-  let apiKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : '';
-  const providerId = typeof body?.providerId === 'string' ? body.providerId.trim() : '';
+  const target = resolveProviderModelsTarget({
+    providerId,
+    requestBaseUrl: baseUrl,
+    requestApiKey,
+    providers: existing ? [existing] : []
+  });
+  if (!target.ok) {
+    res.status(target.status).json({ error: target.error });
+    return;
+  }
 
-  if (!apiKey && providerId) {
-    const store = await readStore({ forceRefresh: true });
-    const existing = store.providers.find((p) => p.id === providerId);
-    if (!existing) {
-      res.status(404).json({ error: 'Provider tidak ditemukan.' });
-      return;
-    }
+  let apiKey = requestApiKey;
+  if (!apiKey && target.useStoredApiKey && target.provider) {
     try {
-      apiKey = decryptSecret(existing.apiKeyEncrypted);
+      apiKey = decryptSecret(target.provider.apiKeyEncrypted);
     } catch {
       res.status(500).json({
         error: 'API key tersimpan tidak dapat didekripsi. Masukkan API key secara manual.'
@@ -410,7 +448,7 @@ adminRouter.post('/admin/providers/models', async (req: AuthenticatedRequest, re
   }
 
   const result = await fetchOpenAICompatibleModels({
-    baseUrl,
+    baseUrl: target.targetBaseUrl,
     apiKey,
     timeoutMs: 15_000
   });
@@ -423,14 +461,10 @@ adminRouter.post('/admin/providers/models', async (req: AuthenticatedRequest, re
     return;
   }
 
-  if (providerId) {
-    const store = await readStore({ forceRefresh: true });
-    const existing = store.providers.find((p) => p.id === providerId);
-    if (existing) {
-      existing.availableModels = result.models.slice(0, 200);
-      existing.updatedAt = new Date().toISOString();
-      await saveProvider(existing);
-    }
+  if (target.provider) {
+    target.provider.availableModels = result.models.slice(0, 200);
+    target.provider.updatedAt = new Date().toISOString();
+    await saveProvider(target.provider);
   }
 
   res.json({
@@ -496,72 +530,100 @@ adminRouter.patch('/admin/providers/:id', async (req: AuthenticatedRequest, res:
   }
 
   const body = req.body as Record<string, unknown> | undefined;
+  let nextName = provider.name;
   if (body?.name !== undefined) {
     const name = cleanInputString(body.name, 60);
     if (name.length < 2) {
       res.status(400).json({ error: 'Nama provider minimal 2 karakter.' });
       return;
     }
-    provider.name = name;
+    nextName = name;
   }
 
+  let nextBaseUrl = provider.baseUrl;
   if (body?.baseUrl !== undefined) {
     const baseUrl = validateProviderBaseUrl(body.baseUrl);
     if (!baseUrl) {
       res.status(400).json({ error: 'Base URL harus berupa alamat https:// yang valid.' });
       return;
     }
-    provider.baseUrl = baseUrl;
+    nextBaseUrl = baseUrl;
   }
 
-  if (body?.model !== undefined) {
-    const model = validateModelName(body.model);
-    if (!model) {
-      res.status(400).json({ error: 'Nama model tidak valid.' });
-      return;
-    }
-    provider.model = model;
-  }
-
-  if (Array.isArray(body?.availableModels)) {
-    provider.availableModels = body.availableModels
-      .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
-      .map((m) => m.trim())
-      .slice(0, 200);
-  }
-
+  let nextApiKey: string | null = null;
   if (typeof body?.apiKey === 'string' && body.apiKey.trim().length > 0) {
     const apiKey = body.apiKey.trim();
     if (apiKey.length < 4 || apiKey.length > 300) {
       res.status(400).json({ error: 'API key harus 4 sampai 300 karakter.' });
       return;
     }
-    provider.apiKeyEncrypted = encryptSecret(apiKey);
-    provider.keyMask = maskApiKey(apiKey);
+    nextApiKey = apiKey;
   }
 
+  const originError = validateProviderBaseUrlPatch({
+    currentBaseUrl: provider.baseUrl,
+    nextBaseUrl,
+    hasNewApiKey: Boolean(nextApiKey)
+  });
+  if (originError) {
+    res.status(400).json({ error: originError });
+    return;
+  }
+
+  let nextModel = provider.model;
+  if (body?.model !== undefined) {
+    const model = validateModelName(body.model);
+    if (!model) {
+      res.status(400).json({ error: 'Nama model tidak valid.' });
+      return;
+    }
+    nextModel = model;
+  }
+
+  let nextAvailableModels = provider.availableModels;
+  if (Array.isArray(body?.availableModels)) {
+    nextAvailableModels = body.availableModels
+      .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+      .map((m) => m.trim())
+      .slice(0, 200);
+  }
+
+  let nextIsActive = provider.isActive;
   if (body?.isActive !== undefined) {
-    provider.isActive = Boolean(body.isActive);
+    nextIsActive = Boolean(body.isActive);
   }
 
+  let nextDailyLimit = provider.dailyLimit;
   if (body?.dailyLimit !== undefined) {
     const dailyLimit = Number(body.dailyLimit);
     if (!Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 100000) {
       res.status(400).json({ error: 'Batas harian provider harus angka bulat 1 sampai 100000.' });
       return;
     }
-    provider.dailyLimit = dailyLimit;
+    nextDailyLimit = dailyLimit;
   }
 
+  let nextPriority = provider.priority;
   if (body?.priority !== undefined) {
     const priority = Number(body.priority);
     if (!Number.isInteger(priority) || priority < 1 || priority > 1000) {
       res.status(400).json({ error: 'Prioritas harus angka bulat minimal 1.' });
       return;
     }
-    provider.priority = priority;
+    nextPriority = priority;
   }
 
+  provider.name = nextName;
+  provider.baseUrl = nextBaseUrl;
+  provider.model = nextModel;
+  provider.availableModels = nextAvailableModels;
+  provider.isActive = nextIsActive;
+  provider.dailyLimit = nextDailyLimit;
+  provider.priority = nextPriority;
+  if (nextApiKey) {
+    provider.apiKeyEncrypted = encryptSecret(nextApiKey);
+    provider.keyMask = maskApiKey(nextApiKey);
+  }
   if (body?.resetCooldown === true) {
     provider.cooldownUntil = 0;
   }

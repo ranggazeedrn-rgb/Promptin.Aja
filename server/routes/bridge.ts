@@ -8,6 +8,7 @@ import {
   deleteBridgeFeedback,
   getBridgeProject,
   handleBridgeMcpJsonRpc,
+  hashBridgeToken,
   listBridgeFeedback,
   listBridgeFramesForProject,
   listBridgeProjectsForUser,
@@ -19,13 +20,18 @@ import {
   upsertBridgeCanvasFrame,
   verifyBridgeToken
 } from '../lib/bridge-store.js';
+import { hashIp } from '../lib/crypto.js';
 import { verifyFirebaseBearerToken } from '../lib/firebase-auth.js';
+import { StorageUnavailableError } from '../lib/firestore-retry.js';
+import { consumeRateLimitBucket } from '../lib/rate-limit-store.js';
 import {
   extractBearerToken,
+  isTokenRejectionError,
   requireAuth,
   requireNonAnonymousAuth,
   type AuthenticatedRequest
 } from '../middleware/auth.js';
+import { getSafeClientIp } from '../middleware/rate-limit.js';
 import type { BridgeAuthContext, BridgeTokenScope, CanvasFeedbackStatus } from '../types.js';
 
 interface BridgeAgentRequest extends Request {
@@ -63,12 +69,93 @@ async function requireBridgeToken(
   }
 }
 
+export const BRIDGE_RATE_WINDOW_MS = 60_000;
+export const BRIDGE_MAX_REQUESTS_PER_TOKEN_IP = 60;
+export const BRIDGE_MCP_WRITE_MAX_PER_WINDOW = 15;
+
+const MCP_WRITE_TOOL_NAMES = new Set([
+  'push_canvas_frame',
+  'delete_canvas_frame',
+  'resolve_canvas_feedback',
+  'update_design_md'
+]);
+
+function isMcpWriteToolCall(body: unknown): boolean {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  const rpc = body as Record<string, unknown>;
+  if (rpc.method !== 'tools/call') return false;
+  const params = rpc.params;
+  if (!params || typeof params !== 'object' || Array.isArray(params)) return false;
+  const name = (params as Record<string, unknown>).name;
+  return typeof name === 'string' && MCP_WRITE_TOOL_NAMES.has(name.trim());
+}
+
+async function bridgeRateLimitMiddleware(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  const rawToken = extractBearerToken(req) || '';
+  const tokenHash = rawToken ? hashBridgeToken(rawToken) : 'no-token';
+  const ipHash = hashIp(getSafeClientIp(req));
+  const now = Date.now();
+
+  try {
+    const decision = await consumeRateLimitBucket({
+      key: `bridge:${tokenHash}:${ipHash}`,
+      max: BRIDGE_MAX_REQUESTS_PER_TOKEN_IP,
+      windowMs: BRIDGE_RATE_WINDOW_MS,
+      now
+    });
+    if (!decision.allowed) {
+      res.setHeader('Retry-After', String(decision.retryAfterSeconds));
+      res.status(429).json({
+        error: 'Terlalu banyak permintaan ke Bridge API. Tunggu sebentar lalu coba lagi.'
+      });
+      return;
+    }
+
+    const isMcpPath = req.method === 'POST' && /\/mcp\/?$/.test(req.path);
+    if (isMcpPath && isMcpWriteToolCall(req.body)) {
+      const writeDecision = await consumeRateLimitBucket({
+        key: `bridge_mcp_write:${tokenHash}:${ipHash}`,
+        max: BRIDGE_MCP_WRITE_MAX_PER_WINDOW,
+        windowMs: BRIDGE_RATE_WINDOW_MS,
+        now
+      });
+      if (!writeDecision.allowed) {
+        res.setHeader('Retry-After', String(writeDecision.retryAfterSeconds));
+        res.status(429).json({
+          error:
+            'Batas panggilan tool tulis MCP per menit tercapai. Tunggu sebentar sebelum mencoba lagi.'
+        });
+        return;
+      }
+    }
+  } catch (error) {
+    if (error instanceof StorageUnavailableError) {
+      res.status(503).json({ error: error.message });
+      return;
+    }
+    console.error(
+      '[Bridge Rate Limit Error]',
+      error instanceof Error ? error.message : 'unknown'
+    );
+    res.status(503).json({ error: 'Layanan pembatasan permintaan Bridge sedang tidak tersedia.' });
+    return;
+  }
+
+  next();
+}
+
 export const bridgeRouter = Router();
 
 bridgeRouter.use((_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
+
+bridgeRouter.use(bridgeRateLimitMiddleware);
 
 // ==========================================
 // User-authenticated Token & Sync Management
@@ -177,7 +264,17 @@ bridgeRouter.put(
         uid = authUser.uid;
         updatedBy = 'user';
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof StorageUnavailableError) {
+        res.status(503).json({ error: error.message });
+        return;
+      }
+      if (!isTokenRejectionError(error)) {
+        res.status(503).json({
+          error: 'Layanan autentikasi sedang tidak tersedia. Coba lagi sebentar.'
+        });
+        return;
+      }
       res.status(401).json({ error: 'Token otorisasi tidak valid atau kedaluwarsa.' });
       return;
     }
@@ -532,6 +629,14 @@ bridgeRouter.post(
       }
       res.status(rpc.statusCode).json(rpc.body);
     } catch (error) {
+      if (error instanceof StorageUnavailableError) {
+        res.status(503).json({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32603, message: error.message }
+        });
+        return;
+      }
       console.error('[Bridge MCP Error]', error instanceof Error ? error.message : 'unknown');
       res.status(500).json({
         jsonrpc: '2.0',

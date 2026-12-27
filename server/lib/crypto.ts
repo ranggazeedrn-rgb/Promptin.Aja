@@ -3,6 +3,7 @@ import { config } from '../config.js';
 
 let cachedKey: Buffer | null = null;
 let warnedEphemeral = false;
+let warnedSaltFallback = false;
 
 function getMasterKey(): Buffer {
   if (cachedKey) return cachedKey;
@@ -10,9 +11,14 @@ function getMasterKey(): Buffer {
     cachedKey = crypto.createHash('sha256').update(config.encryptionKey, 'utf8').digest();
     return cachedKey;
   }
+  if (config.isProduction) {
+    throw new Error(
+      'Konfigurasi server tidak valid: ENCRYPTION_KEY wajib diisi di produksi untuk enkripsi API key provider.'
+    );
+  }
   if (!warnedEphemeral) {
     warnedEphemeral = true;
-    console.warn('[Promptin.Aja] ENCRYPTION_KEY is not set; using an ephemeral in-memory key for this process.');
+    console.warn('[Promptin.Aja] ENCRYPTION_KEY is not set; using an ephemeral in-memory key for local development.');
   }
   cachedKey = crypto.randomBytes(32);
   return cachedKey;
@@ -50,7 +56,23 @@ export function maskApiKey(rawKey: string): string {
   return `...${suffix}`;
 }
 
+function getIpHashSalt(): string {
+  if (config.ipHashSalt) return config.ipHashSalt;
+  if (config.isProduction) {
+    throw new Error(
+      'Konfigurasi server tidak valid: IP_HASH_SALT wajib diisi di produksi untuk hashing alamat IP.'
+    );
+  }
+  if (!warnedSaltFallback) {
+    warnedSaltFallback = true;
+    console.warn(
+      '[Promptin.Aja] IP_HASH_SALT is not set; using a local-development fallback salt. Set IP_HASH_SALT before production.'
+    );
+  }
+  return config.encryptionKey || config.firebaseProjectId || 'promptin-aja';
+}
+
 export function hashIp(ip: string): string {
-  const salt = config.encryptionKey || config.firebaseProjectId || 'promptin-aja';
+  const salt = getIpHashSalt();
   return crypto.createHash('sha256').update(`${ip}|${salt}`, 'utf8').digest('hex').slice(0, 32);
 }

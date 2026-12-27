@@ -396,13 +396,14 @@ npm run dev
 | `FIREBASE_AUTH_DOMAIN` | Opsional | Domain autentikasi Firebase pada `.env.example`. |
 | `GEMINI_API_KEY` | Wajib/Fallback | API key default provider Gemini bawaan. |
 | `GEMINI_MODEL` | Opsional | Model default Gemini (default: `gemini-3.5-flash-lite`). |
-| `ENCRYPTION_KEY` | Wajib (prod) | Kunci utama enkripsi `AES-256-GCM` & salt hash IP. |
+| `ENCRYPTION_KEY` | Wajib (prod) | Kunci utama enkripsi `AES-256-GCM` API key provider. Server gagal start di produksi bila kosong. |
+| `IP_HASH_SALT` | Wajib (prod) | Salt acak panjang untuk hash IP (rate limit & kuota). Server gagal start di produksi bila kosong. |
 | `ADMIN_EMAILS` | Wajib (admin) | Daftar email admin terverifikasi (dipisah koma). |
 | `DAILY_GENERATE_LIMIT` | Opsional | Batas dasar generate PRD/hari (default: `5`, rentang `1–100`). |
-| `GLOBAL_DAILY_AI_LIMIT` | Opsional | Indikator batas harian AI global (`admin-analytics.ts`). |
+| `GLOBAL_DAILY_AI_LIMIT` | Opsional | Batas harian request AI global (disimpan atomik di Firestore; fallback memori hanya untuk dev lokal). |
 | `ALLOW_LOCAL_PROVIDER_URL` | Opsional | Set `true` untuk mengizinkan URL provider lokal saat dev. |
-| `PORT` / `NODE_ENV` | Opsional | Port lokal (`3000`) & mode runtime Node.js. |
-| `VERCEL` | Otomatis | Penanda runtime Vercel (`1`) untuk path store `/tmp`. |
+| `PORT` / `NODE_ENV` | Opsional | Port lokal (`3000`) & mode runtime Node.js. `NODE_ENV=production` mengaktifkan validasi konfigurasi wajib. |
+| `VERCEL` | Otomatis | Penanda runtime Vercel (`1`). Di produksi Firestore wajib aktif; fallback file `/tmp` ditolak. |
 | `MIDTRANS_SERVER_KEY` / `MIDTRANS_CLIENT_KEY` | Disiapkan | Indikator kesiapan pembayaran Midtrans di panel admin. |
 | `STRIPE_SECRET_KEY` | Disiapkan | Indikator kesiapan pembayaran Stripe di panel admin. |
 | `XENDIT_SECRET_KEY` / `MAYAR_API_KEY` | Disiapkan | Indikator kesiapan pembayaran Xendit/Mayar di panel admin. |
@@ -422,7 +423,7 @@ npm run dev
 Unit test `node:test` (18 file di `tests/`, `server/gateway/slots.test.ts`, dan `src/lib/*.test.ts`) dijalankan via `tsx`:
 
 ```bash
-npx tsx --test tests/bridge.test.ts tests/mcp-setup.test.ts tests/server-prd-batches.test.ts
+npx tsx --test tests/bridge.test.ts tests/mcp-setup.test.ts tests/server-prd-batches.test.ts tests/security-fixes.test.ts
 ```
 
 ---

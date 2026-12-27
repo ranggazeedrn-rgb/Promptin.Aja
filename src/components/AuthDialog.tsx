@@ -4,6 +4,7 @@ import { Sparkles } from 'lucide-react';
 import { Dialog } from './Dialog';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
+import { fetchHealth } from '../services/api';
 
 interface AuthDialogProps {
   open: boolean;
@@ -87,6 +88,26 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     if (!password || password.length < 6) {
       setError('Password minimal 6 karakter.');
       return;
+    }
+
+    if (mode === 'signup') {
+      setLoading(true);
+      try {
+        const health = await fetchHealth();
+        if (health.systemFlags?.enableSignup !== true) {
+          setError(
+            health.systemFlags?.enableSignup === false
+              ? 'Pendaftaran akun baru sedang dinonaktifkan oleh admin.'
+              : 'Status pendaftaran akun tidak dapat diverifikasi saat ini. Coba lagi sebentar.'
+          );
+          setLoading(false);
+          return;
+        }
+      } catch {
+        setError('Tidak dapat memverifikasi status pendaftaran akun saat ini. Coba lagi sebentar.');
+        setLoading(false);
+        return;
+      }
     }
 
     setLoading(true);

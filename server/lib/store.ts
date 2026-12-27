@@ -21,6 +21,7 @@ import type {
   UsageLogRecord
 } from '../types.js';
 import { getAdminFirestore } from './firebase-auth.js';
+import { StorageUnavailableError, withFirestoreRetry } from './firestore-retry.js';
 
 const MAX_USAGE_LOGS = 250;
 const MAX_AUDIT_LOGS = 300;
@@ -333,16 +334,21 @@ function defaultStore(): ServerStoreData {
 }
 
 let memoryStore: ServerStoreData | null = null;
-let firestoreDisabledReason: string | null = null;
 let lastLoadedFromFirestoreAt = 0;
 const FIRESTORE_CACHE_TTL_MS = 4000;
 
+export function resetStoreForTest(): void {
+  memoryStore = null;
+  lastLoadedFromFirestoreAt = 0;
+}
+
 function fallbackStorageMode(): Exclude<StorageMode, 'firestore'> {
-  return config.isVercel ? 'tmp' : 'local';
+  // Production never falls back to /tmp; security state must live in Firestore.
+  return config.isVercel && !config.isProduction ? 'tmp' : 'local';
 }
 
 export function getStorageMode(): StorageMode {
-  if (getAdminFirestore() && !firestoreDisabledReason) {
+  if (getAdminFirestore()) {
     return 'firestore';
   }
   return fallbackStorageMode();
@@ -489,7 +495,16 @@ export function sanitizeStore(raw: unknown): ServerStoreData {
   return base;
 }
 
+function rejectProductionFileFallback(): void {
+  if (config.isProduction) {
+    throw new StorageUnavailableError(
+      'Penyimpanan Firestore wajib digunakan di produksi; fallback file lokal/tmp ditolak.'
+    );
+  }
+}
+
 function readFileStore(): ServerStoreData {
+  rejectProductionFileFallback();
   try {
     if (fs.existsSync(config.storeFilePath)) {
       const content = fs.readFileSync(config.storeFilePath, 'utf-8');
@@ -507,6 +522,7 @@ function readFileStore(): ServerStoreData {
 }
 
 function writeFileStore(data: ServerStoreData): void {
+  rejectProductionFileFallback();
   const dir = path.dirname(config.storeFilePath);
   ensureDir(dir);
   const tmpPath = `${config.storeFilePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
@@ -514,19 +530,81 @@ function writeFileStore(data: ServerStoreData): void {
   fs.renameSync(tmpPath, config.storeFilePath);
 }
 
-function handleFirestoreFallback(opName: string, error: unknown): void {
+function handleFirestoreOperationFailure(
+  opName: string,
+  error: unknown,
+  options: { failClosedInProduction?: boolean } = {}
+): void {
   const msg = error instanceof Error ? error.message : 'unknown error';
-  firestoreDisabledReason = msg;
+  console.error(`[Promptin.Aja] Cloud Firestore (${opName}) gagal: ${msg}`);
+  if (config.isProduction) {
+    if (options.failClosedInProduction) {
+      throw new StorageUnavailableError(
+        'Penyimpanan server sedang tidak tersedia. Coba lagi sebentar.'
+      );
+    }
+    return;
+  }
   console.warn(
-    `[Promptin.Aja] Cloud Firestore (${opName}) unavailable, falling back to ${fallbackStorageMode()} store: ${msg}`
+    `[Promptin.Aja] Cloud Firestore (${opName}) unavailable, falling back to local dev store: ${msg}`
   );
+}
+
+function assertNoProductionFileFallback(opName: string): void {
+  if (config.isProduction) {
+    console.warn(
+      `[Promptin.Aja] Firestore (${opName}) tidak tersedia di produksi; fallback file /tmp/local ditolak.`
+    );
+  }
+}
+
+function assertProductionFirestoreConfigured(): void {
+  if (config.isProduction && !getAdminFirestore()) {
+    throw new StorageUnavailableError(
+      'Firestore Admin SDK wajib dikonfigurasi di produksi untuk menyimpan state keamanan aplikasi.'
+    );
+  }
+}
+
+async function runFirestoreWrite(
+  opName: string,
+  fn: (db: NonNullable<ReturnType<typeof getAdminFirestore>>) => Promise<unknown>
+): Promise<boolean> {
+  const db = getAdminFirestore();
+  if (db) {
+    try {
+      await withFirestoreRetry(opName, () => fn(db));
+      return true;
+    } catch (error) {
+      handleFirestoreOperationFailure(opName, error, { failClosedInProduction: true });
+    }
+  }
+  if (config.isProduction) {
+    assertNoProductionFileFallback(opName);
+    throw new StorageUnavailableError(
+      'Penyimpanan server sedang tidak tersedia. Coba lagi sebentar.'
+    );
+  }
+  return false;
 }
 
 async function loadFromFirestore(): Promise<ServerStoreData | null> {
   const db = getAdminFirestore();
-  if (!db || firestoreDisabledReason) return null;
+  if (!db) return null;
 
   try {
+    return await withFirestoreRetry('load', () => loadFromFirestoreWithDb(db));
+  } catch (error) {
+    if (config.isProduction) {
+      handleFirestoreOperationFailure('load', error, { failClosedInProduction: true });
+    } else {
+      handleFirestoreOperationFailure('load', error);
+    }
+    return null;
+  }
+}
+
+async function loadFromFirestoreWithDb(db: NonNullable<ReturnType<typeof getAdminFirestore>>): Promise<ServerStoreData> {
     const today = todayKey();
     const [settingsSnap, outputConfigSnap, systemConfigSnap, providersSnap, skillsSnap, aiSlotsSnap, logsSnap, quotasSnap] = await Promise.all([
       db.collection('settings').doc(SETTINGS_DOC_ID).get(),
@@ -729,15 +807,11 @@ async function loadFromFirestore(): Promise<ServerStoreData | null> {
 
     lastLoadedFromFirestoreAt = Date.now();
     return loaded;
-  } catch (error) {
-    handleFirestoreFallback('load', error);
-    return null;
-  }
 }
 
 export async function readStore(options: { forceRefresh?: boolean } = {}): Promise<ServerStoreData> {
   const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
+  if (db) {
     const cacheStale = Date.now() - lastLoadedFromFirestoreAt > FIRESTORE_CACHE_TTL_MS;
     if (!memoryStore || options.forceRefresh || cacheStale) {
       const remote = await loadFromFirestore();
@@ -748,6 +822,12 @@ export async function readStore(options: { forceRefresh?: boolean } = {}): Promi
     } else {
       return memoryStore;
     }
+  }
+
+  if (!db && config.isProduction) {
+    throw new StorageUnavailableError(
+      'Firestore Admin SDK wajib dikonfigurasi di produksi untuk membaca konfigurasi server.'
+    );
   }
 
   if (!memoryStore) {
@@ -786,14 +866,22 @@ export async function saveProvider(provider: ProviderRecord): Promise<void> {
   memoryStore = store;
 
   const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
+  if (db) {
     try {
-      await db.collection('providers').doc(provider.id).set(provider);
+      await withFirestoreRetry('saveProvider', () =>
+        db.collection('providers').doc(provider.id).set(provider)
+      );
       lastLoadedFromFirestoreAt = Date.now();
       return;
     } catch (error) {
-      handleFirestoreFallback('saveProvider', error);
+      handleFirestoreOperationFailure('saveProvider', error, { failClosedInProduction: true });
     }
+  }
+  if (config.isProduction) {
+    assertNoProductionFileFallback('saveProvider');
+    throw new StorageUnavailableError(
+      'Penyimpanan konfigurasi provider sedang tidak tersedia. Coba lagi sebentar.'
+    );
   }
   writeFileStore(store);
 }
@@ -804,18 +892,26 @@ export async function saveAllProviders(providers: ProviderRecord[]): Promise<voi
   memoryStore = store;
 
   const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
+  if (db) {
     try {
-      const batch = db.batch();
-      for (const p of store.providers) {
-        batch.set(db.collection('providers').doc(p.id), p);
-      }
-      await batch.commit();
+      await withFirestoreRetry('saveAllProviders', async () => {
+        const batch = db.batch();
+        for (const p of store.providers) {
+          batch.set(db.collection('providers').doc(p.id), p);
+        }
+        await batch.commit();
+      });
       lastLoadedFromFirestoreAt = Date.now();
       return;
     } catch (error) {
-      handleFirestoreFallback('saveAllProviders', error);
+      handleFirestoreOperationFailure('saveAllProviders', error, { failClosedInProduction: true });
     }
+  }
+  if (config.isProduction) {
+    assertNoProductionFileFallback('saveAllProviders');
+    throw new StorageUnavailableError(
+      'Penyimpanan konfigurasi provider sedang tidak tersedia. Coba lagi sebentar.'
+    );
   }
   writeFileStore(store);
 }
@@ -832,19 +928,27 @@ export async function deleteProviderById(id: string): Promise<boolean> {
   memoryStore = store;
 
   const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
+  if (db) {
     try {
-      const batch = db.batch();
-      batch.delete(db.collection('providers').doc(id));
-      for (const p of store.providers) {
-        batch.set(db.collection('providers').doc(p.id), p);
-      }
-      await batch.commit();
+      await withFirestoreRetry('deleteProvider', async () => {
+        const batch = db.batch();
+        batch.delete(db.collection('providers').doc(id));
+        for (const p of store.providers) {
+          batch.set(db.collection('providers').doc(p.id), p);
+        }
+        await batch.commit();
+      });
       lastLoadedFromFirestoreAt = Date.now();
       return true;
     } catch (error) {
-      handleFirestoreFallback('deleteProvider', error);
+      handleFirestoreOperationFailure('deleteProvider', error, { failClosedInProduction: true });
     }
+  }
+  if (config.isProduction) {
+    assertNoProductionFileFallback('deleteProvider');
+    throw new StorageUnavailableError(
+      'Penyimpanan konfigurasi provider sedang tidak tersedia. Coba lagi sebentar.'
+    );
   }
   writeFileStore(store);
   return true;
@@ -857,20 +961,28 @@ export async function saveDailyLimit(dailyLimit: number): Promise<number> {
   memoryStore = store;
 
   const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
+  if (db) {
     try {
-      await db.collection('settings').doc(SETTINGS_DOC_ID).set(
-        {
-          dailyLimit: clamped,
-          updatedAt: new Date().toISOString()
-        },
-        { merge: true }
+      await withFirestoreRetry('saveDailyLimit', () =>
+        db.collection('settings').doc(SETTINGS_DOC_ID).set(
+          {
+            dailyLimit: clamped,
+            updatedAt: new Date().toISOString()
+          },
+          { merge: true }
+        )
       );
       lastLoadedFromFirestoreAt = Date.now();
       return clamped;
     } catch (error) {
-      handleFirestoreFallback('saveDailyLimit', error);
+      handleFirestoreOperationFailure('saveDailyLimit', error, { failClosedInProduction: true });
     }
+  }
+  if (config.isProduction) {
+    assertNoProductionFileFallback('saveDailyLimit');
+    throw new StorageUnavailableError(
+      'Penyimpanan pengaturan kuota sedang tidak tersedia. Coba lagi sebentar.'
+    );
   }
   writeFileStore(store);
   return clamped;
@@ -881,16 +993,20 @@ export async function getQuotaSnapshot(
   ipHash: string
 ): Promise<{ used: number; limit: number; date: string }> {
   const today = todayKey();
+  assertProductionFirestoreConfigured();
   const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
+  if (db) {
     try {
       const uidDocId = safeQuotaDocId('uid', uid);
       const ipDocId = safeQuotaDocId('ip', ipHash);
-      const [settingsSnap, uidSnap, ipSnap] = await Promise.all([
-        db.collection('settings').doc(SETTINGS_DOC_ID).get(),
-        db.collection('quotas').doc(uidDocId).get(),
-        db.collection('quotas').doc(ipDocId).get()
-      ]);
+      const { settingsSnap, uidSnap, ipSnap } = await withFirestoreRetry('getQuotaSnapshot', async () => {
+        const [settingsSnap, uidSnap, ipSnap] = await Promise.all([
+          db.collection('settings').doc(SETTINGS_DOC_ID).get(),
+          db.collection('quotas').doc(uidDocId).get(),
+          db.collection('quotas').doc(ipDocId).get()
+        ]);
+        return { settingsSnap, uidSnap, ipSnap };
+      });
 
       const limit = settingsSnap.exists
         ? clampDailyLimit(settingsSnap.data()?.dailyLimit, config.defaultDailyLimit)
@@ -914,10 +1030,15 @@ export async function getQuotaSnapshot(
         date: today
       };
     } catch (error) {
-      handleFirestoreFallback('getQuotaSnapshot', error);
+      handleFirestoreOperationFailure('getQuotaSnapshot', error, { failClosedInProduction: true });
     }
   }
 
+  if (config.isProduction) {
+    throw new StorageUnavailableError(
+      'Penyimpanan kuota sedang tidak tersedia. Coba lagi sebentar.'
+    );
+  }
   const store = await readStore();
   const uidEntry = store.quotasByUid[uid]?.date === today ? store.quotasByUid[uid] : { date: today, count: 0 };
   const ipEntry = store.quotasByIp[ipHash]?.date === today ? store.quotasByIp[ipHash] : { date: today, count: 0 };
@@ -951,52 +1072,55 @@ export async function consumeQuotaEntry(
 ): Promise<{ allowed: boolean; used: number; limit: number; date: string }> {
   const today = todayKey();
   const safeBonus = Math.max(0, Math.floor(bonusLimit));
+  assertProductionFirestoreConfigured();
   const db = getAdminFirestore();
 
-  if (db && !firestoreDisabledReason) {
+  if (db) {
     try {
       const uidDocId = safeQuotaDocId('uid', uid);
       const ipDocId = safeQuotaDocId('ip', ipHash);
-      const txResult = await db.runTransaction(async (tx) => {
-        const settingsRef = db.collection('settings').doc(SETTINGS_DOC_ID);
-        const uidRef = db.collection('quotas').doc(uidDocId);
-        const ipRef = db.collection('quotas').doc(ipDocId);
-        const [settingsSnap, uidSnap, ipSnap] = await Promise.all([
-          tx.get(settingsRef),
-          tx.get(uidRef),
-          tx.get(ipRef)
-        ]);
-        const baseLimit = settingsSnap.exists
-          ? clampDailyLimit(settingsSnap.data()?.dailyLimit, config.defaultDailyLimit)
-          : clampDailyLimit(config.defaultDailyLimit, 5);
-        const effectiveLimit = baseLimit + safeBonus;
+      const txResult = await withFirestoreRetry('consumeQuotaEntry', () =>
+        db.runTransaction(async (tx) => {
+          const settingsRef = db.collection('settings').doc(SETTINGS_DOC_ID);
+          const uidRef = db.collection('quotas').doc(uidDocId);
+          const ipRef = db.collection('quotas').doc(ipDocId);
+          const [settingsSnap, uidSnap, ipSnap] = await Promise.all([
+            tx.get(settingsRef),
+            tx.get(uidRef),
+            tx.get(ipRef)
+          ]);
+          const baseLimit = settingsSnap.exists
+            ? clampDailyLimit(settingsSnap.data()?.dailyLimit, config.defaultDailyLimit)
+            : clampDailyLimit(config.defaultDailyLimit, 5);
+          const effectiveLimit = baseLimit + safeBonus;
 
-        const uData = uidSnap.exists ? (uidSnap.data() as Partial<QuotaEntry>) : null;
-        const iData = ipSnap.exists ? (ipSnap.data() as Partial<QuotaEntry>) : null;
-        const uCurrent = uData?.date === today ? Math.max(0, Number(uData.count) || 0) : 0;
-        const iCurrent = iData?.date === today ? Math.max(0, Number(iData.count) || 0) : 0;
-        const currentUsed = Math.max(uCurrent, iCurrent);
+          const uData = uidSnap.exists ? (uidSnap.data() as Partial<QuotaEntry>) : null;
+          const iData = ipSnap.exists ? (ipSnap.data() as Partial<QuotaEntry>) : null;
+          const uCurrent = uData?.date === today ? Math.max(0, Number(uData.count) || 0) : 0;
+          const iCurrent = iData?.date === today ? Math.max(0, Number(iData.count) || 0) : 0;
+          const currentUsed = Math.max(uCurrent, iCurrent);
 
-        if (currentUsed >= effectiveLimit) {
+          if (currentUsed >= effectiveLimit) {
+            return {
+              allowed: false,
+              uCount: uCurrent,
+              iCount: iCurrent,
+              baseLimit
+            };
+          }
+
+          const uNext = uCurrent + 1;
+          const iNext = iCurrent + 1;
+          tx.set(uidRef, { type: 'uid', key: uid, date: today, count: uNext });
+          tx.set(ipRef, { type: 'ip', key: ipHash, date: today, count: iNext });
           return {
-            allowed: false,
-            uCount: uCurrent,
-            iCount: iCurrent,
+            allowed: true,
+            uCount: uNext,
+            iCount: iNext,
             baseLimit
           };
-        }
-
-        const uNext = uCurrent + 1;
-        const iNext = iCurrent + 1;
-        tx.set(uidRef, { type: 'uid', key: uid, date: today, count: uNext });
-        tx.set(ipRef, { type: 'ip', key: ipHash, date: today, count: iNext });
-        return {
-          allowed: true,
-          uCount: uNext,
-          iCount: iNext,
-          baseLimit
-        };
-      });
+        })
+      );
 
       if (memoryStore) {
         memoryStore.dailyLimit = txResult.baseLimit;
@@ -1011,8 +1135,14 @@ export async function consumeQuotaEntry(
         date: today
       };
     } catch (error) {
-      handleFirestoreFallback('consumeQuotaEntry', error);
+      handleFirestoreOperationFailure('consumeQuotaEntry', error, { failClosedInProduction: true });
     }
+  }
+
+  if (config.isProduction) {
+    throw new StorageUnavailableError(
+      'Penyimpanan kuota sedang tidak tersedia. Coba lagi sebentar.'
+    );
   }
 
   return withLocalQuotaLock(async () => {
@@ -1058,30 +1188,33 @@ export async function consumeQuotaEntry(
 
 export async function refundQuotaEntry(uid: string, ipHash: string): Promise<void> {
   const today = todayKey();
+  assertProductionFirestoreConfigured();
   const db = getAdminFirestore();
 
-  if (db && !firestoreDisabledReason) {
+  if (db) {
     try {
       const uidDocId = safeQuotaDocId('uid', uid);
       const ipDocId = safeQuotaDocId('ip', ipHash);
-      const txResult = await db.runTransaction(async (tx) => {
-        const uidRef = db.collection('quotas').doc(uidDocId);
-        const ipRef = db.collection('quotas').doc(ipDocId);
-        const [uidSnap, ipSnap] = await Promise.all([tx.get(uidRef), tx.get(ipRef)]);
-        const uData = uidSnap.exists ? (uidSnap.data() as Partial<QuotaEntry>) : null;
-        const iData = ipSnap.exists ? (ipSnap.data() as Partial<QuotaEntry>) : null;
-        const uCurrent = uData?.date === today ? Math.max(0, Number(uData.count) || 0) : 0;
-        const iCurrent = iData?.date === today ? Math.max(0, Number(iData.count) || 0) : 0;
-        const uNext = Math.max(0, uCurrent - 1);
-        const iNext = Math.max(0, iCurrent - 1);
-        if (uData?.date === today) {
-          tx.set(uidRef, { type: 'uid', key: uid, date: today, count: uNext });
-        }
-        if (iData?.date === today) {
-          tx.set(ipRef, { type: 'ip', key: ipHash, date: today, count: iNext });
-        }
-        return { uCount: uNext, iCount: iNext };
-      });
+      const txResult = await withFirestoreRetry('refundQuotaEntry', () =>
+        db.runTransaction(async (tx) => {
+          const uidRef = db.collection('quotas').doc(uidDocId);
+          const ipRef = db.collection('quotas').doc(ipDocId);
+          const [uidSnap, ipSnap] = await Promise.all([tx.get(uidRef), tx.get(ipRef)]);
+          const uData = uidSnap.exists ? (uidSnap.data() as Partial<QuotaEntry>) : null;
+          const iData = ipSnap.exists ? (ipSnap.data() as Partial<QuotaEntry>) : null;
+          const uCurrent = uData?.date === today ? Math.max(0, Number(uData.count) || 0) : 0;
+          const iCurrent = iData?.date === today ? Math.max(0, Number(iData.count) || 0) : 0;
+          const uNext = Math.max(0, uCurrent - 1);
+          const iNext = Math.max(0, iCurrent - 1);
+          if (uData?.date === today) {
+            tx.set(uidRef, { type: 'uid', key: uid, date: today, count: uNext });
+          }
+          if (iData?.date === today) {
+            tx.set(ipRef, { type: 'ip', key: ipHash, date: today, count: iNext });
+          }
+          return { uCount: uNext, iCount: iNext };
+        })
+      );
 
       if (memoryStore) {
         memoryStore.quotasByUid[uid] = { date: today, count: txResult.uCount };
@@ -1089,8 +1222,14 @@ export async function refundQuotaEntry(uid: string, ipHash: string): Promise<voi
       }
       return;
     } catch (error) {
-      handleFirestoreFallback('refundQuotaEntry', error);
+      handleFirestoreOperationFailure('refundQuotaEntry', error, { failClosedInProduction: true });
     }
+  }
+
+  if (config.isProduction) {
+    throw new StorageUnavailableError(
+      'Penyimpanan kuota sedang tidak tersedia. Coba lagi sebentar.'
+    );
   }
 
   await withLocalQuotaLock(async () => {
@@ -1168,17 +1307,12 @@ export async function appendUsageLog(
   }
   memoryStore = store;
 
-  const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
-    try {
-      await db.collection('usageLogs').doc(record.id).set(record);
-      return record;
-    } catch (error) {
-      handleFirestoreFallback('appendUsageLog', error);
-    }
+  const persisted = await runFirestoreWrite('appendUsageLog', (db) =>
+    db.collection('usageLogs').doc(record.id).set(record)
+  );
+  if (!persisted) {
+    writeFileStore(store);
   }
-
-  writeFileStore(store);
   return record;
 }
 
@@ -1193,47 +1327,40 @@ export async function clearOldUsageLogs(olderThanDays: number): Promise<number> 
   store.usageLogs = keep;
   memoryStore = store;
 
-  const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
-    try {
-      // Firestore batch limit is 500
-      for (let i = 0; i < toDelete.length; i += 400) {
-        const batch = db.batch();
-        for (const item of toDelete.slice(i, i + 400)) {
-          batch.delete(db.collection('usageLogs').doc(item.id));
-        }
-        await batch.commit();
+  const persisted = await runFirestoreWrite('clearOldUsageLogs', async (db) => {
+    // Firestore batch limit is 500
+    for (let i = 0; i < toDelete.length; i += 400) {
+      const batch = db.batch();
+      for (const item of toDelete.slice(i, i + 400)) {
+        batch.delete(db.collection('usageLogs').doc(item.id));
       }
-      return toDelete.length;
-    } catch (error) {
-      handleFirestoreFallback('clearOldUsageLogs', error);
+      await batch.commit();
     }
+  });
+  if (!persisted) {
+    writeFileStore(store);
   }
-
-  writeFileStore(store);
   return toDelete.length;
 }
 
 export async function resetUserQuotaToday(uid: string): Promise<{ date: string; reset: boolean }> {
   const today = todayKey();
-  const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
-    try {
-      const uidDocId = safeQuotaDocId('uid', uid);
-      await db.collection('quotas').doc(uidDocId).set({
-        type: 'uid',
-        key: uid,
-        date: today,
-        count: 0,
-        resetAt: new Date().toISOString()
-      });
-      if (memoryStore) {
-        memoryStore.quotasByUid[uid] = { date: today, count: 0 };
-      }
-      return { date: today, reset: true };
-    } catch (error) {
-      handleFirestoreFallback('resetUserQuotaToday', error);
+  assertProductionFirestoreConfigured();
+  const persisted = await runFirestoreWrite('resetUserQuotaToday', async (db) => {
+    const uidDocId = safeQuotaDocId('uid', uid);
+    await db.collection('quotas').doc(uidDocId).set({
+      type: 'uid',
+      key: uid,
+      date: today,
+      count: 0,
+      resetAt: new Date().toISOString()
+    });
+  });
+  if (persisted) {
+    if (memoryStore) {
+      memoryStore.quotasByUid[uid] = { date: today, count: 0 };
     }
+    return { date: today, reset: true };
   }
 
   return withLocalQuotaLock(async () => {
@@ -1264,17 +1391,14 @@ export async function saveSystemConfig(
   store.systemConfig = next;
   memoryStore = store;
 
-  const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
-    try {
-      await db.collection('settings').doc(SYSTEM_CONFIG_DOC_ID).set(next);
-      lastLoadedFromFirestoreAt = Date.now();
-      return next;
-    } catch (error) {
-      handleFirestoreFallback('saveSystemConfig', error);
-    }
+  assertProductionFirestoreConfigured();
+  const persisted = await runFirestoreWrite('saveSystemConfig', (db) =>
+    db.collection('settings').doc(SYSTEM_CONFIG_DOC_ID).set(next)
+  );
+  if (!persisted) {
+    writeFileStore(store);
   }
-  writeFileStore(store);
+  lastLoadedFromFirestoreAt = Date.now();
   return next;
 }
 
@@ -1294,34 +1418,31 @@ export async function appendAdminAuditLog(
   store.auditLogs = [record, ...(store.auditLogs || [])].slice(0, MAX_AUDIT_LOGS);
   memoryStore = store;
 
-  const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
-    try {
-      await db.collection('adminAuditLogs').doc(record.id).set(record);
-      return record;
-    } catch (error) {
-      handleFirestoreFallback('appendAdminAuditLog', error);
-    }
+  const persisted = await runFirestoreWrite('appendAdminAuditLog', (db) =>
+    db.collection('adminAuditLogs').doc(record.id).set(record)
+  );
+  if (!persisted) {
+    writeFileStore(store);
   }
-  writeFileStore(store);
   return record;
 }
 
 export async function listAdminAuditLogs(limitCount = 100): Promise<AdminAuditLogRecord[]> {
   const safeLimit = Math.min(300, Math.max(1, Math.round(limitCount)));
   const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
+  if (db) {
     try {
-      const snap = await db
-        .collection('adminAuditLogs')
-        .orderBy('createdAt', 'desc')
-        .limit(safeLimit)
-        .get();
+      const snap = await withFirestoreRetry('listAdminAuditLogs', () =>
+        db.collection('adminAuditLogs').orderBy('createdAt', 'desc').limit(safeLimit).get()
+      );
       return snap.docs.map((d) => d.data() as AdminAuditLogRecord);
     } catch (error) {
-      handleFirestoreFallback('listAdminAuditLogs', error);
+      handleFirestoreOperationFailure('listAdminAuditLogs', error, {
+        failClosedInProduction: true
+      });
     }
   }
+  assertProductionFirestoreConfigured();
   const store = await readStore();
   return (store.auditLogs || []).slice(0, safeLimit);
 }
@@ -1344,34 +1465,31 @@ export async function appendMcpToolLog(
   store.mcpToolLogs = [record, ...(store.mcpToolLogs || [])].slice(0, MAX_MCP_TOOL_LOGS);
   memoryStore = store;
 
-  const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
-    try {
-      await db.collection('mcpToolLogs').doc(record.id).set(record);
-      return record;
-    } catch (error) {
-      handleFirestoreFallback('appendMcpToolLog', error);
-    }
+  const persisted = await runFirestoreWrite('appendMcpToolLog', (db) =>
+    db.collection('mcpToolLogs').doc(record.id).set(record)
+  );
+  if (!persisted) {
+    writeFileStore(store);
   }
-  writeFileStore(store);
   return record;
 }
 
 export async function listMcpToolLogs(limitCount = 200): Promise<McpToolLogRecord[]> {
   const safeLimit = Math.min(500, Math.max(1, Math.round(limitCount)));
   const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
+  if (db) {
     try {
-      const snap = await db
-        .collection('mcpToolLogs')
-        .orderBy('createdAt', 'desc')
-        .limit(safeLimit)
-        .get();
+      const snap = await withFirestoreRetry('listMcpToolLogs', () =>
+        db.collection('mcpToolLogs').orderBy('createdAt', 'desc').limit(safeLimit).get()
+      );
       return snap.docs.map((d) => d.data() as McpToolLogRecord);
     } catch (error) {
-      handleFirestoreFallback('listMcpToolLogs', error);
+      handleFirestoreOperationFailure('listMcpToolLogs', error, {
+        failClosedInProduction: true
+      });
     }
   }
+  assertProductionFirestoreConfigured();
   const store = await readStore();
   return (store.mcpToolLogs || []).slice(0, safeLimit);
 }
@@ -1394,28 +1512,25 @@ export async function saveSkill(skill: SkillRecord): Promise<void> {
   store.skills.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   memoryStore = store;
 
-  const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
-    try {
-      const payload: Record<string, unknown> = {
-        id: skill.id,
-        name: skill.name,
-        category: skill.category,
-        content: skill.content,
-        active: skill.active,
-        updatedAt: skill.updatedAt
-      };
-      if (skill.sourceUrl) {
-        payload.sourceUrl = skill.sourceUrl;
-      }
-      await db.collection('skills').doc(skill.id).set(payload);
-      lastLoadedFromFirestoreAt = Date.now();
-      return;
-    } catch (error) {
-      handleFirestoreFallback('saveSkill', error);
+  const persisted = await runFirestoreWrite('saveSkill', async (db) => {
+    const payload: Record<string, unknown> = {
+      id: skill.id,
+      name: skill.name,
+      category: skill.category,
+      content: skill.content,
+      active: skill.active,
+      updatedAt: skill.updatedAt
+    };
+    if (skill.sourceUrl) {
+      payload.sourceUrl = skill.sourceUrl;
     }
+    await db.collection('skills').doc(skill.id).set(payload);
+  });
+  if (!persisted) {
+    writeFileStore(store);
+  } else {
+    lastLoadedFromFirestoreAt = Date.now();
   }
-  writeFileStore(store);
 }
 
 export async function deleteSkillById(id: string): Promise<boolean> {
@@ -1425,17 +1540,14 @@ export async function deleteSkillById(id: string): Promise<boolean> {
   store.skills.splice(idx, 1);
   memoryStore = store;
 
-  const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
-    try {
-      await db.collection('skills').doc(id).delete();
-      lastLoadedFromFirestoreAt = Date.now();
-      return true;
-    } catch (error) {
-      handleFirestoreFallback('deleteSkill', error);
-    }
+  const persisted = await runFirestoreWrite('deleteSkill', (db) =>
+    db.collection('skills').doc(id).delete()
+  );
+  if (!persisted) {
+    writeFileStore(store);
+  } else {
+    lastLoadedFromFirestoreAt = Date.now();
   }
-  writeFileStore(store);
   return true;
 }
 
@@ -1444,21 +1556,18 @@ export async function saveAiSlots(slots: AiSlotRecord[]): Promise<void> {
   store.aiSlots = slots.slice().sort((a, b) => a.order - b.order);
   memoryStore = store;
 
-  const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
-    try {
-      const batch = db.batch();
-      for (const slot of store.aiSlots) {
-        batch.set(db.collection('aiSlots').doc(slot.id), slot);
-      }
-      await batch.commit();
-      lastLoadedFromFirestoreAt = Date.now();
-      return;
-    } catch (error) {
-      handleFirestoreFallback('saveAiSlots', error);
+  const persisted = await runFirestoreWrite('saveAiSlots', async (db) => {
+    const batch = db.batch();
+    for (const slot of store.aiSlots) {
+      batch.set(db.collection('aiSlots').doc(slot.id), slot);
     }
+    await batch.commit();
+  });
+  if (!persisted) {
+    writeFileStore(store);
+  } else {
+    lastLoadedFromFirestoreAt = Date.now();
   }
-  writeFileStore(store);
 }
 
 export async function getActiveSkillsPromptContext(
@@ -1517,18 +1626,14 @@ export async function saveOutputConfig(nextConfig: OutputConfig): Promise<Output
   store.outputConfig = sanitized;
   memoryStore = store;
 
-  const db = getAdminFirestore();
-  if (db && !firestoreDisabledReason) {
-    try {
-      await db.collection('settings').doc(OUTPUT_CONFIG_DOC_ID).set(sanitized);
-      lastLoadedFromFirestoreAt = Date.now();
-      return sanitized;
-    } catch (error) {
-      handleFirestoreFallback('saveOutputConfig', error);
-    }
+  const persisted = await runFirestoreWrite('saveOutputConfig', (db) =>
+    db.collection('settings').doc(OUTPUT_CONFIG_DOC_ID).set(sanitized)
+  );
+  if (!persisted) {
+    writeFileStore(store);
+  } else {
+    lastLoadedFromFirestoreAt = Date.now();
   }
-
-  writeFileStore(store);
   return sanitized;
 }
 

@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
+import { StorageUnavailableError } from './lib/firestore-retry.js';
 import { adminRouter } from './routes/admin.js';
 import { chatRouter } from './routes/chat.js';
 import { clarifyRouter } from './routes/clarify.js';
@@ -78,6 +79,14 @@ async function startServer(): Promise<void> {
   app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof SyntaxError && 'body' in err) {
       res.status(400).json({ error: 'Format JSON tidak valid.' });
+      return;
+    }
+    if (err instanceof StorageUnavailableError) {
+      if (req.path.startsWith('/api')) {
+        res.status(503).json({ error: err.message });
+        return;
+      }
+      res.status(503).type('text/plain; charset=utf-8').send(err.message);
       return;
     }
     console.error('[Promptin.Aja Server Error]', err instanceof Error ? err.message : 'Unknown error');

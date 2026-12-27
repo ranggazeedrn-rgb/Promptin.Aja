@@ -12,19 +12,14 @@ import {
   sanitizeIdentityLeaks,
   STANDARD_IDENTITY_REPLY
 } from '../lib/identityGuard.js';
-import { buildOutputControlContext, getSystemConfig } from '../lib/store.js';
+import { buildOutputControlContext } from '../lib/store.js';
+import { requireAiAccess, reserveAiUsage } from '../middleware/ai-access.js';
 import {
   assertSlotAccess,
-  isVerifiedAdmin,
   requireAuth,
   type AuthenticatedRequest
 } from '../middleware/auth.js';
-import {
-  consumeQuotaForRequest,
-  getQuotaStatusForRequest,
-  refundQuotaForRequest,
-  requireDailyQuota
-} from '../middleware/quota.js';
+import { getQuotaStatusForRequest } from '../middleware/quota.js';
 import { requireAiProtection } from '../middleware/rate-limit.js';
 import { cleanInputString } from '../middleware/validate.js';
 import type {
@@ -136,7 +131,7 @@ chatRouter.post(
   '/chat',
   requireAuth,
   requireAiProtection,
-  requireDailyQuota,
+  requireAiAccess('chatPomi'),
   async (req: AuthenticatedRequest, res: Response) => {
     const uid = req.authUser?.uid;
     if (!uid) {
@@ -167,18 +162,6 @@ chatRouter.post(
             : body?.thinkingEnabled === true
               ? 'max'
               : 'default';
-
-    if (!isVerifiedAdmin(req.authUser)) {
-      const sys = await getSystemConfig();
-      if (sys.maintenanceMode) {
-        res.status(503).json({ error: sys.maintenanceMessage });
-        return;
-      }
-      if (!sys.enableChatPomi) {
-        res.status(503).json({ error: 'Fitur Chat Pomi sedang dinonaktifkan sementara untuk perbaikan.' });
-        return;
-      }
-    }
 
     const access = await assertSlotAccess(slotId, req.authUser);
     if (access.error) {
@@ -214,23 +197,15 @@ chatRouter.post(
       return;
     }
 
-    let quotaReserved = false;
+    const usage = await reserveAiUsage(req, res);
+    if (!usage) return;
     try {
-      const quota = await consumeQuotaForRequest(req);
-      if (!quota.allowed) {
-        res.status(429).json({
-          error: `Kuota harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
-          quota: quota.status
-        });
-        return;
-      }
-      quotaReserved = true;
-
       const outputControl = await buildOutputControlContext('chat', [
         'architecture',
         'copywriting',
         'general'
       ]);
+      usage.markGatewayStarted();
       const result = await runGatewayWithFallback({
         kind: 'chat',
         slotId,
@@ -242,7 +217,7 @@ chatRouter.post(
           prdContext,
           skillContext: outputControl.promptSuffix,
           thinkingMode,
-          quotaHint: quota.status
+          quotaHint: usage.quota.status
         }),
         jsonMode: false,
         temperature: outputControl.temperature,
@@ -250,18 +225,17 @@ chatRouter.post(
         parse: parseChatReply
       });
 
+      usage.succeed();
       res.json({
         reply: sanitizeIdentityLeaks(result.data),
         slotKey: slotMeta.slotKey,
         slotLabel: slotMeta.slotLabel,
         thinkingLevel: effectiveThinkingLevel,
         latencyMs: result.latencyMs,
-        quota: quota.status
+        quota: usage.quota.status
       });
     } catch (error) {
-      if (quotaReserved) {
-        await refundQuotaForRequest(req);
-      }
+      await usage.fail();
       if (error instanceof GatewayUnavailableError) {
         res.status(503).json({ error: error.message });
         return;
@@ -275,7 +249,7 @@ chatRouter.post(
   '/chat/to-prd-brief',
   requireAuth,
   requireAiProtection,
-  requireDailyQuota,
+  requireAiAccess('chatPomi'),
   async (req: AuthenticatedRequest, res: Response) => {
     const uid = req.authUser?.uid;
     if (!uid) {
@@ -303,18 +277,10 @@ chatRouter.post(
       return;
     }
 
-    let quotaReserved = false;
+    const usage = await reserveAiUsage(req, res);
+    if (!usage) return;
     try {
-      const quota = await consumeQuotaForRequest(req);
-      if (!quota.allowed) {
-        res.status(429).json({
-          error: `Kuota harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
-          quota: quota.status
-        });
-        return;
-      }
-      quotaReserved = true;
-
+      usage.markGatewayStarted();
       const result = await runGatewayWithFallback({
         kind: 'chat',
         slotId: fastSlotId,
@@ -326,17 +292,16 @@ chatRouter.post(
       });
 
       const slotMeta = resolvePublicSlotMeta(fastSlotId);
+      usage.succeed();
       res.json({
         brief: sanitizeIdentityLeaks(result.data),
         slotKey: slotMeta.slotKey,
         slotLabel: slotMeta.slotLabel,
         latencyMs: result.latencyMs,
-        quota: quota.status
+        quota: usage.quota.status
       });
     } catch (error) {
-      if (quotaReserved) {
-        await refundQuotaForRequest(req);
-      }
+      await usage.fail();
       if (error instanceof GatewayUnavailableError) {
         res.status(503).json({ error: error.message });
         return;

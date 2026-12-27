@@ -1,4 +1,4 @@
-import { validateProviderBaseUrl } from '../middleware/validate.js';
+import { safeProviderFetch, UnsafeProviderUrlError } from '../lib/safe-fetch.js';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -296,7 +296,7 @@ async function executeOnce(
       body.response_format = { type: 'json_object' };
     }
 
-    const response = await fetch(url, {
+    const response = await safeProviderFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -393,11 +393,12 @@ async function executeOnce(
     const isAbort = error instanceof Error && error.name === 'AbortError';
     return {
       ok: false,
-      statusCode: isAbort ? 504 : 503,
+      statusCode: error instanceof UnsafeProviderUrlError ? 400 : isAbort ? 504 : 503,
       content: '',
       tokens: 0,
       latencyMs,
       timedOut: isAbort,
+      errorReason: error instanceof UnsafeProviderUrlError ? 'bad_request' : undefined,
       errorMessage: isAbort
         ? `Timeout setelah ${latencyMs} ms.`
         : error instanceof Error
@@ -480,7 +481,7 @@ async function executeGeminiNativeOnce(
       };
     }
 
-    const response = await fetch(url, {
+    const response = await safeProviderFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -569,11 +570,12 @@ async function executeGeminiNativeOnce(
     const isAbort = error instanceof Error && error.name === 'AbortError';
     return {
       ok: false,
-      statusCode: isAbort ? 504 : 503,
+      statusCode: error instanceof UnsafeProviderUrlError ? 400 : isAbort ? 504 : 503,
       content: '',
       tokens: 0,
       latencyMs,
       timedOut: isAbort,
+      errorReason: error instanceof UnsafeProviderUrlError ? 'bad_request' : undefined,
       errorMessage: isAbort
         ? `Timeout setelah ${latencyMs} ms.`
         : error instanceof Error
@@ -672,47 +674,18 @@ export async function fetchOpenAICompatibleModels(params: {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    let response = await fetch(targetUrl, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${params.apiKey}`
-      },
-      redirect: 'manual',
-      signal: controller.signal
-    });
-
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get('location');
-      if (!location) {
-        return {
-          ok: false,
-          statusCode: 502,
-          models: [],
-          error: 'Endpoint provider mengembalikan redirect tanpa tujuan yang valid.'
-        };
-      }
-      const nextRaw = new URL(location, targetUrl).toString();
-      const validatedRedirect = validateProviderBaseUrl(nextRaw);
-      if (!validatedRedirect) {
-        return {
-          ok: false,
-          statusCode: 400,
-          models: [],
-          error: 'Redirect ke alamat URL yang tidak diizinkan ditolak demi keamanan.'
-        };
-      }
-      targetUrl = validatedRedirect;
-      response = await fetch(targetUrl, {
+    const response = await safeProviderFetch(
+      targetUrl,
+      {
         method: 'GET',
         headers: {
           Accept: 'application/json',
           Authorization: `Bearer ${params.apiKey}`
         },
-        redirect: 'error',
         signal: controller.signal
-      });
-    }
+      },
+      { maxRedirects: 3 }
+    );
 
     const rawText = await response.text();
     if (!response.ok) {
@@ -751,6 +724,14 @@ export async function fetchOpenAICompatibleModels(params: {
       models: normalizeModelList(parsed.data)
     };
   } catch (error) {
+    if (error instanceof UnsafeProviderUrlError) {
+      return {
+        ok: false,
+        statusCode: 400,
+        models: [],
+        error: error.message
+      };
+    }
     const isAbort = error instanceof Error && error.name === 'AbortError';
     return {
       ok: false,

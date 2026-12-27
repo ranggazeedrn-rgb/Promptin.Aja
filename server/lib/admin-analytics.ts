@@ -200,6 +200,12 @@ export function buildEnvChecklist() {
       category: 'security' as const
     },
     {
+      key: 'IP_HASH_SALT',
+      label: 'Salt acak untuk hash IP (rate limit & kuota)',
+      configured: config.ipHashSalt.length >= 16,
+      category: 'security' as const
+    },
+    {
       key: 'FIREBASE_SERVICE_ACCOUNT_KEY',
       label: 'Kredensial Firebase Admin SDK (Firestore & Auth)',
       configured: Boolean(config.firebaseServiceAccount),

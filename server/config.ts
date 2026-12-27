@@ -111,6 +111,20 @@ function parseGlobalDailyAiLimit(raw: string | undefined): number {
 const appletConfig = loadFirebaseAppletConfig();
 const firebaseServiceAccount = parseServiceAccountKey(process.env.FIREBASE_SERVICE_ACCOUNT_KEY);
 const isVercel = process.env.VERCEL === '1';
+const isProduction = process.env.NODE_ENV === 'production' || isVercel;
+const encryptionKey = (process.env.ENCRYPTION_KEY || '').trim();
+const ipHashSalt = (process.env.IP_HASH_SALT || '').trim();
+if (isProduction) {
+  const missing: string[] = [];
+  if (!encryptionKey) missing.push('ENCRYPTION_KEY');
+  if (!ipHashSalt) missing.push('IP_HASH_SALT');
+  if (missing.length > 0) {
+    throw new Error(
+      `Konfigurasi server tidak valid: variabel environment wajib di produksi belum diisi: ${missing.join(', ')}. ` +
+        'Isi nilai acak panjang (minimal 16 karakter) sebelum menjalankan server.'
+    );
+  }
+}
 
 const rootDir = path.resolve(__dirname, '..');
 
@@ -119,6 +133,7 @@ export const config = {
   host: '0.0.0.0',
   rootDir,
   isVercel,
+  isProduction,
   storeFilePath: isVercel
     ? path.join('/tmp', 'promptin-aja-store.json')
     : path.join(rootDir, 'server', 'data', 'store.json'),
@@ -132,7 +147,8 @@ export const config = {
   firebaseServiceAccount,
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
   geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
-  encryptionKey: (process.env.ENCRYPTION_KEY || '').trim(),
+  encryptionKey,
+  ipHashSalt,
   adminEmails: parseAdminEmails(process.env.ADMIN_EMAILS),
   defaultDailyLimit: parseDailyLimit(process.env.DAILY_GENERATE_LIMIT),
   globalDailyAiLimit: parseGlobalDailyAiLimit(process.env.GLOBAL_DAILY_AI_LIMIT),

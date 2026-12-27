@@ -11,19 +11,14 @@ import {
   parseTasksResponse
 } from '../gateway/prompts.js';
 import { resolvePublicSlotMeta } from '../lib/identityGuard.js';
-import { buildOutputControlContext, getSystemConfig } from '../lib/store.js';
+import { buildOutputControlContext } from '../lib/store.js';
+import { requireAiAccess, reserveAiUsage } from '../middleware/ai-access.js';
 import {
   assertSlotAccess,
-  isVerifiedAdmin,
   requireAuth,
   type AuthenticatedRequest
 } from '../middleware/auth.js';
-import {
-  consumeQuotaForRequest,
-  getQuotaStatusForRequest,
-  refundQuotaForRequest,
-  requireDailyQuota
-} from '../middleware/quota.js';
+import { getQuotaStatusForRequest } from '../middleware/quota.js';
 import { requireAiProtection } from '../middleware/rate-limit.js';
 import {
   cleanInputString,
@@ -45,25 +40,13 @@ prdRouter.post(
   '/prd/generate',
   requireAuth,
   requireAiProtection,
-  requireDailyQuota,
+  requireAiAccess('generatePrd'),
   async (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
     const idea = cleanInputString(body?.idea, 1200);
     const projectType = body?.projectType;
     const answers = sanitizeAnswers(body?.answers);
     const slotId = typeof body?.slotId === 'string' ? body.slotId : undefined;
-
-    if (!isVerifiedAdmin(req.authUser)) {
-      const sys = await getSystemConfig();
-      if (sys.maintenanceMode) {
-        res.status(503).json({ error: sys.maintenanceMessage });
-        return;
-      }
-      if (!sys.enableGeneratePrd) {
-        res.status(503).json({ error: 'Fitur Generate PRD sedang dinonaktifkan sementara untuk perbaikan.' });
-        return;
-      }
-    }
 
     const access = await assertSlotAccess(slotId, req.authUser);
     if (access.error) {
@@ -85,19 +68,11 @@ prdRouter.post(
       return;
     }
 
-    let quotaReserved = false;
+    const usage = await reserveAiUsage(req, res);
+    if (!usage) return;
     try {
-      const quota = await consumeQuotaForRequest(req);
-      if (!quota.allowed) {
-        res.status(429).json({
-          error: `Kuota generate harian habis (${quota.used}/${quota.limit}). Kuota akan direset pukul ${quota.resetAt}.`,
-          quota: quota.status
-        });
-        return;
-      }
-      quotaReserved = true;
-
       const outputControl = await buildOutputControlContext('prd', ['architecture', 'copywriting', 'general']);
+      usage.markGatewayStarted();
       const result = await runGatewayWithFallback({
         kind: 'generate',
         slotId,
@@ -115,6 +90,7 @@ prdRouter.post(
       });
 
       const slotMeta = resolvePublicSlotMeta(slotId);
+      usage.succeed();
       res.json({
         prd: {
           title: result.data.title,
@@ -124,7 +100,7 @@ prdRouter.post(
           sections: result.data.sections,
           currentVersion: 1
         },
-        quota: quota.status,
+        quota: usage.quota.status,
         meta: {
           slotKey: slotMeta.slotKey,
           slotLabel: slotMeta.slotLabel,
@@ -133,9 +109,7 @@ prdRouter.post(
         }
       });
     } catch (error) {
-      if (quotaReserved) {
-        await refundQuotaForRequest(req);
-      }
+      await usage.fail();
       if (error instanceof GatewayUnavailableError) {
         res.status(503).json({ error: error.message });
         return;
@@ -149,6 +123,7 @@ prdRouter.post(
   '/prd/regenerate-section',
   requireAuth,
   requireAiProtection,
+  requireAiAccess('generatePrd'),
   async (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
     const title = cleanInputString(body?.title, 160);
@@ -187,8 +162,11 @@ prdRouter.post(
       return;
     }
 
+    const usage = await reserveAiUsage(req, res);
+    if (!usage) return;
     try {
       const outputControl = await buildOutputControlContext('prd', ['architecture', 'copywriting', 'general']);
+      usage.markGatewayStarted();
       const result = await runGatewayWithFallback({
         kind: 'regenerate',
         slotId,
@@ -208,10 +186,12 @@ prdRouter.post(
       });
 
       const slotMeta = resolvePublicSlotMeta(slotId);
+      usage.succeed();
       res.json({
         sectionId: def.id,
         title: def.title,
         content: result.data,
+        quota: usage.quota.status,
         meta: {
           slotKey: slotMeta.slotKey,
           slotLabel: slotMeta.slotLabel,
@@ -220,6 +200,7 @@ prdRouter.post(
         }
       });
     } catch (error) {
+      await usage.fail();
       if (error instanceof GatewayUnavailableError) {
         res.status(503).json({ error: error.message });
         return;
@@ -233,6 +214,7 @@ prdRouter.post(
   '/prd/tasks',
   requireAuth,
   requireAiProtection,
+  requireAiAccess('generatePrd'),
   async (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
     const title = cleanInputString(body?.title, 160);
@@ -261,8 +243,11 @@ prdRouter.post(
       return;
     }
 
+    const usage = await reserveAiUsage(req, res);
+    if (!usage) return;
     try {
       const outputControl = await buildOutputControlContext('prd', ['architecture', 'general']);
+      usage.markGatewayStarted();
       const result = await runGatewayWithFallback({
         kind: 'tasks',
         slotId,
@@ -274,8 +259,10 @@ prdRouter.post(
       });
 
       const slotMeta = resolvePublicSlotMeta(slotId);
+      usage.succeed();
       res.json({
         tasks: result.data,
+        quota: usage.quota.status,
         meta: {
           slotKey: slotMeta.slotKey,
           slotLabel: slotMeta.slotLabel,
@@ -284,6 +271,7 @@ prdRouter.post(
         }
       });
     } catch (error) {
+      await usage.fail();
       if (error instanceof GatewayUnavailableError) {
         res.status(503).json({ error: error.message });
         return;

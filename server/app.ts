@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { StorageUnavailableError } from './lib/firestore-retry.js';
 import { adminRouter } from './routes/admin.js';
 import { bridgeRouter } from './routes/bridge.js';
 import { chatRouter } from './routes/chat.js';
@@ -47,6 +48,10 @@ export function createApiApp(): express.Express {
       (err as { status?: unknown }).status === 413
     ) {
       res.status(413).json({ error: 'Ukuran payload melebihi batas yang diizinkan server.' });
+      return;
+    }
+    if (err instanceof StorageUnavailableError) {
+      res.status(503).json({ error: err.message });
       return;
     }
     console.error('[Promptin.Aja API Error]', err instanceof Error ? err.message : 'Unknown error');

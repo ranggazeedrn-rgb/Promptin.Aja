@@ -7,6 +7,28 @@ export interface AuthenticatedRequest extends Request {
   authUser?: AuthUser;
 }
 
+let testBearerVerifier: ((token: string) => Promise<AuthUser>) | null = null;
+
+export function setBearerTokenVerifierForTest(
+  verifier: ((token: string) => Promise<AuthUser>) | null
+): void {
+  testBearerVerifier = verifier;
+}
+
+const TOKEN_REJECTION_CODES = new Set([
+  'auth/argument-error',
+  'auth/id-token-expired',
+  'auth/id-token-revoked',
+  'auth/user-disabled',
+  'auth/user-not-found'
+]);
+
+export function isTokenRejectionError(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('code' in error)) return false;
+  const code = String((error as { code?: unknown }).code || '');
+  return TOKEN_REJECTION_CODES.has(code);
+}
+
 export function extractBearerToken(req: Request): string | null {
   const header = req.headers.authorization;
   if (!header || typeof header !== 'string') return null;
@@ -24,7 +46,9 @@ export async function optionalAuth(
   const token = extractBearerToken(req);
   if (token) {
     try {
-      req.authUser = await verifyFirebaseBearerToken(token);
+      req.authUser = testBearerVerifier
+        ? await testBearerVerifier(token)
+        : await verifyFirebaseBearerToken(token);
     } catch {
       // Ignore invalid token on optional endpoints
     }
@@ -107,12 +131,24 @@ export async function requireAuth(
   }
 
   try {
-    const authUser = await verifyFirebaseBearerToken(token);
+    const authUser = testBearerVerifier
+      ? await testBearerVerifier(token)
+      : await verifyFirebaseBearerToken(token);
     req.authUser = authUser;
     next();
-  } catch {
-    res.status(401).json({
-      error: 'Sesi tidak valid atau sudah kedaluwarsa. Muat ulang halaman dan coba lagi.'
+  } catch (error) {
+    if (isTokenRejectionError(error)) {
+      res.status(401).json({
+        error: 'Sesi tidak valid atau sudah kedaluwarsa. Muat ulang halaman dan coba lagi.'
+      });
+      return;
+    }
+    console.error(
+      '[Auth Verification Error]',
+      error instanceof Error ? error.message : 'unknown'
+    );
+    res.status(503).json({
+      error: 'Layanan autentikasi sedang tidak tersedia. Coba lagi sebentar.'
     });
   }
 }

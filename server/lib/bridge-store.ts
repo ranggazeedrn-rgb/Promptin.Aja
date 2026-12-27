@@ -23,7 +23,28 @@ import type {
 } from '../types.js';
 import { ensureDesignFirstGate } from './design-first-gate.js';
 import { getAdminFirestore } from './firebase-auth.js';
+import { StorageUnavailableError, withFirestoreRetry } from './firestore-retry.js';
 import { appendMcpToolLog } from './store.js';
+
+export const BRIDGE_LAST_USED_THROTTLE_MS = 5 * 60 * 1000;
+
+export function shouldUpdateBridgeLastUsedAt(
+  lastUsedAt: unknown,
+  nowMs = Date.now()
+): boolean {
+  if (typeof lastUsedAt !== 'string' || !lastUsedAt.trim()) return true;
+  const parsed = Date.parse(lastUsedAt);
+  if (!Number.isFinite(parsed)) return true;
+  return nowMs - parsed >= BRIDGE_LAST_USED_THROTTLE_MS;
+}
+
+function tokenStorageUnavailable(error: unknown): StorageUnavailableError {
+  console.error(
+    '[Promptin.Aja] Firestore bridgeTokens gagal:',
+    error instanceof Error ? error.message : 'unknown'
+  );
+  return new StorageUnavailableError('Penyimpanan token Harness sedang tidak tersedia. Coba lagi sebentar.');
+}
 
 export const BRIDGE_TOKEN_PREFIX = 'pa_live_';
 export const MAX_HARNESS_FRAME_HTML_BYTES = 150 * 1024; // 153,600 bytes (150 KB)
@@ -461,7 +482,16 @@ function getTokenFallbackPath(): string {
     : path.join(config.rootDir, 'server', 'data', 'bridge-tokens.json');
 }
 
+function rejectProductionTokenFallback(): void {
+  if (config.isProduction) {
+    throw new StorageUnavailableError(
+      'Firestore wajib digunakan di produksi untuk token Harness; fallback file /tmp/lokal ditolak.'
+    );
+  }
+}
+
 function readTokenFallbackStore(): BridgeTokenRecord[] {
+  rejectProductionTokenFallback();
   const filePath = getTokenFallbackPath();
   try {
     if (!fs.existsSync(filePath)) return [];
@@ -484,6 +514,7 @@ function readTokenFallbackStore(): BridgeTokenRecord[] {
 }
 
 function writeTokenFallbackStore(records: BridgeTokenRecord[]): void {
+  rejectProductionTokenFallback();
   const filePath = getTokenFallbackPath();
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) {
@@ -521,7 +552,14 @@ function mapDocToTokenRecord(id: string, data: Record<string, unknown>): BridgeT
 export async function listBridgeTokensForUser(uid: string): Promise<PublicBridgeTokenDto[]> {
   const db = getAdminFirestore();
   if (db) {
-    const snap = await db.collection('bridgeTokens').where('uid', '==', uid).get();
+    let snap;
+    try {
+      snap = await withFirestoreRetry('listBridgeTokensForUser', () =>
+        db.collection('bridgeTokens').where('uid', '==', uid).get()
+      );
+    } catch (error) {
+      throw tokenStorageUnavailable(error);
+    }
     const list: BridgeTokenRecord[] = [];
     for (const docSnap of snap.docs) {
       const mapped = mapDocToTokenRecord(docSnap.id, docSnap.data());
@@ -588,7 +626,13 @@ export async function createBridgeTokenForUser(
 
   const db = getAdminFirestore();
   if (db) {
-    await db.collection('bridgeTokens').doc(id).set(record);
+    try {
+      await withFirestoreRetry('createBridgeTokenForUser', () =>
+        db.collection('bridgeTokens').doc(id).set(record)
+      );
+    } catch (error) {
+      throw tokenStorageUnavailable(error);
+    }
   } else {
     const list = readTokenFallbackStore();
     list.unshift(record);
@@ -615,7 +659,12 @@ export async function revokeBridgeTokenForUser(
   const db = getAdminFirestore();
   if (db) {
     const ref = db.collection('bridgeTokens').doc(tokenId);
-    const snap = await ref.get();
+    let snap;
+    try {
+      snap = await withFirestoreRetry('revokeBridgeTokenForUser.get', () => ref.get());
+    } catch (error) {
+      throw tokenStorageUnavailable(error);
+    }
     if (!snap.exists) {
       return { ok: false, status: 404, error: 'Token tidak ditemukan.' };
     }
@@ -623,7 +672,11 @@ export async function revokeBridgeTokenForUser(
     if (!data || data.uid !== uid) {
       return { ok: false, status: 403, error: 'Anda tidak memiliki akses untuk mencabut token ini.' };
     }
-    await ref.delete();
+    try {
+      await withFirestoreRetry('revokeBridgeTokenForUser.delete', () => ref.delete());
+    } catch (error) {
+      throw tokenStorageUnavailable(error);
+    }
     return { ok: true, data: { revoked: true, id: tokenId } };
   }
 
@@ -656,11 +709,14 @@ export async function verifyBridgeToken(
 
   const db = getAdminFirestore();
   if (db) {
-    const snap = await db
-      .collection('bridgeTokens')
-      .where('tokenHash', '==', candidateHash)
-      .limit(1)
-      .get();
+    let snap;
+    try {
+      snap = await withFirestoreRetry('verifyBridgeToken', () =>
+        db.collection('bridgeTokens').where('tokenHash', '==', candidateHash).limit(1).get()
+      );
+    } catch (error) {
+      throw tokenStorageUnavailable(error);
+    }
 
     if (snap.empty) {
       return null;
@@ -672,10 +728,14 @@ export async function verifyBridgeToken(
       return null;
     }
 
-    try {
-      await docSnap.ref.update({ lastUsedAt: nowIso });
-    } catch {
-      // Ignore non-critical lastUsedAt timestamp update failure
+    if (shouldUpdateBridgeLastUsedAt(mapped.lastUsedAt)) {
+      try {
+        await withFirestoreRetry('verifyBridgeToken.updateLastUsedAt', () =>
+          docSnap.ref.update({ lastUsedAt: nowIso })
+        );
+      } catch {
+        // Ignore non-critical lastUsedAt timestamp update failure
+      }
     }
 
     const normalized = normalizeTokenScope(mapped.scope, mapped.prdId);
@@ -690,8 +750,10 @@ export async function verifyBridgeToken(
   const list = readTokenFallbackStore();
   const matched = list.find((item) => timingSafeHashMatch(item.tokenHash, candidateHash));
   if (!matched) return null;
-  matched.lastUsedAt = nowIso;
-  writeTokenFallbackStore(list);
+  if (shouldUpdateBridgeLastUsedAt(matched.lastUsedAt)) {
+    matched.lastUsedAt = nowIso;
+    writeTokenFallbackStore(list);
+  }
   const normalized = normalizeTokenScope(matched.scope, matched.prdId);
   return {
     tokenId: matched.id,
